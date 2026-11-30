@@ -256,43 +256,55 @@ void copy(size_t **s, size_t **d, size_t n) {
 }
 
 int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings) {
-    if (!CONF.match_tracks_using_duration) return MATCH_NA;
-    if (!release || !release->has_tracklengths()) return MATCH_NA;
-
+    if (!CONF.match_tracks_using_duration || !release) return MATCH_NA;
     const size_t citems = m_finfo_manager->items.get_count();
     const size_t ctracks = release->get_total_track_count();
-    if (citems == 0 || citems != ctracks) return MATCH_FAIL;
-    const size_t max_delta = citems * 5;
-    size_t total_delta = 0;
-    std::vector<bool> claimed(ctracks, false);
 
+    // Validate and snapshot every release duration before applicability or
+    // scoring. Negative hidden durations must not be treated as missing data.
+    bool known_duration = false;
+    std::vector<int> track_lengths;
+    std::vector<std::pair<size_t, size_t>> positions;
+    track_lengths.reserve(ctracks);
+    positions.reserve(ctracks);
+    for (size_t d = 0; d < release->discs.get_size(); ++d) {
+        const ReleaseDisc_ptr& disc = release->discs[d];
+        if (!disc) return MATCH_FAIL;
+        for (size_t j = 0; j < disc->tracks.get_size(); ++j) {
+            const ReleaseTrack_ptr& track = disc->tracks[j];
+            int seconds = 0;
+            if (!track || !discogger_matching::combined_duration(
+                    track->discogs_duration_seconds, track->discogs_hidden_duration_seconds, seconds))
+                return MATCH_FAIL;
+            known_duration = known_duration || track->discogs_duration_seconds != 0;
+            track_lengths.push_back(seconds);
+            positions.emplace_back(d, j);
+        }
+    }
+    // Preserve the existing absence policy: no main-track durations means
+    // this matcher is inapplicable, not evidence for a duration assignment.
+    if (!known_duration) return MATCH_NA;
+    if (citems == 0 || citems != ctracks) return MATCH_FAIL;
+    size_t max_delta = 0, total_delta = 0;
+    if (!discogger_matching::duration_budget(citems, max_delta)) return MATCH_FAIL;
+    std::vector<bool> claimed(ctracks, false);
     for (size_t i = 0; i < citems; ++i) {
         const metadb_handle_ptr item = m_finfo_manager->items.get_item(i);
-        if (!item) return MATCH_FAIL;
-        const int file_length = static_cast<int>(round(item->get_length()));
+        int file_length = 0;
+        if (!item || !discogger_matching::rounded_duration(item->get_length(), file_length))
+            return MATCH_FAIL;
         std::vector<int> deltas;
-        std::vector<std::pair<size_t, size_t>> positions;
         deltas.reserve(ctracks);
-        positions.reserve(ctracks);
-        for (size_t d = 0; d < release->discs.get_size(); ++d) {
-            const ReleaseDisc_ptr& disc = release->discs[d];
-            if (!disc) return MATCH_FAIL;
-            for (size_t j = 0; j < disc->tracks.get_size(); ++j) {
-                const ReleaseTrack_ptr& track = disc->tracks[j];
-                if (!track) return MATCH_FAIL;
-                const int discogs_length = track->discogs_duration_seconds +
-                    track->discogs_hidden_duration_seconds;
-                deltas.push_back(abs(file_length - discogs_length));
-                positions.emplace_back(d, j);
-            }
+        for (const int length : track_lengths) {
+            int difference = 0;
+            if (!discogger_matching::duration_difference(file_length, length, difference))
+                return MATCH_FAIL;
+            deltas.push_back(difference);
         }
         const size_t selected = discogger_matching::unique_nearest_unclaimed(deltas, claimed);
-        // Equal durations, an already claimed equally good candidate, or
-        // malformed/missing tracks must never be auto-assigned by list order.
-        if (selected == static_cast<size_t>(-1) || selected >= positions.size())
-            return MATCH_FAIL;
-        total_delta += static_cast<size_t>(deltas[selected]);
-        if (total_delta > max_delta) return MATCH_FAIL;
+        if (selected == static_cast<size_t>(-1) || selected >= positions.size()) return MATCH_FAIL;
+        if (!discogger_matching::add_duration_difference(
+                static_cast<size_t>(deltas[selected]), max_delta, total_delta)) return MATCH_FAIL;
         claimed[selected] = true;
         mappings[i].enabled = true;
         mappings[i].discogs_disc = positions[selected].first;

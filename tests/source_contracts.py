@@ -2009,6 +2009,19 @@ assert "claimed[selected] = true" in duration_route
 assert "return MATCH_FAIL;" in duration_route
 assert "deltas[i] == best" in duration_helper
 assert "claimed[i] && deltas[i] <= best" in duration_helper
+# Arithmetic is checked before casting, adding or scoring untrusted lengths.
+for required in ('combined_duration(', 'rounded_duration(item->get_length(), file_length)',
+                 'duration_difference(file_length, length, difference)',
+                 'duration_budget(citems, max_delta)', 'add_duration_difference('):
+    assert required in duration_route, required
+assert 'static_cast<int>(round(' not in duration_route
+assert 'abs(' not in duration_route
+assert 'discogs_duration_seconds +' not in duration_route
+assert duration_route.index('combined_duration(') < duration_route.index('if (!known_duration) return MATCH_NA;')
+assert duration_route.index('track_lengths.push_back(seconds)') < duration_route.index('for (size_t i = 0; i < citems; ++i)')
+assert 'std::isfinite(value)' in duration_helper
+assert 'difference > budget - total' in duration_helper
+
 for unit_runner in ("scripts/run-msvc-unit-tests.ps1", ".github/workflows/validation.yml"):
     assert "duration_match_test.cpp" in (root / unit_runner).read_text(encoding="utf-8-sig")
 # GitHub may defer synchronization of PR heads after connector Contents
@@ -2602,6 +2615,29 @@ assert 'runner_qa_release_totals_matching(files);' in number_qa_source.split(
     'void CTrackMatchingDialog::test_selection_recovery(', 1)[1]
 assert 'update_info' not in counter_qa and 'write_tags(' not in counter_qa
 print("PASS: native release counter regression covers inline/scalar totals, malformed/multivalued fields, mixed disc sizes and recovery.")
+
+# Run the original public matcher in the native host for duration boundaries,
+# not a reimplementation of its matching policy.
+domain_qa = number_qa_source.split('static void runner_qa_duration_domain_matching(', 1)[1].split(
+    'void CTrackMatchingDialog::test_selection_recovery(', 1)[0]
+for required in ('writer.match_tracks();', 'hints->add_hint_forced(', 'hints->on_done();',
+                 'check(150, 195, 120, 180, 30, 15, MATCH_SUCCESS)',
+                 'check(125, 185, 120, 180, 0, 0, MATCH_SUCCESS)',
+                 'check(126, 185, 120, 180, 0, 0, MATCH_FAIL)',
+                 'check(120, 180, max, 180, 1, 0, MATCH_FAIL)',
+                 'check(120, 180, 0, 0, -1, 0, MATCH_FAIL)',
+                 'check(120, static_cast<double>(max) + 1, 120, max, 0, 0, MATCH_FAIL)',
+                 'check(120, 180, 0, 0, 0, 0, MATCH_ASSUME)',
+                 'check(120, 180, 0, 0, 0, 0, MATCH_FAIL, false, false)',
+                 'check(120, 180, -1, 180, 0, 0, MATCH_ASSUME, false, true, false)',
+                 'mapping.enabled != (expected != MATCH_FAIL)', 'restore();',
+                 'DISCOGGER_NATIVE_DURATION_DOMAIN_QA=PASS'):
+    assert required in domain_qa, required
+assert 'runner_qa_duration_domain_matching(files);' in number_qa_source.split(
+    'void CTrackMatchingDialog::test_selection_recovery(', 1)[1]
+assert 'update_info' not in domain_qa and 'write_tags(' not in domain_qa
+print("PASS: native duration matching rejects overflow/negative evidence while retaining missing-data policy, budget boundaries and recovery.")
+
 
 
 # The FIRST native search completion runs after potentially long remote I/O.

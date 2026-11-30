@@ -2,6 +2,7 @@
 #include "resource.h"
 #include <gdiplus.h>
 #include <filesystem> //makeBuffer
+#include <limits>
 
 #include "SDK\imageViewer.h"
 #include "libPPUI\clipboard.h"
@@ -466,12 +467,121 @@ static void runner_qa_release_totals_matching(metadb_handle_list_cref files) {
     log_msg("DISCOGGER_NATIVE_RELEASE_TOTAL_MATCH_QA=PASS");
 }
 
+// Exercise checked duration scoring through the original TagWriter route.
+static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
+    struct restore_settings {
+        bool duration = CONF.match_tracks_using_duration;
+        bool number = CONF.match_tracks_using_number;
+        bool assumption = CONF.assume_tracks_sorted;
+        ~restore_settings() {
+            CONF.match_tracks_using_duration = duration;
+            CONF.match_tracks_using_number = number;
+            CONF.assume_tracks_sorted = assumption;
+        }
+    } settings;
+    file_info_impl original;
+    if (files.get_count() != 1 || !files[0] || !files[0]->get_info(original))
+        throw std::runtime_error("Duration domain QA requires one synthetic source");
+    pfc::string8 path = files[0]->get_path();
+    path << ".duration-domain-qa";
+    auto second = metadb::get()->handle_create(playable_location_impl(path, 0));
+    if (second == files[0]) throw std::runtime_error("Duration domain QA handle collision");
+    metadb_handle_list selected = files;
+    selected.add_item(second);
+    const auto stats = files[0]->get_filestats();
+    const auto restore = [&] {
+        auto hints = metadb_hint_list_v3::create();
+        hints->add_hint_forced(files[0], original, stats, true);
+        hints->on_done();
+    };
+    auto release = std::make_shared<Release>("411002");
+    release->loaded = release->loaded_preview = true;
+    auto disc = std::make_shared<ReleaseDisc>();
+    disc->disc_number = 1;
+    disc->tracks.append_single(std::make_shared<ReleaseTrack>());
+    disc->tracks.append_single(std::make_shared<ReleaseTrack>());
+    release->discs.append_single(disc);
+    TagWriter writer(std::make_shared<file_info_manager>(selected), release);
+    const auto check = [&](double a, double b, int main_a, int main_b, int hidden_a, int hidden_b,
+                           int expected, bool reversed = false, bool assumption = true, bool duration = true) {
+        CONF.match_tracks_using_duration = duration;
+        CONF.match_tracks_using_number = false;
+        CONF.assume_tracks_sorted = assumption;
+        const double lengths[] = {a, b};
+        const int main[] = {main_a, main_b}, hidden[] = {hidden_a, hidden_b};
+        file_info_impl expected_info[2];
+        auto hints = metadb_hint_list_v3::create();
+        for (size_t i = 0; i < 2; ++i) {
+            disc->tracks[i]->discogs_duration_seconds = main[i];
+            disc->tracks[i]->discogs_hidden_duration_seconds = hidden[i];
+            auto& info = expected_info[i];
+            info = original;
+            for (const char* field : {"TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS"})
+                info.meta_remove_field(field);
+            info.set_length(lengths[i]);
+            hints->add_hint_forced(selected[i], info, stats, true);
+        }
+        hints->on_done();
+        for (size_t i = 0; i < 2; ++i) {
+            file_info_impl actual;
+            if (!selected[i]->get_info(actual) || !file_info::g_is_meta_equal(expected_info[i], actual) ||
+                selected[i]->get_length() != lengths[i])
+                throw std::runtime_error("Duration domain QA snapshot was not applied");
+        }
+        writer.match_tracks();
+        if (writer.m_match_status != expected || writer.m_track_mappings.get_count() != 2)
+            throw std::runtime_error(std::string("Native duration domain mismatch: expected=") +
+                std::to_string(expected) + " actual=" + std::to_string(writer.m_match_status));
+        for (size_t i = 0; i < 2; ++i) {
+            const auto& mapping = writer.m_track_mappings[i];
+            if (mapping.enabled != (expected != MATCH_FAIL) || mapping.file_index != i ||
+                (expected != MATCH_FAIL && (mapping.discogs_disc != 0 ||
+                 mapping.discogs_track != static_cast<int>(reversed ? 1 - i : i))))
+                throw std::runtime_error("Native duration domain lost candidate identity or approvals");
+        }
+    };
+    const int max = (std::numeric_limits<int>::max)();
+    const int min = (std::numeric_limits<int>::min)();
+    try {
+        check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS);
+        check(180, 120, 120, 180, 0, 0, MATCH_SUCCESS, true);
+        check(150, 195, 120, 180, 30, 15, MATCH_SUCCESS);
+        check(125, 185, 120, 180, 0, 0, MATCH_SUCCESS);
+        check(126, 185, 120, 180, 0, 0, MATCH_FAIL);
+        check(120, 180, -1, 180, 0, 0, MATCH_FAIL);
+        check(120, 180, 120, 180, -1, 0, MATCH_FAIL);
+        check(120, 180, min, 180, 0, 0, MATCH_FAIL);
+        check(120, 180, 120, 180, max, 0, MATCH_FAIL);
+        check(120, 180, max, 180, 1, 0, MATCH_FAIL);
+        check(120, 180, 0, 0, -1, 0, MATCH_FAIL);
+        check(120, 180, 0, 0, 0, 0, MATCH_ASSUME);
+        check(120, 180, 0, 0, 0, 0, MATCH_FAIL, false, false);
+        check(120, static_cast<double>(max) + 1, 120, max, 0, 0, MATCH_FAIL);
+        check(120, 120, 120, 120, 0, 0, MATCH_FAIL);
+        check(120, 121, 120, 180, 0, 0, MATCH_FAIL);
+        check(120, 180, 0, 180, 120, 0, MATCH_SUCCESS);
+        check(120, 180, 0, 0, 120, 180, MATCH_ASSUME);
+        check(120, 180, -1, 180, 0, 0, MATCH_ASSUME, false, true, false);
+        check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS);
+    } catch (...) {
+        restore();
+        throw;
+    }
+    restore();
+    file_info_impl restored;
+    if (!files[0]->get_info(restored) || !file_info::g_is_meta_equal(original, restored) ||
+        files[0]->get_length() != original.get_length())
+        throw std::runtime_error("Duration domain QA did not restore its synthetic source");
+    log_msg("DISCOGGER_NATIVE_DURATION_DOMAIN_QA=PASS");
+}
+
 void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_list_cref files) {
     if (g_discogs->track_matching_dialog || files.get_count() != 1)
         throw std::runtime_error("Expected one synthetic file and no active matching dialog");
     runner_qa_numbered_track_matching(files);
     runner_qa_partial_disc_matching(files);
     runner_qa_release_totals_matching(files);
+    runner_qa_duration_domain_matching(files);
     // The original OnInitDialog populates rows before InitUiList. A redraw
     // request without a bound control must be harmless for both presenters.
     {
