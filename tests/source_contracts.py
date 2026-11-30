@@ -3281,6 +3281,7 @@ for required in (
     'rows.reorder_map_elements(', 'rows.ListUserCmd(',
     'rows.GetDiscogsTrackUiLvSize() != 2', 'writer->m_track_mappings[0] != manual',
     '!no_op_text.equals(displayed(false, 0))', 'CONF.release_discogs_format_string = formats.track',
+    'Native matching control retained stale rendered metadata/format: expected [',
     'DISCOGGER_NATIVE_MATCHING_RENDER_REFRESH_QA=PASS',
 ):
     assert required in matching_qa, required

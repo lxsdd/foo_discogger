@@ -176,7 +176,8 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
             };
             auto contains = [&](const pfc::string8& text, const char* expected) {
                 if (std::string(text.get_ptr()).find(expected) == std::string::npos)
-                    throw std::runtime_error("Native matching control retained stale rendered metadata/format");
+                    throw std::runtime_error(std::string("Native matching control retained stale rendered metadata/format: expected [") +
+                        expected + "] in [" + text.get_ptr() + "]");
             };
             CONF.release_discogs_format_string = "%TRACK_TITLE%|%RELEASE_YEAR%|%RELEASE_COUNTRY%";
             CONF.release_file_format_string = "Local|%TITLE%";
