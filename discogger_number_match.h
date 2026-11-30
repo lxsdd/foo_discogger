@@ -1,9 +1,47 @@
 #pragma once
 #include <cstddef>
+#include <limits>
 
 // Missing DISCNUMBER and multiple numbering conventions can identify more
 // than one release track. Never silently choose the first matching track.
 namespace discogger_number_matching {
+// Accept a positive decimal position, optionally followed by a positive total
+// (the conventional TRACKNUMBER "1/12"). Consume the entire value; a numeric
+// prefix, overflow or inconsistent total is not evidence for a track match.
+inline bool parse_number(const char* text, int& number) noexcept {
+    if (!text) return false;
+    const auto space = [](char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+    };
+    const char* p = text;
+    const auto positive = [&p](int& value) {
+        int parsed = 0;
+        const char* start = p;
+        while (*p >= '0' && *p <= '9') {
+            const int digit = *p++ - '0';
+            if (parsed > ((std::numeric_limits<int>::max)() - digit) / 10) return false;
+            parsed = parsed * 10 + digit;
+        }
+        if (p == start || parsed == 0) return false;
+        value = parsed;
+        return true;
+    };
+    while (space(*p)) ++p;
+    int position = 0;
+    if (!positive(position)) return false;
+    while (space(*p)) ++p;
+    if (*p == '/') {
+        ++p;
+        while (space(*p)) ++p;
+        int total = 0;
+        if (!positive(total) || position > total) return false;
+        while (space(*p)) ++p;
+    }
+    if (*p != '\0') return false;
+    number = position; // A rejected value must leave the caller's output intact.
+    return true;
+}
+
 class unique_number_match {
 public:
     void consider(int requested_disc, int requested_track,

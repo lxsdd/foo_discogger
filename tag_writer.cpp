@@ -264,22 +264,24 @@ int TagWriter::order_tracks_by_number(track_mappings_list_type &mappings) {
     for (size_t i = 0; i < citems; ++i) {
         const metadb_handle_ptr item = m_finfo_manager->items.get_item(i);
         if (!item) return MATCH_FAIL;
-        item->get_info(finfo);
+        if (!item->get_info(finfo)) return MATCH_FAIL;
 
+        // Missing numbering may use the explicitly configured assumption.
+        // Present but malformed/multivalued numbering must never be discarded
+        // as missing, nor accepted merely because it starts with a digit.
+        if (finfo.meta_get_count_by_name("DISCNUMBER") > 1 ||
+            finfo.meta_get_count_by_name("TRACKNUMBER") > 1) return MATCH_FAIL;
         const char* disc_number_s = finfo.meta_get("DISCNUMBER", 0);
         const char* track_number_s = finfo.meta_get("TRACKNUMBER", 0);
         int disc_number = 0, track_number = 0;
-        try {
-            if (disc_number_s != nullptr) disc_number = std::stoi(disc_number_s);
-            if (track_number_s == nullptr) {
-                ++missing;
-                continue;
-            }
-            track_number = std::stoi(track_number_s);
-        } catch (const std::exception&) {
+        if (disc_number_s && !discogger_number_matching::parse_number(disc_number_s, disc_number))
+            return MATCH_FAIL;
+        if (!track_number_s) {
             ++missing;
             continue;
         }
+        if (!discogger_number_matching::parse_number(track_number_s, track_number))
+            return MATCH_FAIL;
 
         discogger_number_matching::unique_number_match match;
         size_t absolute_track_number = 0;
@@ -300,10 +302,9 @@ int TagWriter::order_tracks_by_number(track_mappings_list_type &mappings) {
         // ambiguity is MATCH_FAIL, not MATCH_NA: never fall back to assumed
         // list order when numbered tracks disagree.
         if (match.ambiguous()) return MATCH_FAIL;
-        if (!match.unique()) {
-            ++missing;
-            continue;
-        }
+        // Explicit numbering that identifies no release track is conflicting
+        // evidence, not permission to fall back to positional approval.
+        if (!match.unique()) return MATCH_FAIL;
         const size_t disc_index = match.disc_index();
         const size_t track_index = match.track_index();
         for (size_t k = 0; k < used.get_count(); ++k) {

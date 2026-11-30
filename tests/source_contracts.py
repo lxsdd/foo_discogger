@@ -2508,6 +2508,34 @@ assert "if (match.ambiguous()) return MATCH_FAIL;" in numbered_body
 assert numbered_body.index("if (match.ambiguous())") < numbered_body.index("mappings[i].enabled = true;")
 print("PASS: ambiguous multidisc track numbers cannot auto-approve the first hit.")
 
+# Present but invalid/unmatched numbering is conflicting evidence. It must
+# never become MATCH_NA and fall through to enabled positional assignments.
+assert 'std::stoi' not in numbered_body
+assert 'if (!item->get_info(finfo)) return MATCH_FAIL;' in numbered_body
+assert 'finfo.meta_get_count_by_name("DISCNUMBER") > 1' in numbered_body
+assert 'finfo.meta_get_count_by_name("TRACKNUMBER") > 1' in numbered_body
+assert 'parse_number(disc_number_s, disc_number)' in numbered_body
+assert 'parse_number(track_number_s, track_number)' in numbered_body
+assert 'if (!match.unique()) return MATCH_FAIL;' in numbered_body
+assert numbered_body.count('++missing;') == 1
+assert numbered_body.index('parse_number(disc_number_s') < numbered_body.index('if (!track_number_s)')
+number_qa_source = (root / 'track_matching_dialog.cpp').read_text(encoding='utf-8-sig')
+number_qa = number_qa_source.split('static void runner_qa_numbered_track_matching(', 1)[1].split(
+    'void CTrackMatchingDialog::test_selection_recovery(', 1)[0]
+for required in ('writer.match_tracks();', 'hints->add_hint_forced(', 'hints->on_done();',
+                 'file_info::g_is_meta_equal(info, actual)', 'hint(original);',
+                 'CONF.assume_tracks_sorted = true;', 'CONF.assume_tracks_sorted = false;',
+                 'check(nullptr, nullptr, MATCH_ASSUME)', 'check(nullptr, nullptr, MATCH_FAIL)',
+                 'check(number, "1", MATCH_FAIL)', 'check("1", number, MATCH_FAIL)',
+                 'check("1", "1", MATCH_FAIL, true)', 'check("1", "1", MATCH_FAIL, false, true)',
+                 'DISCOGGER_NATIVE_NUMBER_METADATA_QA=PASS'):
+    assert required in number_qa, required
+assert 'runner_qa_numbered_track_matching(files);' in number_qa_source.split(
+    'void CTrackMatchingDialog::test_selection_recovery(', 1)[1]
+assert 'update_info' not in number_qa and 'write_tags(' not in number_qa
+print("PASS: complete numbered metadata is parsed strictly; original native matcher rejects conflicts even with assumption enabled.")
+
+
 # A failed or ambiguous match must never silently approve positional mappings.
 # Previously match_tracks() used "!= MATCH_SUCCESS" and enabled every row even
 # after route_discogs_track_order() returned MATCH_FAIL.

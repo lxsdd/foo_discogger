@@ -3,6 +3,21 @@
 #include "../discogger_match_policy.h"
 #include <cassert>
 int main() {
+    using discogger_number_matching::parse_number;
+    const char* valid_numbers[] = {"1", "01", " 1 ", "1/12", " 1 / 12 ", "\t1/1\r\n"};
+    for (const char* text : valid_numbers) {
+        int number = 99;
+        assert(parse_number(text, number) && number == 1);
+    }
+    int largest = 0;
+    assert(parse_number("2147483647/2147483647", largest) && largest == 2147483647);
+    const char* invalid_numbers[] = {nullptr, "", " ", "0", "-1", "+1", "1remix", "1.0",
+                            "1/", "1/0", "2/1", "1/2x", "1/2/3", "1 2", "0x1",
+                            "2147483648", "1/2147483648"};
+    for (const char* text : invalid_numbers) {
+        int number = 99;
+        assert(!parse_number(text, number) && number == 99);
+    }
     using discogger_result_alignment::valid_result_shape;
     using discogger_result_alignment::valid_track_location;
     assert(valid_track_location(0, 0, 1, 1));

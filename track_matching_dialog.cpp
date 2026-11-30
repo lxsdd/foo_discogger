@@ -41,9 +41,98 @@ pfc::string8 file_info_get_artist_name(file_info_impl finfo, metadb_handle_ptr i
 
 //private
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
+// Exercise the original TagWriter route against real host metadb snapshots.
+// Forced hints affect only the disposable runner profile's synthetic handle;
+// no physical tag update is invoked, and the original snapshot is restored.
+static void runner_qa_numbered_track_matching(metadb_handle_list_cref files) {
+    if (files.get_count() != 1 || !files[0])
+        throw std::runtime_error("Numbered matching QA requires one synthetic handle");
+    struct restore_settings {
+        bool duration = CONF.match_tracks_using_duration;
+        bool number = CONF.match_tracks_using_number;
+        bool assumption = CONF.assume_tracks_sorted;
+        ~restore_settings() {
+            CONF.match_tracks_using_duration = duration;
+            CONF.match_tracks_using_number = number;
+            CONF.assume_tracks_sorted = assumption;
+        }
+    } settings;
+    CONF.match_tracks_using_duration = false;
+    CONF.match_tracks_using_number = true;
+    CONF.assume_tracks_sorted = true; // Invalid evidence must block this fallback.
+    file_info_impl original;
+    if (!files[0]->get_info(original))
+        throw std::runtime_error("Numbered matching QA cannot read synthetic metadata");
+    const auto stats = files[0]->get_filestats();
+    const auto hint = [&](const file_info& info) {
+        auto hints = metadb_hint_list_v3::create();
+        hints->add_hint_forced(files[0], info, stats, true);
+        hints->on_done();
+    };
+    auto release = std::make_shared<Release>("410998");
+    release->loaded = release->loaded_preview = true;
+    auto disc = std::make_shared<ReleaseDisc>();
+    disc->disc_number = 1;
+    auto track = std::make_shared<ReleaseTrack>();
+    track->track_number = track->disc_track_number = 1;
+    disc->tracks.append_single(track);
+    release->discs.append_single(disc);
+    TagWriter writer(std::make_shared<file_info_manager>(files), release);
+    const auto check = [&](const char* track_value, const char* disc_value,
+                           int expected, bool multiple_track = false, bool multiple_disc = false) {
+        file_info_impl info = original;
+        info.meta_remove_field("TRACKNUMBER");
+        info.meta_remove_field("DISCNUMBER");
+        if (track_value) info.meta_set("TRACKNUMBER", track_value);
+        if (disc_value) info.meta_set("DISCNUMBER", disc_value);
+        if (multiple_track) info.meta_add("TRACKNUMBER", "2");
+        if (multiple_disc) info.meta_add("DISCNUMBER", "2");
+        hint(info);
+        file_info_impl actual;
+        if (!files[0]->get_info(actual) || !file_info::g_is_meta_equal(info, actual))
+            throw std::runtime_error("Native numbered matching test snapshot was not applied");
+        writer.match_tracks();
+        if (writer.m_match_status != expected || writer.m_track_mappings.get_count() != 1 ||
+            writer.m_track_mappings[0].enabled != (expected != MATCH_FAIL) ||
+            writer.m_track_mappings[0].discogs_disc != 0 ||
+            writer.m_track_mappings[0].discogs_track != 0 ||
+            writer.m_track_mappings[0].file_index != 0)
+            throw std::runtime_error(std::string("Native numbered matching accepted conflicting evidence: track=[") +
+                (track_value ? track_value : "missing") + "] disc=[" +
+                (disc_value ? disc_value : "missing") + "] status=" + std::to_string(writer.m_match_status));
+    };
+    try {
+        for (const char* number : {"1", "01", " 1 ", "1/12", " 1 / 12 "}) {
+            check(number, nullptr, MATCH_SUCCESS);
+            check("1", number, MATCH_SUCCESS);
+        }
+        for (const char* number : {"1remix", "1.0", "+1", "-1", "0", "1/", "1/0",
+                                  "2/1", "1/2x", "1/2/3", "2147483648", "1/2147483648", "2"}) {
+            check(number, "1", MATCH_FAIL);
+            check("1", number, MATCH_FAIL);
+        }
+        check("1", "1", MATCH_FAIL, true);
+        check("1", "1", MATCH_FAIL, false, true);
+        check(nullptr, "1remix", MATCH_FAIL);
+        check(nullptr, nullptr, MATCH_ASSUME); // Truly absent numbering retains explicit opt-in.
+        CONF.assume_tracks_sorted = false;
+        check(nullptr, nullptr, MATCH_FAIL);
+        check("1", "1", MATCH_SUCCESS); // Recovery after rejected/absent input.
+    } catch (...) {
+        hint(original);
+        throw;
+    }
+    hint(original);
+    file_info_impl restored;
+    if (!files[0]->get_info(restored) || !file_info::g_is_meta_equal(original, restored))
+        throw std::runtime_error("Native numbered matching QA did not restore its metadata snapshot");
+    log_msg("DISCOGGER_NATIVE_NUMBER_METADATA_QA=PASS");
+}
+
 void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_list_cref files) {
     if (g_discogs->track_matching_dialog || files.get_count() != 1)
         throw std::runtime_error("Expected one synthetic file and no active matching dialog");
+    runner_qa_numbered_track_matching(files);
     // The original OnInitDialog populates rows before InitUiList. A redraw
     // request without a bound control must be harmless for both presenters.
     {
