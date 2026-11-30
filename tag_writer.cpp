@@ -95,32 +95,58 @@ const std::vector<int(TagWriter::*)(track_mappings_list_type &)> TagWriter::m_ma
 };
 
 void TagWriter::match_tracks() {
-    m_match_status = route_discogs_track_order(m_track_mappings);
-    const auto action = discogger_match_policy::for_status(
-        m_match_status, MATCH_SUCCESS, MATCH_ASSUME);
-    if (action == discogger_match_policy::action::preserve) return;
-    if (action == discogger_match_policy::action::disable) {
-        // A failed number/duration match, ambiguous remix, or mismatched
-        // selection must never become an enabled list-order assignment.
-        // Clear even partial approvals left by an earlier successful matcher.
-        for (size_t i = 0; i < m_track_mappings.get_count(); ++i)
-            m_track_mappings[i].enabled = false;
-        return;
-    }
-
-    // MATCH_ASSUME is the sole route allowed to use list-order mapping.
-    const size_t citems = m_finfo_manager->items.get_count();
-    size_t ctracks = 0;
-    for (size_t i = 0; i < release->discs.get_count(); ++i) {
-        for (size_t j = 0; j < release->discs[i]->tracks.get_count(); ++j) {
-            if (ctracks >= citems) return;
-            track_mapping& tm = m_track_mappings[ctracks];
-            tm.enabled = true;
-            tm.discogs_disc = i;
-            tm.discogs_track = j;
-            ++ctracks;
+    // Publish one fully checked candidate. A late disc-hint conflict must
+    // disable every approval, including those supplied by duration matching.
+    track_mappings_list_type candidate;
+    int status = route_discogs_track_order(candidate);
+    const auto action = discogger_match_policy::for_status(status, MATCH_SUCCESS, MATCH_ASSUME);
+    if (action == discogger_match_policy::action::assume) {
+        // Only an explicitly configured assumption may use list order.
+        if (!release) status = MATCH_FAIL;
+        else {
+            size_t ordinal = 0;
+            for (size_t d = 0; d < release->discs.get_count(); ++d) {
+                for (size_t t = 0; t < release->discs[d]->tracks.get_count(); ++t) {
+                    if (ordinal >= candidate.get_count()) { status = MATCH_FAIL; break; }
+                    auto& tm = candidate[ordinal++];
+                    tm.enabled = true;
+                    tm.discogs_disc = d;
+                    tm.discogs_track = t;
+                }
+            }
         }
     }
+    if ((action == discogger_match_policy::action::preserve ||
+         action == discogger_match_policy::action::assume) && status != MATCH_FAIL &&
+        CONF.match_tracks_using_number && !numbered_disc_hints_match(candidate))
+        status = MATCH_FAIL;
+    if (discogger_match_policy::for_status(status, MATCH_SUCCESS, MATCH_ASSUME) ==
+        discogger_match_policy::action::disable) {
+        for (size_t i = 0; i < candidate.get_count(); ++i) candidate[i].enabled = false;
+    }
+    m_track_mappings = std::move(candidate);
+    m_match_status = status;
+}
+
+bool TagWriter::numbered_disc_hints_match(const track_mappings_list_type& mappings) {
+    // TRACKNUMBER may be absent on every file while DISCNUMBER is present.
+    // The number matcher then returns MATCH_NA; keep these remaining hints
+    // as constraints on the actual chosen duration/positional candidate.
+    for (size_t i = 0; i < mappings.get_count(); ++i) {
+        const auto& mapping = mappings[i];
+        if (!mapping.enabled || !valid_enabled_track_mapping(
+                release, mapping, m_finfo_manager->items.get_count())) return false;
+        const auto& item = m_finfo_manager->items[mapping.file_index];
+        file_info_impl info;
+        if (!item || !item->get_info(info)) return false;
+        const char* value = info.meta_get("DISCNUMBER", 0);
+        if (!value) continue;
+        int disc = 0;
+        if (info.meta_get_count_by_name("DISCNUMBER") != 1 ||
+            !discogger_number_matching::parse_number(value, disc) ||
+            release->discs[mapping.discogs_disc]->disc_number != disc) return false;
+    }
+    return true;
 }
 
 int TagWriter::route_discogs_track_order(track_mappings_list_type &mappings) {

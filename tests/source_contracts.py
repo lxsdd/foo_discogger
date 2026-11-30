@@ -2541,14 +2541,39 @@ print("PASS: complete numbered metadata is parsed strictly; original native matc
 # after route_discogs_track_order() returned MATCH_FAIL.
 matching = (root / "tag_writer.cpp").read_text(encoding="utf-8-sig")
 match_entry = matching.split("void TagWriter::match_tracks() {", 1)[1].split(
-    "int TagWriter::route_discogs_track_order(", 1)[0]
+    "bool TagWriter::numbered_disc_hints_match(", 1)[0]
 assert '#include "discogger_match_policy.h"' in matching
 assert "discogger_match_policy::for_status(" in match_entry
 assert "action::disable" in match_entry and "action::preserve" in match_entry
-assert "m_track_mappings[i].enabled = false;" in match_entry
-assert match_entry.index("m_track_mappings[i].enabled = false;") < match_entry.index("tm.enabled = true;")
+assert "track_mappings_list_type candidate;" in match_entry
+assert "route_discogs_track_order(candidate)" in match_entry
+assert "candidate[i].enabled = false;" in match_entry
+assert 'CONF.match_tracks_using_number && !numbered_disc_hints_match(candidate)' in match_entry
+assert match_entry.index('tm.enabled = true;') < match_entry.index('numbered_disc_hints_match(candidate)')
+assert match_entry.index('numbered_disc_hints_match(candidate)') < match_entry.index('candidate[i].enabled = false;')
+assert match_entry.index('candidate[i].enabled = false;') < match_entry.index('m_track_mappings = std::move(candidate);')
 assert "m_match_status != MATCH_SUCCESS" not in match_entry
-print("PASS: failed/ambiguous matching cannot silently enable positional assignments.")
+hint_guard = matching.split('bool TagWriter::numbered_disc_hints_match(', 1)[1].split(
+    'int TagWriter::route_discogs_track_order(', 1)[0]
+for required in ('valid_enabled_track_mapping(', 'mappings[i]', 'items[mapping.file_index]',
+                 '!item->get_info(info)', 'parse_number(value, disc)',
+                 'release->discs[mapping.discogs_disc]->disc_number != disc'):
+    assert required in hint_guard, required
+partial_qa = number_qa_source.split('static void runner_qa_partial_disc_matching(', 1)[1].split(
+    'void CTrackMatchingDialog::test_selection_recovery(', 1)[0]
+for required in ('writer.match_tracks();', 'hints->add_hint_forced(', 'info.set_length(',
+                 'check("2", "1", false, true, true, MATCH_FAIL)',
+                 'check("1", "2", true, true, true, MATCH_FAIL)',
+                 'check("2", "1", true, true, true, MATCH_SUCCESS)',
+                 'check("2", "1", false, false, true, MATCH_ASSUME)',
+                 'check("2", "1", true, true, false, MATCH_SUCCESS)',
+                 'mapping.enabled != (expected != MATCH_FAIL)',
+                 'hint(files[0], original)', 'DISCOGGER_NATIVE_PARTIAL_DISC_MATCH_QA=PASS'):
+    assert required in partial_qa, required
+assert 'runner_qa_partial_disc_matching(files);' in number_qa_source.split(
+    'void CTrackMatchingDialog::test_selection_recovery(', 1)[1]
+assert 'update_info' not in partial_qa and 'write_tags(' not in partial_qa
+print("PASS: staged automatic mappings retain partial disc hints; contradictions disable all duration/positional approvals.")
 
 # The FIRST native search completion runs after potentially long remote I/O.
 # Its HWND guard must precede all dialog mutations, not only the follow-up

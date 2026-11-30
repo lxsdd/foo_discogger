@@ -129,10 +129,108 @@ static void runner_qa_numbered_track_matching(metadb_handle_list_cref files) {
     log_msg("DISCOGGER_NATIVE_NUMBER_METADATA_QA=PASS");
 }
 
+// Missing track numbers must not erase independent disc-number evidence.
+// Only the existing synthetic handle and an isolated SDK-only QA handle are
+// used; hinting never opens or writes physical media.
+static void runner_qa_partial_disc_matching(metadb_handle_list_cref files) {
+    struct restore_settings {
+        bool duration = CONF.match_tracks_using_duration;
+        bool number = CONF.match_tracks_using_number;
+        bool assumption = CONF.assume_tracks_sorted;
+        ~restore_settings() {
+            CONF.match_tracks_using_duration = duration;
+            CONF.match_tracks_using_number = number;
+            CONF.assume_tracks_sorted = assumption;
+        }
+    } settings;
+    file_info_impl original;
+    if (files.get_count() != 1 || !files[0] || !files[0]->get_info(original))
+        throw std::runtime_error("Partial disc matching QA requires one synthetic source");
+    pfc::string8 second_path = files[0]->get_path();
+    second_path << ".disc-hint-qa";
+    auto second = metadb::get()->handle_create(playable_location_impl(second_path, 0));
+    if (second == files[0]) throw std::runtime_error("Partial disc matching QA handle collision");
+    metadb_handle_list selected = files;
+    selected.add_item(second);
+    const auto stats = files[0]->get_filestats();
+    const auto hint = [&](metadb_handle_ptr item, const file_info& info) {
+        auto hints = metadb_hint_list_v3::create();
+        hints->add_hint_forced(item, info, stats, true);
+        hints->on_done();
+    };
+    auto release = std::make_shared<Release>("410999");
+    release->loaded = release->loaded_preview = true;
+    for (int number : {1, 2}) {
+        auto disc = std::make_shared<ReleaseDisc>();
+        disc->disc_number = number;
+        auto track = std::make_shared<ReleaseTrack>();
+        track->track_number = number;
+        track->disc_track_number = 1;
+        track->discogs_duration_seconds = number == 1 ? 120 : 180;
+        disc->tracks.append_single(track);
+        release->discs.append_single(disc);
+    }
+    TagWriter writer(std::make_shared<file_info_manager>(selected), release);
+    const auto check = [&](const char* first_disc, const char* second_disc,
+                           bool duration, bool numbering, bool assumption, int expected) {
+        CONF.match_tracks_using_duration = duration;
+        CONF.match_tracks_using_number = numbering;
+        CONF.assume_tracks_sorted = assumption;
+        for (size_t i = 0; i < 2; ++i) {
+            file_info_impl info = original;
+            info.meta_remove_field("TRACKNUMBER");
+            info.meta_remove_field("DISCNUMBER");
+            const char* value = i == 0 ? first_disc : second_disc;
+            if (value) info.meta_set("DISCNUMBER", value);
+            // Unique durations deliberately reverse the positional order.
+            info.set_length(i == 0 ? 180 : 120);
+            hint(selected[i], info);
+            file_info_impl actual;
+            if (!selected[i]->get_info(actual) || !file_info::g_is_meta_equal(info, actual) ||
+                selected[i]->get_length() != info.get_length())
+                throw std::runtime_error("Partial disc matching QA snapshot was not applied");
+        }
+        writer.match_tracks();
+        if (writer.m_match_status != expected || writer.m_track_mappings.get_count() != 2)
+            throw std::runtime_error(std::string("Native partial disc hints were discarded: expected=") +
+                std::to_string(expected) + " actual=" + std::to_string(writer.m_match_status));
+        for (size_t i = 0; i < 2; ++i) {
+            const auto& mapping = writer.m_track_mappings[i];
+            if (mapping.enabled != (expected != MATCH_FAIL) || mapping.file_index != i ||
+                (expected != MATCH_FAIL && (mapping.discogs_track != 0 ||
+                 mapping.discogs_disc != static_cast<int>(duration ? 1 - i : i))))
+                throw std::runtime_error("Native partial disc matching lost approvals or chosen track identity");
+        }
+    };
+    try {
+        check("1", "2", false, true, true, MATCH_ASSUME);
+        check("2", "1", false, true, true, MATCH_FAIL);
+        check("2", nullptr, false, true, true, MATCH_FAIL);
+        check(nullptr, "2", false, true, true, MATCH_ASSUME);
+        check("3", "2", false, true, true, MATCH_FAIL);
+        check("2", "1", true, true, true, MATCH_SUCCESS);
+        check("1", "2", true, true, true, MATCH_FAIL); // Clear earlier duration approvals.
+        check("2", "1", false, false, true, MATCH_ASSUME); // Explicitly disabled number matching.
+        check("1", "2", false, true, false, MATCH_FAIL);
+        check(nullptr, nullptr, false, true, true, MATCH_ASSUME);
+        check("2", "1", true, true, false, MATCH_SUCCESS); // Recovery, no assumption needed.
+    } catch (...) {
+        hint(files[0], original);
+        throw;
+    }
+    hint(files[0], original);
+    file_info_impl restored;
+    if (!files[0]->get_info(restored) || !file_info::g_is_meta_equal(original, restored) ||
+        files[0]->get_length() != original.get_length())
+        throw std::runtime_error("Partial disc matching QA did not restore its synthetic source");
+    log_msg("DISCOGGER_NATIVE_PARTIAL_DISC_MATCH_QA=PASS");
+}
+
 void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_list_cref files) {
     if (g_discogs->track_matching_dialog || files.get_count() != 1)
         throw std::runtime_error("Expected one synthetic file and no active matching dialog");
     runner_qa_numbered_track_matching(files);
+    runner_qa_partial_disc_matching(files);
     // The original OnInitDialog populates rows before InitUiList. A redraw
     // request without a bound control must be harmless for both presenters.
     {
