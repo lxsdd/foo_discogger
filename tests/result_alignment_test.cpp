@@ -18,6 +18,31 @@ int main() {
         int number = 99;
         assert(!parse_number(text, number) && number == 99);
     }
+    int position = 99, total = 99;
+    assert(parse_number(" 02 / 12 ", position, &total) && position == 2 && total == 12);
+    assert(parse_number("2", position, &total) && position == 2 && total == 0);
+    position = total = 99;
+    assert(!parse_number("2/1", position, &total) && position == 99 && total == 99);
+    using discogger_number_matching::parse_total;
+    assert(parse_total(" 02 ", total) && total == 2);
+    assert(parse_total("2147483647", total) && total == 2147483647);
+    const char* invalid_totals[] = {nullptr, "", "0", "-1", "2x", "2/2", "2147483648"};
+    for (const char* text : invalid_totals) {
+        total = 99;
+        assert(!parse_total(text, total) && total == 99);
+    }
+    using discogger_number_matching::track_total_matches;
+    using discogger_number_matching::disc_total_matches;
+    assert(track_total_matches(4, 4, 2)); // Whole-release convention.
+    assert(track_total_matches(2, 4, 2)); // Per-disc convention.
+    assert(!track_total_matches(3, 4, 2));
+    assert(!track_total_matches(0, 4, 2));
+    assert(!track_total_matches(-1, 4, 2));
+    assert(!track_total_matches(1, 0, 0));
+    assert(disc_total_matches(2, 2));
+    assert(!disc_total_matches(1, 2));
+    assert(!disc_total_matches(0, 2));
+    assert(!disc_total_matches(-1, 2));
     using discogger_result_alignment::valid_result_shape;
     using discogger_result_alignment::valid_track_location;
     assert(valid_track_location(0, 0, 1, 1));

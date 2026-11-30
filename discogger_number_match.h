@@ -8,7 +8,7 @@ namespace discogger_number_matching {
 // Accept a positive decimal position, optionally followed by a positive total
 // (the conventional TRACKNUMBER "1/12"). Consume the entire value; a numeric
 // prefix, overflow or inconsistent total is not evidence for a track match.
-inline bool parse_number(const char* text, int& number) noexcept {
+inline bool parse_number(const char* text, int& number, int* total_out = nullptr) noexcept {
     if (!text) return false;
     const auto space = [](char c) {
         return c == ' ' || c == '\t' || c == '\r' || c == '\n';
@@ -28,18 +28,38 @@ inline bool parse_number(const char* text, int& number) noexcept {
     };
     while (space(*p)) ++p;
     int position = 0;
+    int declared_total = 0;
     if (!positive(position)) return false;
     while (space(*p)) ++p;
     if (*p == '/') {
         ++p;
         while (space(*p)) ++p;
-        int total = 0;
-        if (!positive(total) || position > total) return false;
+        if (!positive(declared_total) || position > declared_total) return false;
         while (space(*p)) ++p;
     }
     if (*p != '\0') return false;
     number = position; // A rejected value must leave the caller's output intact.
+    if (total_out) *total_out = declared_total;
     return true;
+}
+
+// Standalone counters are scalar totals, not another position/total pair.
+inline bool parse_total(const char* text, int& total) noexcept {
+    int value = 0, denominator = 0;
+    if (!parse_number(text, value, &denominator) || denominator != 0) return false;
+    total = value;
+    return true;
+}
+
+inline bool track_total_matches(int total, std::size_t release_tracks,
+                                std::size_t disc_tracks) noexcept {
+    // Both whole-release and per-disc track counters occur in file metadata.
+    return total > 0 && (static_cast<std::size_t>(total) == release_tracks ||
+                         static_cast<std::size_t>(total) == disc_tracks);
+}
+
+inline bool disc_total_matches(int total, std::size_t release_discs) noexcept {
+    return total > 0 && static_cast<std::size_t>(total) == release_discs;
 }
 
 class unique_number_match {

@@ -83,6 +83,8 @@ static void runner_qa_numbered_track_matching(metadb_handle_list_cref files) {
         file_info_impl info = original;
         info.meta_remove_field("TRACKNUMBER");
         info.meta_remove_field("DISCNUMBER");
+        info.meta_remove_field("TOTALTRACKS");
+        info.meta_remove_field("TOTALDISCS");
         if (track_value) info.meta_set("TRACKNUMBER", track_value);
         if (disc_value) info.meta_set("DISCNUMBER", disc_value);
         if (multiple_track) info.meta_add("TRACKNUMBER", "2");
@@ -102,7 +104,7 @@ static void runner_qa_numbered_track_matching(metadb_handle_list_cref files) {
                 (disc_value ? disc_value : "missing") + "] status=" + std::to_string(writer.m_match_status));
     };
     try {
-        for (const char* number : {"1", "01", " 1 ", "1/12", " 1 / 12 "}) {
+        for (const char* number : {"1", "01", " 1 ", "1/1", " 1 / 1 "}) {
             check(number, nullptr, MATCH_SUCCESS);
             check("1", number, MATCH_SUCCESS);
         }
@@ -180,6 +182,8 @@ static void runner_qa_partial_disc_matching(metadb_handle_list_cref files) {
             file_info_impl info = original;
             info.meta_remove_field("TRACKNUMBER");
             info.meta_remove_field("DISCNUMBER");
+            info.meta_remove_field("TOTALTRACKS");
+            info.meta_remove_field("TOTALDISCS");
             const char* value = i == 0 ? first_disc : second_disc;
             if (value) info.meta_set("DISCNUMBER", value);
             // Unique durations deliberately reverse the positional order.
@@ -226,11 +230,248 @@ static void runner_qa_partial_disc_matching(metadb_handle_list_cref files) {
     log_msg("DISCOGGER_NATIVE_PARTIAL_DISC_MATCH_QA=PASS");
 }
 
+// Compare declared edition counters through the original automatic matcher.
+static void runner_qa_release_totals_matching(metadb_handle_list_cref files) {
+    struct restore_settings {
+        bool duration = CONF.match_tracks_using_duration;
+        bool number = CONF.match_tracks_using_number;
+        bool assumption = CONF.assume_tracks_sorted;
+        ~restore_settings() {
+            CONF.match_tracks_using_duration = duration;
+            CONF.match_tracks_using_number = number;
+            CONF.assume_tracks_sorted = assumption;
+        }
+    } settings;
+    file_info_impl original;
+    if (files.get_count() != 1 || !files[0] || !files[0]->get_info(original))
+        throw std::runtime_error("Release total QA requires one synthetic source");
+    pfc::string8 path = files[0]->get_path();
+    path << ".release-totals-qa";
+    auto second = metadb::get()->handle_create(playable_location_impl(path, 0));
+    if (second == files[0]) throw std::runtime_error("Release total QA handle collision");
+    metadb_handle_list selected = files;
+    selected.add_item(second);
+    const auto stats = files[0]->get_filestats();
+    const auto hint = [&](metadb_handle_ptr item, const file_info& info) {
+        auto hints = metadb_hint_list_v3::create();
+        hints->add_hint_forced(item, info, stats, true);
+        hints->on_done();
+    };
+    auto release = std::make_shared<Release>("411000");
+    release->loaded = release->loaded_preview = true;
+    for (int number : {1, 2}) {
+        auto disc = std::make_shared<ReleaseDisc>();
+        disc->disc_number = number;
+        auto track = std::make_shared<ReleaseTrack>();
+        track->track_number = number;
+        track->disc_track_number = 1;
+        track->discogs_duration_seconds = number == 1 ? 120 : 180;
+        disc->tracks.append_single(track);
+        release->discs.append_single(disc);
+    }
+    TagWriter writer(std::make_shared<file_info_manager>(selected), release);
+    enum class source { numbers, duration, assumption, disabled };
+    const auto check = [&](const char* track_total, const char* disc_total,
+                           const char* inline_track_total, const char* inline_disc_total,
+                           int expected, source mode = source::numbers,
+                           const char* duplicate_field = nullptr) {
+        CONF.match_tracks_using_duration = mode == source::duration;
+        CONF.match_tracks_using_number = mode != source::disabled;
+        CONF.assume_tracks_sorted = true;
+        file_info_impl expected_info[2];
+        auto hints = metadb_hint_list_v3::create();
+        for (size_t i = 0; i < 2; ++i) {
+            auto& info = expected_info[i];
+            info = original;
+            for (const char* field : {"TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS"})
+                info.meta_remove_field(field);
+            if (mode == source::numbers) {
+                pfc::string8 track_number = "1"; // Per-disc numbering, both discs.
+                pfc::string8 disc_number = std::to_string(i + 1).c_str();
+                if (inline_track_total) track_number << "/" << inline_track_total;
+                if (inline_disc_total) disc_number << "/" << inline_disc_total;
+                info.meta_set("TRACKNUMBER", track_number);
+                info.meta_set("DISCNUMBER", disc_number);
+            }
+            if (track_total) info.meta_set("TOTALTRACKS", track_total);
+            if (disc_total) info.meta_set("TOTALDISCS", disc_total);
+            if (duplicate_field) info.meta_add(duplicate_field, "3");
+            info.set_length(i == 0 ? 180 : 120);
+            hints->add_hint_forced(selected[i], info, stats, true);
+        }
+        hints->on_done();
+        for (size_t i = 0; i < 2; ++i) {
+            const auto& info = expected_info[i];
+            file_info_impl actual;
+            if (!selected[i]->get_info(actual) || !file_info::g_is_meta_equal(info, actual) ||
+                selected[i]->get_length() != info.get_length())
+                throw std::runtime_error("Release total QA snapshot was not applied");
+        }
+        writer.match_tracks();
+        if (writer.m_match_status != expected || writer.m_track_mappings.get_count() != 2)
+            throw std::runtime_error(std::string("Native release total conflict: expected=") +
+                std::to_string(expected) + " actual=" + std::to_string(writer.m_match_status));
+        for (size_t i = 0; i < 2; ++i) {
+            const auto& mapping = writer.m_track_mappings[i];
+            const size_t target = mode == source::duration ? 1 - i : i;
+            if (mapping.enabled != (expected != MATCH_FAIL) || mapping.file_index != i ||
+                (expected != MATCH_FAIL && (mapping.discogs_disc != static_cast<int>(target) ||
+                 mapping.discogs_track != 0)))
+                throw std::runtime_error("Native release total validation lost candidate identity or approvals");
+        }
+    };
+    try {
+        check(nullptr, nullptr, nullptr, nullptr, MATCH_SUCCESS);
+        check("2", "2", nullptr, nullptr, MATCH_SUCCESS);
+        check("1", "2", nullptr, nullptr, MATCH_SUCCESS); // Per-disc track total.
+        check(nullptr, nullptr, "2", "2", MATCH_SUCCESS);
+        check("2", "2", "1", "2", MATCH_SUCCESS); // Local inline + global standalone total.
+        check(nullptr, nullptr, "3", "2", MATCH_FAIL);
+        check(nullptr, nullptr, "2", "3", MATCH_FAIL);
+        check("3", "2", nullptr, nullptr, MATCH_FAIL);
+        check("2", "1", nullptr, nullptr, MATCH_FAIL);
+        for (const char* bad : {"0", "-1", "2junk", "2/2", "2147483648"}) {
+            check(bad, "2", nullptr, nullptr, MATCH_FAIL);
+            check("2", bad, nullptr, nullptr, MATCH_FAIL);
+        }
+        check("2", "2", nullptr, nullptr, MATCH_FAIL, source::numbers, "TOTALTRACKS");
+        check("2", "2", nullptr, nullptr, MATCH_FAIL, source::numbers, "TOTALDISCS");
+        check("2", "2", nullptr, nullptr, MATCH_SUCCESS, source::duration);
+        check("3", "2", nullptr, nullptr, MATCH_FAIL, source::duration);
+        check("2", "2", nullptr, nullptr, MATCH_ASSUME, source::assumption);
+        check("2", "3", nullptr, nullptr, MATCH_FAIL, source::assumption);
+        check("3", "3", nullptr, nullptr, MATCH_ASSUME, source::disabled);
+        check("2", "2", nullptr, nullptr, MATCH_SUCCESS); // Recovery after rejection.
+
+        // Different disc sizes distinguish a per-target-disc counter from a
+        // whole-release counter, even after the duration matcher reorders files.
+        auto extra_track = std::make_shared<ReleaseTrack>();
+        extra_track->discogs_duration_seconds = 140;
+        release->discs[0]->tracks.append_single(extra_track);
+        pfc::string8 third_path = path;
+        third_path << ".third";
+        auto third = metadb::get()->handle_create(playable_location_impl(third_path, 0));
+        if (third == files[0] || third == second)
+            throw std::runtime_error("Mixed-disc total QA handle collision");
+        selected.add_item(third);
+        TagWriter mixed(std::make_shared<file_info_manager>(selected), release);
+        const auto check_mixed = [&](const char* a, const char* b, const char* c, int expected) {
+            CONF.match_tracks_using_duration = true;
+            CONF.match_tracks_using_number = true;
+            const char* totals[] = {a, b, c};
+            const int lengths[] = {180, 120, 140};
+            const int discs[] = {1, 0, 0}, tracks[] = {0, 0, 1};
+            file_info_impl expected_info[3];
+            auto hints = metadb_hint_list_v3::create();
+            for (size_t i = 0; i < 3; ++i) {
+                auto& info = expected_info[i];
+                info = original;
+                for (const char* field : {"TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS"})
+                    info.meta_remove_field(field);
+                info.meta_set("TOTALTRACKS", totals[i]);
+                info.set_length(lengths[i]);
+                hints->add_hint_forced(selected[i], info, stats, true);
+            }
+            hints->on_done();
+            for (size_t i = 0; i < 3; ++i) {
+                const auto& info = expected_info[i];
+                file_info_impl actual;
+                if (!selected[i]->get_info(actual) || !file_info::g_is_meta_equal(info, actual) ||
+                    selected[i]->get_length() != info.get_length())
+                    throw std::runtime_error("Mixed-disc total QA snapshot was not applied");
+            }
+            mixed.match_tracks();
+            if (mixed.m_match_status != expected || mixed.m_track_mappings.get_count() != 3)
+                throw std::runtime_error("Native mixed-disc totals did not constrain the chosen edition");
+            for (size_t i = 0; i < 3; ++i) {
+                const auto& mapping = mixed.m_track_mappings[i];
+                if (mapping.enabled != (expected != MATCH_FAIL) || mapping.file_index != i ||
+                    (expected != MATCH_FAIL && (mapping.discogs_disc != discs[i] ||
+                     mapping.discogs_track != tracks[i])))
+                    throw std::runtime_error("Native mixed-disc total validation lost the duration candidate");
+            }
+        };
+        check_mixed("1", "2", "2", MATCH_SUCCESS);
+        check_mixed("2", "1", "2", MATCH_FAIL);
+        check_mixed("3", "3", "3", MATCH_SUCCESS);
+        check_mixed("1", "2", "2", MATCH_SUCCESS);
+
+        // Preserve conventional 1/12 numbering on a genuinely twelve-track
+        // edition, rather than pretending that a one-track release has twelve.
+        auto album = std::make_shared<Release>("411001");
+        album->loaded = album->loaded_preview = true;
+        auto album_disc = std::make_shared<ReleaseDisc>();
+        album_disc->disc_number = 1;
+        metadb_handle_list album_files = files;
+        for (size_t i = 0; i < 12; ++i) {
+            auto album_track = std::make_shared<ReleaseTrack>();
+            album_track->track_number = album_track->disc_track_number = static_cast<int>(i + 1);
+            album_disc->tracks.append_single(album_track);
+            if (i != 0) {
+                pfc::string8 album_path = path;
+                album_path << ".album-" << std::to_string(i).c_str();
+                album_files.add_item(metadb::get()->handle_create(playable_location_impl(album_path, 0)));
+            }
+        }
+        album->discs.append_single(album_disc);
+        TagWriter album_writer(std::make_shared<file_info_manager>(album_files), album);
+        const auto check_album = [&](const char* declared, int expected) {
+            CONF.match_tracks_using_duration = false;
+            CONF.match_tracks_using_number = true;
+            file_info_impl expected_info[12];
+            auto hints = metadb_hint_list_v3::create();
+            for (size_t i = 0; i < 12; ++i) {
+                auto& info = expected_info[i];
+                info = original;
+                for (const char* field : {"TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS"})
+                    info.meta_remove_field(field);
+                pfc::string8 number = std::to_string(i + 1).c_str();
+                number << "/" << declared;
+                info.meta_set("TRACKNUMBER", number);
+                info.meta_set("DISCNUMBER", "1/1");
+                info.meta_set("TOTALTRACKS", "12");
+                info.meta_set("TOTALDISCS", "1");
+                hints->add_hint_forced(album_files[i], info, stats, true);
+            }
+            hints->on_done();
+            for (size_t i = 0; i < 12; ++i) {
+                const auto& info = expected_info[i];
+                file_info_impl actual;
+                if (!album_files[i]->get_info(actual) || !file_info::g_is_meta_equal(info, actual))
+                    throw std::runtime_error("Twelve-track edition QA snapshot was not applied");
+            }
+            album_writer.match_tracks();
+            if (album_writer.m_match_status != expected || album_writer.m_track_mappings.get_count() != 12)
+                throw std::runtime_error("Native twelve-track edition counter was not respected");
+            for (size_t i = 0; i < 12; ++i) {
+                const auto& mapping = album_writer.m_track_mappings[i];
+                if (mapping.enabled != (expected != MATCH_FAIL) || mapping.file_index != i ||
+                    (expected != MATCH_FAIL && (mapping.discogs_disc != 0 ||
+                     mapping.discogs_track != static_cast<int>(i))))
+                    throw std::runtime_error("Native twelve-track edition lost track identity or approvals");
+            }
+        };
+        check_album("12", MATCH_SUCCESS);
+        check_album("13", MATCH_FAIL);
+        check_album("12", MATCH_SUCCESS);
+    } catch (...) {
+        hint(files[0], original);
+        throw;
+    }
+    hint(files[0], original);
+    file_info_impl restored;
+    if (!files[0]->get_info(restored) || !file_info::g_is_meta_equal(original, restored) ||
+        files[0]->get_length() != original.get_length())
+        throw std::runtime_error("Release total QA did not restore its synthetic source");
+    log_msg("DISCOGGER_NATIVE_RELEASE_TOTAL_MATCH_QA=PASS");
+}
+
 void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_list_cref files) {
     if (g_discogs->track_matching_dialog || files.get_count() != 1)
         throw std::runtime_error("Expected one synthetic file and no active matching dialog");
     runner_qa_numbered_track_matching(files);
     runner_qa_partial_disc_matching(files);
+    runner_qa_release_totals_matching(files);
     // The original OnInitDialog populates rows before InitUiList. A redraw
     // request without a bound control must be harmless for both presenters.
     {

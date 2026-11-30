@@ -118,7 +118,7 @@ void TagWriter::match_tracks() {
     }
     if ((action == discogger_match_policy::action::preserve ||
          action == discogger_match_policy::action::assume) && status != MATCH_FAIL &&
-        CONF.match_tracks_using_number && !numbered_disc_hints_match(candidate))
+        CONF.match_tracks_using_number && !numbered_release_hints_match(candidate))
         status = MATCH_FAIL;
     if (discogger_match_policy::for_status(status, MATCH_SUCCESS, MATCH_ASSUME) ==
         discogger_match_policy::action::disable) {
@@ -128,23 +128,46 @@ void TagWriter::match_tracks() {
     m_match_status = status;
 }
 
-bool TagWriter::numbered_disc_hints_match(const track_mappings_list_type& mappings) {
-    // TRACKNUMBER may be absent on every file while DISCNUMBER is present.
-    // The number matcher then returns MATCH_NA; keep these remaining hints
-    // as constraints on the actual chosen duration/positional candidate.
+bool TagWriter::numbered_release_hints_match(const track_mappings_list_type& mappings) {
+    // Missing positions do not erase independent disc/edition counter hints.
+    const size_t release_tracks = release ? release->get_total_track_count() : 0;
+    const size_t release_discs = release ? release->discs.get_count() : 0;
     for (size_t i = 0; i < mappings.get_count(); ++i) {
         const auto& mapping = mappings[i];
         if (!mapping.enabled || !valid_enabled_track_mapping(
                 release, mapping, m_finfo_manager->items.get_count())) return false;
         const auto& item = m_finfo_manager->items[mapping.file_index];
+        const auto& target_disc = release->discs[mapping.discogs_disc];
         file_info_impl info;
         if (!item || !item->get_info(info)) return false;
-        const char* value = info.meta_get("DISCNUMBER", 0);
-        if (!value) continue;
-        int disc = 0;
-        if (info.meta_get_count_by_name("DISCNUMBER") != 1 ||
-            !discogger_number_matching::parse_number(value, disc) ||
-            release->discs[mapping.discogs_disc]->disc_number != disc) return false;
+        const char* disc_value = info.meta_get("DISCNUMBER", 0);
+        if (disc_value) {
+            int disc = 0, total = 0;
+            if (info.meta_get_count_by_name("DISCNUMBER") != 1 ||
+                !discogger_number_matching::parse_number(disc_value, disc, &total) ||
+                target_disc->disc_number != disc ||
+                (total && !discogger_number_matching::disc_total_matches(total, release_discs)))
+                return false;
+        }
+        const char* track_value = info.meta_get("TRACKNUMBER", 0);
+        if (track_value) {
+            int track = 0, total = 0;
+            if (info.meta_get_count_by_name("TRACKNUMBER") != 1 ||
+                !discogger_number_matching::parse_number(track_value, track, &total) ||
+                (total && !discogger_number_matching::track_total_matches(
+                    total, release_tracks, target_disc->tracks.get_count()))) return false;
+        }
+        const auto total_matches = [&](const char* name, bool discs) {
+            const char* value = info.meta_get(name, 0);
+            if (!value) return true;
+            int total = 0;
+            if (info.meta_get_count_by_name(name) != 1 ||
+                !discogger_number_matching::parse_total(value, total)) return false;
+            return discs ? discogger_number_matching::disc_total_matches(total, release_discs) :
+                discogger_number_matching::track_total_matches(
+                    total, release_tracks, target_disc->tracks.get_count());
+        };
+        if (!total_matches("TOTALTRACKS", false) || !total_matches("TOTALDISCS", true)) return false;
     }
     return true;
 }

@@ -2541,23 +2541,25 @@ print("PASS: complete numbered metadata is parsed strictly; original native matc
 # after route_discogs_track_order() returned MATCH_FAIL.
 matching = (root / "tag_writer.cpp").read_text(encoding="utf-8-sig")
 match_entry = matching.split("void TagWriter::match_tracks() {", 1)[1].split(
-    "bool TagWriter::numbered_disc_hints_match(", 1)[0]
+    "bool TagWriter::numbered_release_hints_match(", 1)[0]
 assert '#include "discogger_match_policy.h"' in matching
 assert "discogger_match_policy::for_status(" in match_entry
 assert "action::disable" in match_entry and "action::preserve" in match_entry
 assert "track_mappings_list_type candidate;" in match_entry
 assert "route_discogs_track_order(candidate)" in match_entry
 assert "candidate[i].enabled = false;" in match_entry
-assert 'CONF.match_tracks_using_number && !numbered_disc_hints_match(candidate)' in match_entry
-assert match_entry.index('tm.enabled = true;') < match_entry.index('numbered_disc_hints_match(candidate)')
-assert match_entry.index('numbered_disc_hints_match(candidate)') < match_entry.index('candidate[i].enabled = false;')
+assert 'CONF.match_tracks_using_number && !numbered_release_hints_match(candidate)' in match_entry
+assert match_entry.index('tm.enabled = true;') < match_entry.index('numbered_release_hints_match(candidate)')
+assert match_entry.index('numbered_release_hints_match(candidate)') < match_entry.index('candidate[i].enabled = false;')
 assert match_entry.index('candidate[i].enabled = false;') < match_entry.index('m_track_mappings = std::move(candidate);')
 assert "m_match_status != MATCH_SUCCESS" not in match_entry
-hint_guard = matching.split('bool TagWriter::numbered_disc_hints_match(', 1)[1].split(
+hint_guard = matching.split('bool TagWriter::numbered_release_hints_match(', 1)[1].split(
     'int TagWriter::route_discogs_track_order(', 1)[0]
 for required in ('valid_enabled_track_mapping(', 'mappings[i]', 'items[mapping.file_index]',
-                 '!item->get_info(info)', 'parse_number(value, disc)',
-                 'release->discs[mapping.discogs_disc]->disc_number != disc'):
+                 '!item->get_info(info)', 'parse_number(disc_value, disc, &total)',
+                 'target_disc->disc_number != disc', 'parse_number(track_value, track, &total)',
+                 'parse_total(value, total)', 'track_total_matches(', 'disc_total_matches(',
+                 'total_matches("TOTALTRACKS", false)', 'total_matches("TOTALDISCS", true)'):
     assert required in hint_guard, required
 partial_qa = number_qa_source.split('static void runner_qa_partial_disc_matching(', 1)[1].split(
     'void CTrackMatchingDialog::test_selection_recovery(', 1)[0]
@@ -2574,6 +2576,33 @@ assert 'runner_qa_partial_disc_matching(files);' in number_qa_source.split(
     'void CTrackMatchingDialog::test_selection_recovery(', 1)[1]
 assert 'update_info' not in partial_qa and 'write_tags(' not in partial_qa
 print("PASS: staged automatic mappings retain partial disc hints; contradictions disable all duration/positional approvals.")
+
+# Counter constraints run on the chosen original candidate, including when
+# track positions are absent. Per-disc and whole-release totals stay distinct.
+assert 'target_disc = release->discs[mapping.discogs_disc]' in hint_guard
+assert 'target_disc->tracks.get_count()' in hint_guard
+assert 'if (!value) continue;' not in hint_guard
+counter_qa = number_qa_source.split('static void runner_qa_release_totals_matching(', 1)[1].split(
+    'void CTrackMatchingDialog::test_selection_recovery(', 1)[0]
+for required in ('writer.match_tracks();', 'mixed.match_tracks();', 'hints->add_hint_forced(',
+                 'file_info::g_is_meta_equal(info, actual)', 'hint(files[0], original)',
+                 'check("3", "2", nullptr, nullptr, MATCH_FAIL, source::duration)',
+                 'check("2", "3", nullptr, nullptr, MATCH_FAIL, source::assumption)',
+                 'MATCH_FAIL, source::numbers, "TOTALTRACKS"',
+                 'MATCH_FAIL, source::numbers, "TOTALDISCS"',
+                 'check("3", "3", nullptr, nullptr, MATCH_ASSUME, source::disabled)',
+                 'check_mixed("1", "2", "2", MATCH_SUCCESS)',
+                 'check_mixed("2", "1", "2", MATCH_FAIL)',
+                 'check_mixed("3", "3", "3", MATCH_SUCCESS)',
+                 'album_writer.match_tracks();', 'check_album("12", MATCH_SUCCESS)',
+                 'check_album("13", MATCH_FAIL)',
+                 'DISCOGGER_NATIVE_RELEASE_TOTAL_MATCH_QA=PASS'):
+    assert required in counter_qa, required
+assert 'runner_qa_release_totals_matching(files);' in number_qa_source.split(
+    'void CTrackMatchingDialog::test_selection_recovery(', 1)[1]
+assert 'update_info' not in counter_qa and 'write_tags(' not in counter_qa
+print("PASS: native release counter regression covers inline/scalar totals, malformed/multivalued fields, mixed disc sizes and recovery.")
+
 
 # The FIRST native search completion runs after potentially long remote I/O.
 # Its HWND guard must precede all dialog mutations, not only the follow-up
