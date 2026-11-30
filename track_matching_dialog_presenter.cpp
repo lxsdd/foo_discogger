@@ -38,8 +38,6 @@ void coord_presenters::SetTagWriter(TagWriter_ptr tag_writer) {
 	m_last_track_ui_release.reset();
 	m_last_track_ui_release_tracks.clear();
 	m_last_track_ui_release_id.clear();
-	m_last_track_ui_release_title.clear();
-	m_last_track_ui_track_text.clear();
 	m_tag_writer_release = tag_writer->GetRelease();
 
 	m_discogs_track_libui_presenter.SetTagWriter(tag_writer);
@@ -544,6 +542,23 @@ void discogs_track_libui_presenter::AddRow(std::any track) {
 	m_lvtracks.emplace(m_lvtracks.end(), std::pair<size_t, track_it>(m_lvtracks.size(), --m_vtracks.end()));
 }
 
+bool discogs_track_libui_presenter::RefreshRows(const vtracks_t& rows) {
+	if (rows.size() != m_vtracks.size()) return false;
+	bool changed = false;
+	for (size_t i = 0; i < rows.size(); ++i) {
+		const auto& next = rows[i];
+		auto& current = m_vtracks[i];
+		if (current.first.first.equals(next.first.first) &&
+			current.first.second.equals(next.first.second) &&
+			current.second.disc == next.second.disc && current.second.track == next.second.track) continue;
+		current = next;
+		changed = true;
+	}
+	// Keep owner-data iterators, reordering and cropped rows intact.
+	if (changed && m_ui_list) ListInvalidate();
+	return true;
+}
+
 size_t discogs_track_libui_presenter::GetVRow(size_t list_position, var_it_t& out) {
 
 	if (list_position >= GetDataLvSize()) {
@@ -599,6 +614,21 @@ void file_track_libui_presenter::AddRow(std::any file) {
 
 	file_it f_it = --m_vfiles.end();
 	m_lvfiles.emplace(m_lvfiles.end(), std::pair<size_t, file_it>(m_lvfiles.size(), f_it));
+}
+
+bool file_track_libui_presenter::RefreshRows(const vfile_t& rows) {
+	if (rows.size() != m_vfiles.size()) return false;
+	bool changed = false;
+	for (size_t i = 0; i < rows.size(); ++i) {
+		const auto& next = rows[i];
+		auto& current = m_vfiles[i];
+		if (current.first.first.equals(next.first.first) &&
+			current.first.second.equals(next.first.second) && current.second == next.second) continue;
+		current = next;
+		changed = true;
+	}
+	if (changed && m_ui_list) ListInvalidate();
+	return true;
 }
 
 size_t file_track_libui_presenter::GetVRow(size_t list_position, var_it_t& out) {
@@ -1682,10 +1712,10 @@ void coord_presenters::populate_track_ui_mode() {
 	// Track identities and disc boundaries are part of the cached UI input.
 	const auto current_release = m_tag_writer->GetRelease();
 	std::vector<std::vector<ReleaseTrack_ptr>> current_release_tracks;
-	// Own the values rather than pointers into mutable Discogs objects.
+	// Release identity and topology determine whether manual UI row order is
+	// reusable. Rendered text is recomputed below: arbitrary titleformat scripts
+	// can depend on any mutable release, track or local-file metadata.
 	const std::string current_release_id(current_release->id.get_ptr());
-	const std::string current_release_title(current_release->title.get_ptr());
-	std::vector<std::tuple<std::string, std::string, int, int>> current_track_text;
 	current_release_tracks.reserve(current_release->discs.get_count());
 	for (size_t d = 0; d < current_release->discs.get_count(); ++d) {
 		current_release_tracks.emplace_back();
@@ -1695,24 +1725,18 @@ void coord_presenters::populate_track_ui_mode() {
 		for (size_t t = 0; t < disc->tracks.get_count(); ++t) {
 			const auto& track = disc->tracks[t];
 			tracks.push_back(track);
-			current_track_text.emplace_back(track->title.get_ptr(), track->discogs_duration_raw.get_ptr(),
-				track->discogs_duration_seconds, track->discogs_hidden_duration_seconds);
 		}
 	}
-	// Identical file selection does not guarantee identical review decisions.
-	if (selected_file_count != 0 && selected_track_count != 0 &&
+	const bool preserve_row_order = selected_file_count != 0 && selected_track_count != 0 &&
 		current_mappings == m_last_track_ui_mappings &&
 		current_release == m_last_track_ui_release &&
 		current_release_tracks == m_last_track_ui_release_tracks &&
 		current_release_id == m_last_track_ui_release_id &&
-		current_release_title == m_last_track_ui_release_title &&
-		current_track_text == m_last_track_ui_track_text &&
 		m_discogs_track_libui_presenter.GetPopulated() &&
 		m_file_track_libui_presenter.GetPopulated() &&
+		m_discogs_track_libui_presenter.GetDataSize() == selected_track_count &&
 		m_file_track_libui_presenter.GetDataSize() == selected_file_count &&
-		discogger_matching::same_file_selection(m_last_track_ui_files, current_file_selection)) {
-		return;
-	}
+		discogger_matching::same_file_selection(m_last_track_ui_files, current_file_selection);
 
 
 	// A file-index mapping belongs to the physical selection that created it.
@@ -1728,19 +1752,21 @@ void coord_presenters::populate_track_ui_mode() {
 		}
 	}
 
-	m_discogs_track_libui_presenter.Reset();
-	m_file_track_libui_presenter.Reset();
-
 	m_hook.set_custom("DISPLAY_ANVS", m_conf.display_ANVs);
 	m_hook.set_custom("REPLACE_ANVS", m_conf.replace_ANVs);
 
 	const size_t ctracks = m_tag_writer->m_track_mappings.get_count();
 	const size_t citems = m_tag_writer->m_finfo_manager->items.get_count();
+	vtracks_t rendered_tracks;
+	vfile_t rendered_files;
+	rendered_tracks.reserve(ctracks);
+	rendered_files.reserve(citems);
+	pfc::string8 rendered_caption;
 
 	// A refresh with no physical selection (or no Discogs tracks) must not
 	// retain the previous release label from a different selection.
 	if (citems == 0 || ctracks == 0) {
-		uSetDlgItemText(m_hWnd, IDC_STATIC_MATCH_TRACKING_REL_NAME, "");
+		rendered_caption = "";
 	}
 
 	const size_t cmax = (std::max)(ctracks, citems);
@@ -1780,7 +1806,7 @@ void coord_presenters::populate_track_ui_mode() {
 			file_match_t file_match(file_match_info, file_index);
 
 			//add track row
-			m_file_track_libui_presenter.AddRow(file_match);
+			rendered_files.push_back(file_match);
 		}
 
 		if (i >= ctracks) {
@@ -1810,7 +1836,7 @@ void coord_presenters::populate_track_ui_mode() {
 				int d, t;
 				if (!tw_release->find_disc_track(i, &d, &t)) {
 					// No first track means no valid release caption, even with files.
-					if (i == 0) uSetDlgItemText(m_hWnd, IDC_STATIC_MATCH_TRACKING_REL_NAME, "");
+					if (i == 0) rendered_caption = "";
 					continue;
 				}
 
@@ -1849,7 +1875,7 @@ void coord_presenters::populate_track_ui_mode() {
 				pfc::string8 release_desc = bdiffid ? "!! " : "";
 				release_desc << ltrim(compact_release);
 
-				uSetDlgItemText(m_hWnd, IDC_STATIC_MATCH_TRACKING_REL_NAME, release_desc);
+				rendered_caption = release_desc;
 			}
 
 			pfc::string8 dc_track_desc, time;
@@ -1866,17 +1892,30 @@ void coord_presenters::populate_track_ui_mode() {
 			match_info_t track_match_info(dc_track_desc, time);
 			track_match_t track_file_match(track_match_info, file_match_nfo{ resolved_track, resolved_disc });
 
-			m_discogs_track_libui_presenter.AddRow(track_file_match);
+			rendered_tracks.push_back(track_file_match);
 		}
 	}
+	// Finish formatting before publishing any presenter or caption changes.
+	// Pure metadata/format changes update backing rows in place: never reset
+	// the user's visible row permutation or resurrect rows removed for review.
+	if (!(preserve_row_order && rendered_tracks.size() == selected_track_count &&
+		m_discogs_track_libui_presenter.RefreshRows(rendered_tracks) &&
+		m_file_track_libui_presenter.RefreshRows(rendered_files))) {
+		m_discogs_track_libui_presenter.Reset();
+		m_file_track_libui_presenter.Reset();
+		for (const auto& row : rendered_tracks) m_discogs_track_libui_presenter.AddRow(row);
+		for (const auto& row : rendered_files) m_file_track_libui_presenter.AddRow(row);
+		m_discogs_track_libui_presenter.ListInvalidate();
+		m_file_track_libui_presenter.ListInvalidate();
+	}
+	if (!rendered_caption.equals(uGetWindowText(uGetDlgItem(m_hWnd, IDC_STATIC_MATCH_TRACKING_REL_NAME))))
+		uSetDlgItemText(m_hWnd, IDC_STATIC_MATCH_TRACKING_REL_NAME, rendered_caption);
 	// Capture the physical selection only after both presenters have been
 	// rebuilt. A same-size replacement must not retain stale file rows.
 	if (selected_file_count != 0) m_last_track_ui_files = std::move(current_file_selection);
 	m_last_track_ui_release = current_release;
 	m_last_track_ui_release_tracks = std::move(current_release_tracks);
 	m_last_track_ui_release_id = current_release_id;
-	m_last_track_ui_release_title = current_release_title;
-	m_last_track_ui_track_text = std::move(current_track_text);
 	// Capture after any selection-driven invalidation of manual mappings.
 	m_last_track_ui_mappings.clear();
 	for (size_t i = 0; i < selected_track_count; ++i) {

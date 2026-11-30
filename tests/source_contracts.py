@@ -3217,7 +3217,8 @@ matching_rows = matching_presenter.split("void coord_presenters::populate_track_
 assert "const size_t citems = m_tag_writer->m_finfo_manager->items.get_count();" in matching_rows
 assert "if (i == 0 && citems != 0) {" in matching_rows
 assert matching_rows.index("if (i == 0 && citems != 0) {") < matching_rows.index("items[0]->get_info(finfo);")
-assert "m_discogs_track_libui_presenter.AddRow(track_file_match);" in matching_rows
+assert "rendered_tracks.push_back(track_file_match);" in matching_rows
+assert "for (const auto& row : rendered_tracks) m_discogs_track_libui_presenter.AddRow(row);" in matching_rows
 for file_count, should_read in ((0, False), (1, True), (2, True)):
     assert (0 == 0 and file_count != 0) == should_read
 print("PASS: Discogs-only matching preview avoids first-file dereference while retaining nonempty release label.")
@@ -3227,26 +3228,57 @@ print("PASS: Discogs-only matching preview avoids first-file dereference while r
 clear_guard = 'if (citems == 0 || ctracks == 0) {'
 assert clear_guard in matching_rows
 clear_body = matching_rows.split(clear_guard, 1)[1].split('}', 1)[0]
-assert 'uSetDlgItemText(m_hWnd, IDC_STATIC_MATCH_TRACKING_REL_NAME, "");' in clear_body
+assert 'rendered_caption = "";' in clear_body
+assert 'uSetDlgItemText(m_hWnd, IDC_STATIC_MATCH_TRACKING_REL_NAME, rendered_caption);' in matching_rows
 assert matching_rows.index(clear_guard) < matching_rows.index('for (size_t i = 0; i < cmax; i++)')
 assert matching_rows.index('if (i == 0 && citems != 0) {') > matching_rows.index(clear_guard)
 for files, tracks, clears in ((0, 3, True), (2, 0, True), (0, 0, True), (1, 3, False), (2, 3, False)):
     assert (files == 0 or tracks == 0) == clears
 print("PASS: track matching refresh clears stale release captions for empty selections.")
 
-# The actual track presenter must not return before empty-selection cleanup.
-# Model a populated -> empty -> repopulated transition with the exact early
-# return predicates used by the original presenter, including stale row count.
-refresh_gate = matching_rows.split("const size_t selected_file_count =", 1)[1].split("m_discogs_track_libui_presenter.Reset();", 1)[0]
+# Every Show stages real titleformat output before updating owner-data rows.
+# Identity guards preserve manual order; they must never skip formatting on
+# mutable metadata or configuration. Original native control regressions below
+# exercise this wiring, rather than relying on a duplicated Python model.
+refresh_gate = matching_rows.split("const bool preserve_row_order =", 1)[1].split(';', 1)[0]
 for required in ("selected_file_count != 0", "selected_track_count != 0",
-                 "m_file_track_libui_presenter.GetDataSize() == selected_file_count"):
+                 "current_mappings == m_last_track_ui_mappings",
+                 "current_release_tracks == m_last_track_ui_release_tracks",
+                 "m_discogs_track_libui_presenter.GetDataSize() == selected_track_count",
+                 "m_file_track_libui_presenter.GetDataSize() == selected_file_count",
+                 "same_file_selection(m_last_track_ui_files, current_file_selection)"):
     assert required in refresh_gate
-assert matching_rows.index("selected_file_count != 0") < matching_rows.index("m_discogs_track_libui_presenter.Reset();")
-assert matching_rows.index("m_discogs_track_libui_presenter.Reset();") < matching_rows.index(clear_guard)
-def skip_rebuild(files, tracks, cached_files, populated=True):
-    return files != 0 and tracks != 0 and populated and cached_files == files
-assert skip_rebuild(2, 3, 2)
-assert not skip_rebuild(0, 3, 2)  # cleared selection: must remove stale rows/caption
-assert not skip_rebuild(1, 3, 0)  # restored selection: must rebuild file rows
-assert not skip_rebuild(1, 0, 1)  # emptied Discogs track set
-print("PASS: populated track dialog rebuilds on empty and restored selections.")
+assert 'return;' not in matching_rows
+publish_rows = matching_rows.index('m_discogs_track_libui_presenter.RefreshRows(rendered_tracks)')
+for formatter in ('CONF.release_file_format_string->run_simple(',
+                  'CONF.release_discogs_format_string->run_hook(',
+                  'CONF.release_status_bar_info_format_string->run_hook('):
+    assert matching_rows.index(formatter) < publish_rows
+assert publish_rows < matching_rows.index('m_discogs_track_libui_presenter.Reset();')
+assert matching_rows.index(clear_guard) < publish_rows
+assert matching_rows.index('if (i == 0) rendered_caption = "";') < publish_rows
+for cls, rows in (('discogs_track_libui_presenter', 'm_vtracks'),
+                  ('file_track_libui_presenter', 'm_vfiles')):
+    refresh = matching_presenter.split(f'bool {cls}::RefreshRows(', 1)[1].split(
+        f'size_t {cls}::GetVRow(', 1)[0]
+    assert refresh.index(f'rows.size() != {rows}.size()') < refresh.index('current = next;')
+    assert 'current.first.first.equals(next.first.first)' in refresh
+    assert 'if (changed && m_ui_list) ListInvalidate();' in refresh
+    assert 'Reset(' not in refresh and 'm_lv' not in refresh and '.push_back(' not in refresh
+matching_qa = (root / 'track_matching_dialog.cpp').read_text(encoding='utf-8-sig').split(
+    'void CTrackMatchingDialog::test_selection_recovery(', 1)[1].split('#endif', 1)[0]
+for required in (
+    'dialog.m_idc_list.GetSubItemText(position, 0, text)',
+    'dialog.m_ifile_list.GetSubItemText(position, 0, text)',
+    'release->release_year = "2031"', 'release->country = "QA-Reordered"',
+    'CONF.release_discogs_format_string = "Format-B|',
+    'CONF.release_status_bar_info_format_string = "Caption-B|',
+    'CONF.release_file_format_string = "File-B|',
+    'manager->get_item(0).meta_set("TITLE", "Changed local metadata")',
+    'rows.reorder_map_elements(', 'rows.ListUserCmd(',
+    'rows.GetDiscogsTrackUiLvSize() != 2', 'writer->m_track_mappings[0] != manual',
+    '!no_op_text.equals(displayed(false, 0))', 'CONF.release_discogs_format_string = formats.track',
+    'DISCOGGER_NATIVE_MATCHING_RENDER_REFRESH_QA=PASS',
+):
+    assert required in matching_qa, required
+print("PASS: staged rendered matching text refreshes in place; original native controls cover metadata/format/no-op/manual/crop/restore.")

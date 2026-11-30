@@ -144,6 +144,108 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
         if (caption.is_empty() || rows.GetFileTrackUiAtLvPos(0,row) != 0)
             throw std::runtime_error("Initial release caption or file row missing");
         const auto original = *row;
+        // Read the actual owner-data control text, not just cached presenter
+        // fields. Keep the same physical handle and explicit manual mapping.
+        {
+            struct format_restore {
+                pfc::string8 track = CONF.release_discogs_format_string.get_ptr();
+                pfc::string8 file = CONF.release_file_format_string.get_ptr();
+                pfc::string8 caption = CONF.release_status_bar_info_format_string.get_ptr();
+                ~format_restore() {
+                    CONF.release_discogs_format_string = track;
+                    CONF.release_file_format_string = file;
+                    CONF.release_status_bar_info_format_string = caption;
+                }
+            } formats;
+            const pfc::string8 saved_year = release->release_year;
+            const pfc::string8 saved_country = release->country;
+            const file_info_impl saved_info = manager->get_item(0);
+            auto displayed = [&](bool local, size_t position) {
+                pfc::string8 text;
+                if (local) dialog.m_ifile_list.GetSubItemText(position, 0, text);
+                else dialog.m_idc_list.GetSubItemText(position, 0, text);
+                return text;
+            };
+            auto contains = [&](const pfc::string8& text, const char* expected) {
+                if (std::string(text.get_ptr()).find(expected) == std::string::npos)
+                    throw std::runtime_error("Native matching control retained stale rendered metadata/format");
+            };
+            CONF.release_discogs_format_string = "%TRACK_TITLE%|%RELEASE_YEAR%|%RELEASE_COUNTRY%";
+            CONF.release_file_format_string = "Local|%TITLE%";
+            CONF.release_status_bar_info_format_string = "%RELEASE_TITLE%|%RELEASE_YEAR%|%RELEASE_COUNTRY%";
+            release->release_year = "2026";
+            release->country = "QA-Initial";
+            manager->get_item(0).meta_set("TITLE", "Synthetic local metadata");
+            rows.Show();
+            check(true);
+            contains(displayed(false, 0), "Second synthetic track|2026|QA-Initial");
+            contains(displayed(true, 0), "Local|Synthetic local metadata");
+            contains(uGetWindowText(label), "2026|QA-Initial");
+            release->release_year = "2031";
+            rows.Show();
+            check(true);
+            contains(displayed(false, 0), "2031|QA-Initial");
+            contains(uGetWindowText(label), "2031|QA-Initial");
+            release->country = "QA-\xE6\x97\xA5\xE6\x9C\xAC";
+            rows.Show();
+            check(true);
+            contains(displayed(false, 0), release->country.get_ptr());
+            contains(uGetWindowText(label), release->country.get_ptr());
+
+            CONF.release_discogs_format_string = "Format-B|%TRACK_TITLE%|%RELEASE_YEAR%|%RELEASE_COUNTRY%";
+            rows.Show();
+            contains(displayed(false, 0), "Format-B|Second synthetic track|2031|");
+            CONF.release_status_bar_info_format_string = "Caption-B|%RELEASE_TITLE%|%RELEASE_YEAR%|%RELEASE_COUNTRY%";
+            rows.Show();
+            contains(uGetWindowText(label), "Caption-B|Synthetic matching release|2031|");
+            CONF.release_file_format_string = "File-B|%TITLE%";
+            rows.Show();
+            contains(displayed(true, 0), "File-B|Synthetic local metadata");
+            manager->get_item(0).meta_set("TITLE", "Changed local metadata");
+            rows.Show();
+            contains(displayed(true, 0), "File-B|Changed local metadata");
+            check(true);
+
+            // Text-only changes must not undo a user's reordered/cropped
+            // review, even when the next Show has identical metadata.
+            const size_t order[] = {2, 0, 1};
+            rows.reorder_map_elements(dialog.m_idc_list.m_hWnd, order, 3, lsmode::tracks_ui);
+            release->country = "QA-Reordered";
+            rows.Show();
+            track_it reordered;
+            if (rows.GetDiscogsTrackUiAtLvPos(0, reordered) != 2 ||
+                reordered->second.disc != 1 || reordered->second.track != 0)
+                throw std::runtime_error("Rendered matching refresh reset manual row order");
+            contains(displayed(false, 0), "Second disc synthetic remix|2031|QA-Reordered");
+            bit_array_bittable removed(3);
+            removed.set(1, true);
+            rows.ListUserCmd(dialog.m_idc_list.m_hWnd, lsmode::tracks_ui, ID_REMOVE,
+                removed, bit_array_bittable(), pfc::array_t<size_t>(), false);
+            release->release_year = "2032";
+            rows.Show();
+            const pfc::string8 no_op_text = displayed(false, 0);
+            rows.Show();
+            if (rows.GetDiscogsTrackUiLvSize() != 2 ||
+                rows.GetDiscogsTrackUiAtLvPos(0, reordered) != 2 ||
+                !no_op_text.equals(displayed(false, 0)) ||
+                writer->m_track_mappings[0] != manual || manager->items[0] != files[0])
+                throw std::runtime_error("Rendered matching refresh lost cropped/no-op/manual review state");
+            contains(displayed(false, 0), "Second disc synthetic remix|2032|QA-Reordered");
+
+            CONF.release_discogs_format_string = formats.track;
+            CONF.release_file_format_string = formats.file;
+            CONF.release_status_bar_info_format_string = formats.caption;
+            release->release_year = saved_year;
+            release->country = saved_country;
+            manager->get_item(0) = saved_info;
+            rows.Reset(dialog.m_idc_list.m_hWnd, lsmode::tracks_ui);
+            check(true);
+            if (!caption.equals(uGetWindowText(label)) ||
+                rows.GetFileTrackUiAtLvPos(0, row) != 0 ||
+                !original.first.first.equals(row->first.first))
+                throw std::runtime_error("Restored matching formatting lost original control text");
+            log_msg("DISCOGGER_NATIVE_MATCHING_RENDER_REFRESH_QA=PASS");
+        }
         // Mutate the same track object, keeping the file and mapping identity.
         const auto mutable_track = disc->tracks[1];
         track_it text_row;
