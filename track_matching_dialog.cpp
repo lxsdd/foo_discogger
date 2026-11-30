@@ -44,6 +44,14 @@ pfc::string8 file_info_get_artist_name(file_info_impl finfo, metadb_handle_ptr i
 void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_list_cref files) {
     if (g_discogs->track_matching_dialog || files.get_count() != 1)
         throw std::runtime_error("Expected one synthetic file and no active matching dialog");
+    // The original OnInitDialog populates rows before InitUiList. A redraw
+    // request without a bound control must be harmless for both presenters.
+    {
+        discogs_track_libui_presenter unbound_tracks;
+        file_track_libui_presenter unbound_files;
+        unbound_tracks.ListInvalidate();
+        unbound_files.ListInvalidate();
+    }
     // Discogs-only tags must remain usable when both conventional artist
     // fields are absent. Check priority and recovery through the real helper.
     auto check_artist = [&](const char* key, const char* expected) {

@@ -3267,7 +3267,10 @@ for cls, rows in (('discogs_track_libui_presenter', 'm_vtracks'),
     assert 'Reset(' not in refresh and 'm_lv' not in refresh and '.push_back(' not in refresh
 matching_qa = (root / 'track_matching_dialog.cpp').read_text(encoding='utf-8-sig').split(
     'void CTrackMatchingDialog::test_selection_recovery(', 1)[1].split('#endif', 1)[0]
+matching_header = (root / 'track_matching_dialog_presenter.h').read_text(encoding='utf-8-sig')
+assert 'void ListInvalidate() { if (m_ui_list) m_ui_list->Invalidate(true); }' in matching_header
 for required in (
+    'unbound_tracks.ListInvalidate();', 'unbound_files.ListInvalidate();',
     'dialog.m_idc_list.GetSubItemText(position, 0, text)',
     'dialog.m_ifile_list.GetSubItemText(position, 0, text)',
     'release->release_year = "2031"', 'release->country = "QA-Reordered"',

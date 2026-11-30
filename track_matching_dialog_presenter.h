@@ -217,7 +217,8 @@ public:
 	void Reset() override {}
 	bool GetPopulated() { return populated; }
 
-	void ListInvalidate() { m_ui_list->Invalidate(true); }
+	// Initial population happens before InitUiList binds the native control.
+	void ListInvalidate() { if (m_ui_list) m_ui_list->Invalidate(true); }
 
 	//from artwork_presenter
 	virtual size_t get_icon_id(size_t iImageList) { return 0; };
