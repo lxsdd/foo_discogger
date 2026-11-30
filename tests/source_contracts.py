@@ -2019,7 +2019,10 @@ assert 'abs(' not in duration_route
 assert 'discogs_duration_seconds +' not in duration_route
 assert duration_route.index('combined_duration(') < duration_route.index('if (!known_duration) return MATCH_NA;')
 assert duration_route.index('track_lengths.push_back(seconds)') < duration_route.index('for (size_t i = 0; i < citems; ++i)')
-assert 'std::isfinite(value)' in duration_helper
+assert 'std::memcpy(&bits, &value, sizeof(bits))' in duration_helper
+assert '(bits & exponent) == exponent' in duration_helper
+assert '/fp:fast' in (root / 'scripts/run-msvc-unit-tests.ps1').read_text(encoding='utf-8-sig')
+assert 'DISCOGGER_DURATION_FP_FAST_' in (root / 'scripts/run-msvc-unit-tests.ps1').read_text(encoding='utf-8-sig')
 assert 'difference > budget - total' in duration_helper
 
 for unit_runner in ("scripts/run-msvc-unit-tests.ps1", ".github/workflows/validation.yml"):

@@ -78,6 +78,17 @@ foreach ($file in $Sources) {
     $Commands.Add('if errorlevel 1 exit /b 93')
     $Commands.Add("`"$exe`"")
     $Commands.Add('if errorlevel 1 exit /b 94')
+    if ($file -eq 'duration_match_test.cpp') {
+        # The production Release configurations use /fp:fast. Verify the
+        # nonfinite guard in that mode as well as the ordinary unit build.
+        $fastExe = Join-Path $Work "$stem-fast.exe"
+        $fastObj = Join-Path $Work "$stem-fast.obj"
+        $Commands.Add("cl /nologo /std:c++17 /EHsc /W4 /WX /fp:fast /Fo:`"$fastObj`" /Fe:`"$fastExe`" `"$source`"")
+        $Commands.Add('if errorlevel 1 exit /b 95')
+        $Commands.Add("`"$fastExe`"")
+        $Commands.Add('if errorlevel 1 exit /b 96')
+        $Commands.Add("echo DISCOGGER_DURATION_FP_FAST_${Architecture}=PASS")
+    }
 }
 $Commands.Add('exit /b 0')
 [IO.File]::WriteAllLines($Batch, $Commands, [Text.Encoding]::ASCII)

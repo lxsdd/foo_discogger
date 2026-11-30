@@ -1,6 +1,8 @@
 #pragma once
 #include <cstddef>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -9,7 +11,14 @@
 // the greedy mapping ambiguous, so the caller must request manual matching.
 namespace discogger_matching {
 inline bool rounded_duration(double value, int& seconds) noexcept {
-    if (!std::isfinite(value) || value < 0) return false;
+    // /fp:fast and -ffast-math may optimize isfinite() away. Inspect the
+    // binary64 exponent as integer data before performing any FP arithmetic.
+    static_assert(sizeof(double) == sizeof(std::uint64_t) &&
+        std::numeric_limits<double>::is_iec559, "duration matching requires IEEE binary64");
+    std::uint64_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    const std::uint64_t exponent = 0x7ff0000000000000ULL;
+    if ((bits & exponent) == exponent || value < 0) return false;
     const double rounded = std::round(value);
     if (rounded > (std::numeric_limits<int>::max)()) return false;
     seconds = static_cast<int>(rounded);
