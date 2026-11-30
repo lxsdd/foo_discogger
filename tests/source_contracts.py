@@ -3276,7 +3276,7 @@ for required in (
     'release->release_year = "2031"', 'release->country = "QA-Reordered"',
     'CONF.release_discogs_format_string = "Format-B|',
     'CONF.release_status_bar_info_format_string = "Caption-B|',
-    'CONF.release_file_format_string = "File-B|',
+    'CONF.release_file_format_string = "File-B - ',
     'manager->get_item(0).meta_set("TITLE", "Changed local metadata")',
     'rows.reorder_map_elements(', 'rows.ListUserCmd(',
     'rows.GetDiscogsTrackUiLvSize() != 2', 'writer->m_track_mappings[0] != manual',

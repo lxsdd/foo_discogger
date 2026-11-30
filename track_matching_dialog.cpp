@@ -180,7 +180,9 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                         expected + "] in [" + text.get_ptr() + "]");
             };
             CONF.release_discogs_format_string = "%TRACK_TITLE%|%RELEASE_YEAR%|%RELEASE_COUNTRY%";
-            CONF.release_file_format_string = "Local|%TITLE%";
+            // Local rows retain the original filename extraction semantics:
+            // a pipe is a Windows path separator, not a visible text marker.
+            CONF.release_file_format_string = "Local - %TITLE%";
             CONF.release_status_bar_info_format_string = "%RELEASE_TITLE%|%RELEASE_YEAR%|%RELEASE_COUNTRY%";
             release->release_year = "2026";
             release->country = "QA-Initial";
@@ -188,7 +190,7 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
             rows.Show();
             check(true);
             contains(displayed(false, 0), "Second synthetic track|2026|QA-Initial");
-            contains(displayed(true, 0), "Local|Synthetic local metadata");
+            contains(displayed(true, 0), "Local - Synthetic local metadata");
             contains(uGetWindowText(label), "2026|QA-Initial");
             release->release_year = "2031";
             rows.Show();
@@ -207,12 +209,12 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
             CONF.release_status_bar_info_format_string = "Caption-B|%RELEASE_TITLE%|%RELEASE_YEAR%|%RELEASE_COUNTRY%";
             rows.Show();
             contains(uGetWindowText(label), "Caption-B|Synthetic matching release|2031|");
-            CONF.release_file_format_string = "File-B|%TITLE%";
+            CONF.release_file_format_string = "File-B - %TITLE%";
             rows.Show();
-            contains(displayed(true, 0), "File-B|Synthetic local metadata");
+            contains(displayed(true, 0), "File-B - Synthetic local metadata");
             manager->get_item(0).meta_set("TITLE", "Changed local metadata");
             rows.Show();
-            contains(displayed(true, 0), "File-B|Changed local metadata");
+            contains(displayed(true, 0), "File-B - Changed local metadata");
             check(true);
 
             // Text-only changes must not undo a user's reordered/cropped
