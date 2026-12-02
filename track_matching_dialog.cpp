@@ -953,18 +953,33 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
             ~restore_format() { CONF.release_discogs_format_string = value; }
         } format;
         CONF.release_discogs_format_string = "%TRACK_TITLE%";
-        auto manager = std::make_shared<file_info_manager>(files);
-        files[0]->get_info(manager->get_item(0));
+        file_info_impl original_info;
+        if (!files[0]->get_info(original_info)) throw std::runtime_error("Missing grouped UI source metadata");
+        pfc::string8 path = files[0]->get_path();
+        path << ".heading-group-ui-qa";
+        const auto second = metadb::get()->handle_create(playable_location_impl(path, 0));
+        if (second == files[0]) throw std::runtime_error("Grouped UI synthetic handle collision");
+        file_info_impl second_info = original_info;
+        second_info.set_length(120);
+        auto hints = metadb_hint_list_v3::create();
+        hints->add_hint_forced(second, second_info, files[0]->get_filestats(), true);
+        hints->on_done();
+        metadb_handle_list selected = files;
+        selected.add_item(second);
+        auto manager = std::make_shared<file_info_manager>(selected);
+        for (size_t i = 0; i < selected.get_count(); ++i)
+            if (!selected[i]->get_info(manager->get_item(i)))
+                throw std::runtime_error("Missing grouped UI synthetic metadata");
         auto writer = std::make_shared<TagWriter>(manager, grouped_heading_release);
         track_mapping manual;
         manual.enabled = true;
         manual.discogs_track = 1;
         writer->m_track_mappings.append_single(manual);
         track_mapping remaining;
-        remaining.enabled = false;
+        remaining.enabled = true;
         remaining.discogs_disc = 0;
         remaining.discogs_track = 0;
-        remaining.file_index = -1;
+        remaining.file_index = 1;
         writer->m_track_mappings.append_single(remaining);
         CTrackMatchingDialog grouped(owner, writer);
         grouped.m_test_selection_only = true;
@@ -976,10 +991,13 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 grouped.m_idc_list.GetSubItemText(0, 0, first);
                 grouped.m_idc_list.GetSubItemText(1, 0, merged);
                 grouped.m_idc_list.GetSubItemText(1, 1, duration);
-                if (grouped.m_idc_list.GetItemCount() != 2 || grouped.m_ifile_list.GetItemCount() != 1 ||
+                if (grouped.m_idc_list.GetItemCount() != 2 || grouped.m_ifile_list.GetItemCount() != 2 ||
                     !first.equals("Second") || !merged.equals("Part-A + Part-B") || !duration.equals("2:00") ||
-                    writer->m_track_mappings[0] != manual)
-                    throw std::runtime_error("Original heading controls lost grouped text, duration or manual mapping");
+                    writer->m_track_mappings[0] != manual || writer->m_track_mappings[1] != remaining)
+                    throw std::runtime_error(std::string("Original heading controls lost grouped text, duration or manual mapping: first=[") +
+                        first.get_ptr() + "] merged=[" + merged.get_ptr() + "] duration=[" + duration.get_ptr() +
+                        "] rows=" + std::to_string(grouped.m_idc_list.GetItemCount()) +
+                        " files=" + std::to_string(grouped.m_ifile_list.GetItemCount()));
             }
             log_msg("DISCOGGER_NATIVE_HEADING_GROUP_RENDER_QA=PASS");
         } catch (...) { grouped.DestroyWindow(); throw; }
