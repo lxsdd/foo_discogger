@@ -622,7 +622,7 @@ static void runner_qa_duration_text_matching(metadb_handle_list_cref files) {
     CONF.assume_tracks_sorted = true;
     CONF.parse_hidden_as_regular = false;
     CONF.parse_hidden_merge_titles = true;
-    CONF.cache_offline_cache_flag |= ol::CacheFlags::MERGE_SUBTRACKS | ol::CacheFlags::MERGE_TRACKS_TO_HEADER;
+    CONF.cache_offline_cache_flag |= Offline::CacheFlags::MERGE_SUBTRACKS | Offline::CacheFlags::MERGE_TRACKS_TO_HEADER;
     size_t cases = 0;
     const auto check = [&](const std::string& raw, int expected, int total, int hidden = 0,
                            double first_length = 120, double second_length = 180, bool reversed = false) {
@@ -631,6 +631,8 @@ static void runner_qa_duration_text_matching(metadb_handle_list_cref files) {
         auto release = std::make_shared<Release>("411002");
         release->loaded = release->loaded_preview = true;
         parseReleaseFormats(formats.value, release->formats);
+        // The enclosing original release parser derives this from CD qty=1.
+        release->discogs_total_discs = 1;
         parseAllReleaseTracks(tracklist.value, true, release->formats, release.get(), release.get(), release.get());
         if (release->discs.get_count() != 1 || release->discs[0]->tracks.get_count() != 2)
             throw std::runtime_error("Original duration parser lost synthetic track topology");
