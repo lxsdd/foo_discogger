@@ -739,6 +739,197 @@ static void runner_qa_duration_text_matching(metadb_handle_list_cref files) {
     log_msg(PFC_string_formatter() << "DISCOGGER_NATIVE_DURATION_TEXT_QA=PASS cases=" << cases);
 }
 
+// Qualify the actual section parser and matcher: repeated captions/positions
+// are not identities, and grouping must not drop logical track numbering.
+static Release_ptr runner_qa_heading_groups(metadb_handle_list_cref files) {
+    struct restore_settings {
+        bool duration = CONF.match_tracks_using_duration;
+        bool number = CONF.match_tracks_using_number;
+        bool assumption = CONF.assume_tracks_sorted;
+        int flags = CONF.cache_offline_cache_flag;
+        bool hidden = CONF.parse_hidden_as_regular;
+        bool hidden_titles = CONF.parse_hidden_merge_titles;
+        ~restore_settings() {
+            CONF.match_tracks_using_duration = duration;
+            CONF.match_tracks_using_number = number;
+            CONF.assume_tracks_sorted = assumption;
+            CONF.cache_offline_cache_flag = flags;
+            CONF.parse_hidden_as_regular = hidden;
+            CONF.parse_hidden_merge_titles = hidden_titles;
+        }
+    } settings;
+    struct json_input {
+        json_t* value;
+        explicit json_input(const std::string& raw) : value(json_loads(raw.c_str(), 0, nullptr)) {
+            if (!value) throw std::runtime_error("Invalid synthetic heading JSON");
+        }
+        ~json_input() { json_decref(value); }
+    };
+    struct expected_row { const char* title; int seconds; int disc; int number; };
+    file_info_impl original;
+    if (files.get_count() != 1 || !files[0] || !files[0]->get_info(original))
+        throw std::runtime_error("Heading QA requires one synthetic source");
+    const auto stats = files[0]->get_filestats();
+    auto restore = [&] {
+        auto hints = metadb_hint_list_v3::create();
+        hints->add_hint_forced(files[0], original, stats, true);
+        hints->on_done();
+    };
+    const auto node = [](const char* type, const std::string& pos, const char* title, const char* duration) {
+        return std::string("{\"type_\":\"") + type + "\",\"position\":\"" + pos +
+            "\",\"title\":\"" + title + "\",\"duration\":\"" + duration + "\"}";
+    };
+    const auto head = [&](const char* title, const char* duration) { return node("heading", "", title, duration); };
+    const auto track = [&](const std::string& pos, const char* title, const char* duration = "") {
+        return node("track", pos, title, duration);
+    };
+    const auto list = [](std::initializer_list<std::string> nodes) {
+        std::string result = "[";
+        for (const auto& value : nodes) { if (result.size() > 1) result += ','; result += value; }
+        return result + ']';
+    };
+    const auto index = [&](const char* title, const char* duration) {
+        auto result = node("index", "1", title, duration);
+        result.pop_back();
+        return result + ",\"sub_tracks\":" + list({track("1.1", "Index-A"), track("1.2", "Index-B")}) + '}';
+    };
+    CONF.match_tracks_using_duration = true;
+    CONF.match_tracks_using_number = false;
+    CONF.assume_tracks_sorted = true;
+    CONF.parse_hidden_as_regular = false;
+    CONF.parse_hidden_merge_titles = true;
+    size_t cases = 0;
+    const auto check = [&](const std::string& raw, bool merge, const std::vector<expected_row>& expected,
+                           int status, std::vector<double> lengths = {}, int discs = 1, bool reversed = false) {
+        CONF.cache_offline_cache_flag = settings.flags &
+            ~(Offline::CacheFlags::MERGE_TRACKS_TO_HEADER | Offline::CacheFlags::MERGE_SUBTRACKS);
+        CONF.cache_offline_cache_flag |= Offline::CacheFlags::MERGE_SUBTRACKS;
+        if (merge) CONF.cache_offline_cache_flag |= Offline::CacheFlags::MERGE_TRACKS_TO_HEADER;
+        json_input input(raw);
+        json_input formats(std::string("[{\"name\":\"CD\",\"qty\":\"") + std::to_string(discs) + "\",\"descriptions\":[]}]");
+        auto release = std::make_shared<Release>("411003");
+        release->title = "Synthetic grouped heading release";
+        release->loaded = release->loaded_preview = true;
+        parseReleaseFormats(formats.value, release->formats);
+        release->discogs_total_discs = discs;
+        parseAllReleaseTracks(input.value, true, release->formats, release.get(), release.get(), release.get());
+        const auto fail = [&](const char* message) {
+            throw std::runtime_error(std::string("Heading QA case=") + std::to_string(cases) + " " + message + " json=" + raw);
+        };
+        if (release->get_total_track_count() != expected.size() || release->discs.get_count() != static_cast<size_t>(discs))
+            fail("wrong original track topology");
+        std::vector<std::pair<size_t, size_t>> positions;
+        size_t row = 0;
+        for (size_t d = 0; d < release->discs.get_count(); ++d) {
+            for (size_t t = 0; t < release->discs[d]->tracks.get_count(); ++t, ++row) {
+                const auto actual = release->discs[d]->tracks[t];
+                const auto& want = expected[row];
+                int seconds = 99;
+                if (!actual->title.equals(want.title) || actual->track_number != static_cast<int>(row + 1) ||
+                    release->discs[d]->disc_number != want.disc || actual->disc_track_number != want.number ||
+                    actual->try_duration_seconds(seconds) != (want.seconds >= 0) ||
+                    (want.seconds >= 0 && seconds != want.seconds)) fail("lost title, ordinal or duration");
+                positions.emplace_back(d, t);
+            }
+        }
+        metadb_handle_list selected;
+        for (size_t i = 0; i < expected.size(); ++i) {
+            if (!i) selected.add_item(files[0]);
+            else {
+                pfc::string8 path = files[0]->get_path();
+                path << ".heading-group-qa-" << i;
+                selected.add_item(metadb::get()->handle_create(playable_location_impl(path, 0)));
+                if (selected[i] == files[0]) fail("synthetic handle collision");
+            }
+        }
+        if (lengths.empty()) for (const auto& want : expected) lengths.push_back(want.seconds);
+        if (lengths.size() != expected.size()) fail("bad synthetic length oracle");
+        std::vector<file_info_impl> expected_info(expected.size());
+        auto hints = metadb_hint_list_v3::create();
+        for (size_t i = 0; i < expected.size(); ++i) {
+            expected_info[i] = original;
+            for (const char* field : {"TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS"})
+                expected_info[i].meta_remove_field(field);
+            expected_info[i].set_length(lengths[i]);
+            hints->add_hint_forced(selected[i], expected_info[i], stats, true);
+        }
+        hints->on_done();
+        for (size_t i = 0; i < expected.size(); ++i) {
+            file_info_impl actual;
+            if (!selected[i]->get_info(actual) || !file_info::g_is_meta_equal(expected_info[i], actual) ||
+                selected[i]->get_length() != lengths[i]) fail("synthetic hints not applied");
+        }
+        TagWriter writer(std::make_shared<file_info_manager>(selected), release);
+        writer.match_tracks();
+        if (writer.m_match_status != status || writer.m_track_mappings.get_count() != expected.size())
+            fail("wrong original matcher result");
+        for (size_t i = 0; i < expected.size(); ++i) {
+            const auto& mapping = writer.m_track_mappings[i];
+            const auto target = positions[reversed ? expected.size() - 1 - i : i];
+            if (mapping.enabled != (status != MATCH_FAIL) || mapping.file_index != i ||
+                (status != MATCH_FAIL && (mapping.discogs_disc != static_cast<int>(target.first) ||
+                 mapping.discogs_track != static_cast<int>(target.second)))) fail("wrong approvals or mapping identity");
+        }
+        ++cases;
+        return release;
+    };
+    Release_ptr rendered_release;
+    try {
+        const auto simple = list({head("Heading", "2:00"), track("1.1", "Part-A"),
+            track("1.2", "Part-B"), track("2", "Second", "3:00")});
+        rendered_release = check(simple, true, {{"Part-A + Part-B",120,1,1},{"Second",180,1,2}}, MATCH_SUCCESS);
+        check(simple, true, {{"Part-A + Part-B",120,1,1},{"Second",180,1,2}}, MATCH_SUCCESS, {180,120}, 1, true);
+        check(simple, false, {{"Part-A",0,1,1},{"Part-B",0,1,2},{"Second",180,1,3}}, MATCH_FAIL, {60,61,180});
+        check(simple, true, {{"Part-A + Part-B",120,1,1},{"Second",180,1,2}}, MATCH_FAIL, {150,180});
+        check(list({head("Heading", "bad:00"), track("1.1","Part-A"),track("1.2","Part-B"),track("2","Second","3:00")}),
+            true, {{"Part-A + Part-B",-1,1,1},{"Second",180,1,2}}, MATCH_FAIL, {120,180});
+        const auto groups = [&](const char* a, const char* b, const char* duration) {
+            return list({head(a,"2:00"),track("1.1","Part-A"),track("1.2","Part-B"),
+                         head(b,duration),track("1.1","Part-C"),track("1.2","Part-D")});
+        };
+        check(groups("First","Second","3:00"), true, {{"Part-A + Part-B",120,1,1},{"Part-C + Part-D",180,1,2}}, MATCH_SUCCESS);
+        check(groups("Repeated","Repeated","3:00"), true, {{"Part-A + Part-B",120,1,1},{"Part-C + Part-D",180,1,2}}, MATCH_SUCCESS);
+        check(groups("Repeated","Repeated","bad:00"), true, {{"Part-A + Part-B",120,1,1},{"Part-C + Part-D",-1,1,2}}, MATCH_FAIL, {120,180});
+        check(groups("Repeated","Repeated","2:00"), true, {{"Part-A + Part-B",120,1,1},{"Part-C + Part-D",120,1,2}}, MATCH_FAIL, {120,120});
+        check(list({head("First","2:00"),track("1.1","Part-A"),track("1.2","Part-B"),
+                    head("Second","3:00"),track("2.1","Part-C"),track("2.2","Part-D"),track("3","Third","4:00")}),
+            true, {{"Part-A + Part-B",120,1,1},{"Part-C + Part-D",180,1,2},{"Third",240,1,3}}, MATCH_SUCCESS);
+        check(list({head("Repeated","2:00"),track("1-1.1","Part-A"),track("1-1.2","Part-B"),
+                    head("Repeated","3:00"),track("2-1.1","Part-C"),track("2-1.2","Part-D")}),
+            true, {{"Part-A + Part-B",120,1,1},{"Part-C + Part-D",180,2,1}}, MATCH_SUCCESS, {}, 2);
+        check(list({index("Repeated","2:00"),index("Repeated","3:00")}), true,
+            {{"Index-A + Index-B",120,1,1},{"Index-A + Index-B",180,1,2}}, MATCH_SUCCESS);
+        check(list({index("Repeated","2:00"),index("Repeated","bad:00")}), true,
+            {{"Index-A + Index-B",120,1,1},{"Index-A + Index-B",-1,1,2}}, MATCH_FAIL, {120,180});
+        check(list({index("Repeated","2:00"),index("Repeated","3:00")}), false,
+            {{"Index-A + Index-B",120,1,1},{"Index-A + Index-B",180,1,2}}, MATCH_SUCCESS);
+        check(list({head("Repeated", ""),track("1a","Hidden-A","1:00"),track("1b","Hidden-B","1:00"),
+                    head("Repeated", ""),track("1a","Hidden-C","1:30"),track("1b","Hidden-D","1:30")}), true,
+            {{"Hidden-A + Hidden-B",120,1,1},{"Hidden-C + Hidden-D",180,1,2}}, MATCH_SUCCESS);
+        check(list({head("Repeated", ""),track("1a","Hidden-A","1:00"),track("1b","Hidden-B","1:00"),
+                    head("Repeated", ""),track("1a","Hidden-C","bad:00"),track("1b","Hidden-D","1:30")}), true,
+            {{"Hidden-A + Hidden-B",120,1,1},{"Hidden-C + Hidden-D",-1,1,2}}, MATCH_FAIL, {120,180});
+        check(list({head("Outer", ""),index("Repeated","2:00"),index("Repeated","3:00")}), true,
+            {{"Index-A + Index-B",120,1,1},{"Index-A + Index-B",180,1,2}}, MATCH_SUCCESS);
+        check(groups("\xE6\x97\xA5\xE6\x9C\xAC","\xE6\x97\xA5\xE6\x9C\xAC","3:00"), true,
+            {{"Part-A + Part-B",120,1,1},{"Part-C + Part-D",180,1,2}}, MATCH_SUCCESS);
+        CONF.assume_tracks_sorted = false;
+        check(groups("Repeated","Repeated",""), true,
+            {{"Part-A + Part-B",120,1,1},{"Part-C + Part-D",0,1,2}}, MATCH_FAIL, {120,180});
+        CONF.assume_tracks_sorted = true;
+        check(list({head("Missing", ""),track("1.1","Part-A"),track("1.2","Part-B"),
+                    head("Missing", ""),track("1.1","Part-C"),track("1.2","Part-D")}), true,
+            {{"Part-A + Part-B",0,1,1},{"Part-C + Part-D",0,1,2}}, MATCH_ASSUME, {120,180});
+        check(simple, true, {{"Part-A + Part-B",120,1,1},{"Second",180,1,2}}, MATCH_SUCCESS);
+    } catch (...) { restore(); throw; }
+    restore();
+    file_info_impl restored;
+    if (!files[0]->get_info(restored) || !file_info::g_is_meta_equal(original, restored) ||
+        files[0]->get_length() != original.get_length()) throw std::runtime_error("Heading QA did not restore source metadata");
+    log_msg(PFC_string_formatter() << "DISCOGGER_NATIVE_HEADING_GROUP_QA=PASS cases=" << cases);
+    return rendered_release;
+}
+
 void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_list_cref files) {
     if (g_discogs->track_matching_dialog || files.get_count() != 1)
         throw std::runtime_error("Expected one synthetic file and no active matching dialog");
@@ -747,6 +938,45 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
     runner_qa_release_totals_matching(files);
     runner_qa_duration_domain_matching(files);
     runner_qa_duration_text_matching(files);
+    const auto grouped_heading_release = runner_qa_heading_groups(files);
+    {
+        struct restore_format {
+            pfc::string8 value = CONF.release_discogs_format_string.get_ptr();
+            ~restore_format() { CONF.release_discogs_format_string = value; }
+        } format;
+        CONF.release_discogs_format_string = "%TRACK_TITLE%";
+        auto manager = std::make_shared<file_info_manager>(files);
+        files[0]->get_info(manager->get_item(0));
+        auto writer = std::make_shared<TagWriter>(manager, grouped_heading_release);
+        track_mapping manual;
+        manual.enabled = true;
+        manual.discogs_track = 1;
+        writer->m_track_mappings.append_single(manual);
+        track_mapping remaining;
+        remaining.enabled = false;
+        remaining.discogs_disc = 0;
+        remaining.discogs_track = 0;
+        remaining.file_index = -1;
+        writer->m_track_mappings.append_single(remaining);
+        CTrackMatchingDialog grouped(owner, writer);
+        grouped.m_test_selection_only = true;
+        if (!grouped.Create(owner)) throw std::runtime_error("Grouped heading dialog creation failed");
+        try {
+            for (int repeat = 0; repeat < 2; ++repeat) {
+                grouped.m_coord.Show();
+                pfc::string8 first, merged, duration;
+                grouped.m_idc_list.GetSubItemText(0, 0, first);
+                grouped.m_idc_list.GetSubItemText(1, 0, merged);
+                grouped.m_idc_list.GetSubItemText(1, 1, duration);
+                if (grouped.m_idc_list.GetItemCount() != 2 || grouped.m_ifile_list.GetItemCount() != 1 ||
+                    !first.equals("Second") || !merged.equals("Part-A + Part-B") || !duration.equals("2:00") ||
+                    writer->m_track_mappings[0] != manual)
+                    throw std::runtime_error("Original heading controls lost grouped text, duration or manual mapping");
+            }
+            log_msg("DISCOGGER_NATIVE_HEADING_GROUP_RENDER_QA=PASS");
+        } catch (...) { grouped.DestroyWindow(); throw; }
+        grouped.DestroyWindow();
+    }
     // The original OnInitDialog populates rows before InitUiList. A redraw
     // request without a bound control must be harmless for both presenters.
     {

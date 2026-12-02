@@ -3438,3 +3438,29 @@ assert 'update_info' not in text_qa and 'write_tags(' not in text_qa
 assert 'GetSubItemText(0, 1, displayed_time)' in number_qa_source
 assert 'DISCOGGER_NATIVE_DURATION_RENDER_QA=PASS' in number_qa_source
 print("PASS: original duration text, merged evidence, numeric formatting and native control regressions are wired.")
+
+# Headed groups preserve exact section identity and advance logical ordinals
+# before an ordinary track, rather than carrying a stale previous-row flag.
+section_parser = (root / "discogs.cpp").read_text(encoding="utf-8-sig")
+for required in ('last_fake_subtrack = bfake_subtrack;', 'last_heading_ptr = track->heading_ptr;',
+                 'last_index_ptr = track->index_ptr;', 'last_heading_ptr != track->heading_ptr',
+                 'last_index_ptr != track->index_ptr', 'const bool leaving_fake_group',
+                 'if (leaving_fake_group || end_merging', '|| bheading_changed) {',
+                 'ReleaseHeading_ptr heading_identity;', 'heading_identity = std::make_shared<ReleaseHeading>()',
+                 'intermediate_tracks[member]->heading_ptr = heading_identity;'):
+    assert required in section_parser, required
+heading_qa = number_qa_source.split('static Release_ptr runner_qa_heading_groups(', 1)[1].split(
+    'void CTrackMatchingDialog::test_selection_recovery(', 1)[0]
+for required in ('parseAllReleaseTracks(', 'writer.match_tracks();', 'hints->add_hint_forced(',
+                 'actual->disc_track_number != want.number', 'MATCH_FAIL', 'MATCH_SUCCESS',
+                 'check(simple, false,', 'groups("Repeated","Repeated","3:00")',
+                 'groups("Repeated","Repeated","bad:00")', '"2-1.1"',
+                 'index("Repeated","3:00")', 'restore();', 'DISCOGGER_NATIVE_HEADING_GROUP_QA=PASS'):
+    assert required in heading_qa, required
+assert 'runner_qa_heading_groups(files)' in number_qa_source.split(
+    'void CTrackMatchingDialog::test_selection_recovery(', 1)[1]
+assert 'update_info' not in heading_qa and 'write_tags(' not in heading_qa
+assert 'GetSubItemText(1, 0, merged)' in number_qa_source
+assert 'GetSubItemText(1, 1, duration)' in number_qa_source
+assert 'DISCOGGER_NATIVE_HEADING_GROUP_RENDER_QA=PASS' in number_qa_source
+print("PASS: original headed/index section grouping preserves identity, ordinals, duration evidence and native manual rows.")

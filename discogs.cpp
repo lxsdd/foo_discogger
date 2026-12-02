@@ -1535,7 +1535,6 @@ bool parseAllTrackPositions(pfc::array_t<ReleaseTrack_ptr>& intermediate_tracks,
 	int cdisc_number = 0;
 
 	bool bsubtrack = false;
-	bool bfake_subtrack_header_changed = false;
 
 	bool bmerge_subtracks = CONF.cache_offline_cache_flag & ol::CacheFlags::MERGE_SUBTRACKS;
 	bool bmerge_tracks_to_header = CONF.cache_offline_cache_flag & ol::CacheFlags::MERGE_TRACKS_TO_HEADER;
@@ -1547,6 +1546,8 @@ bool parseAllTrackPositions(pfc::array_t<ReleaseTrack_ptr>& intermediate_tracks,
 
 	pfc::string8 merging_track = "";
 	pfc::string8 last_heading = "";
+	ReleaseHeading_ptr last_heading_ptr;
+	ReleaseIndexes_ptr last_index_ptr;
 
 	bool last_vol_alpha = false;
 
@@ -1617,21 +1618,18 @@ bool parseAllTrackPositions(pfc::array_t<ReleaseTrack_ptr>& intermediate_tracks,
 
 		bsubtrack = !bhidden;
 		bsubtrack &= (bool)track->title_subtrack.get_length();
-		bool bheading_changed = last_heading.get_length() && !curr_heading.equals(last_heading);
+		// Captions are not section identities: distinct headings or indexes
+        // may legitimately have the same title and reuse dotted positions.
+        bool bheading_changed = last_heading_ptr != track->heading_ptr ||
+            last_index_ptr != track->index_ptr ||
+            (last_heading.get_length() && !curr_heading.equals(last_heading));
 
 		//todo: headed hidden track, subtrack within track header,
 		//      subtrack index right after track header,...
 		bool bfake_subtrack = !bhidden && !bsubtrack;
 
 		bfake_subtrack &= (bool)track->title_heading.get_length() && (!track->discogs_duration_raw.get_length() && parse_nfo.subtrk_postfix.get_length());
-		if (bfake_subtrack) {
-
-			bfake_subtrack_header_changed = last_heading.get_length() && !last_heading.equals(curr_heading);
-
-		}
-		else {
-			//..
-		}
+        const bool bfake_subtrack_header_changed = bfake_subtrack && bheading_changed;
 
 		if (!bsubtrack && !bfake_subtrack) {
 			if (track->discogs_duration_raw.get_length()) {
@@ -1647,7 +1645,8 @@ bool parseAllTrackPositions(pfc::array_t<ReleaseTrack_ptr>& intermediate_tracks,
 		last_merge_off |= last_hidden && !bmerge_hidden;
 
 		bool last_header_changed = last_ssubtrack && bheading_changed;
-		last_header_changed |= last_fake_subtrack && bfake_subtrack_header_changed;
+		last_header_changed |= last_fake_subtrack && bheading_changed;
+		last_header_changed |= last_hidden && bheading_changed;
 
 		pfc::string8 without_hidd_postfix = substr(track->discogs_track_number, 0, track->discogs_track_number.get_length() - parse_nfo.hidden_postfix.get_length());
 		bool end_merging = false;
@@ -1655,7 +1654,10 @@ bool parseAllTrackPositions(pfc::array_t<ReleaseTrack_ptr>& intermediate_tracks,
 			end_merging = !without_hidd_postfix.equals(substr(merging_track, 0, without_hidd_postfix.get_length()));
 		}
 
-		if (end_merging || (((bhidden && bmerge_hidden) || (bsubtrack && bmerge_subtracks) || (bfake_subtrack && bmerge_tracks_to_header)) && last_header_changed)
+        // A regular track with its own duration can end a headed group
+        // without changing the enclosing heading caption or identity.
+        const bool leaving_fake_group = last_fake_subtrack && bmerge_tracks_to_header && !bfake_subtrack;
+		if (leaving_fake_group || end_merging || (((bhidden && bmerge_hidden) || (bsubtrack && bmerge_subtracks) || (bfake_subtrack && bmerge_tracks_to_header)) && last_header_changed)
 			|| (!last_merge_off && (!bhidden && !bsubtrack && !bfake_subtrack) && (last_header_changed))) {
 			//resume disc track counter (1/2)
 			++cdisc_track_number;
@@ -1736,9 +1738,9 @@ bool parseAllTrackPositions(pfc::array_t<ReleaseTrack_ptr>& intermediate_tracks,
 
 		bool bdisc_empty = !(bool)disc->tracks.get_size();
 
-		bool skip_first_alpha_hidden = (bhidden && last_trk_postfix == parse_nfo.trk_postfix) && bmerge_hidden;
+		bool skip_first_alpha_hidden = !bheading_changed && (bhidden && last_trk_postfix == parse_nfo.trk_postfix) && bmerge_hidden;
 
-		if (!skip_first_alpha_hidden && (bdisc_empty || !bhidden || !last_hidden || (bhidden && !bmerge_hidden) || last_trk_postfix != parse_nfo.trk_postfix)) {
+		if (!skip_first_alpha_hidden && (bdisc_empty || !bhidden || !last_hidden || (bhidden && !bmerge_hidden) || last_trk_postfix != parse_nfo.trk_postfix || bheading_changed)) {
 
 			// new track precondition 2
 			bool merge_off = bsubtrack && !bmerge_subtracks;
@@ -1749,7 +1751,7 @@ bool parseAllTrackPositions(pfc::array_t<ReleaseTrack_ptr>& intermediate_tracks,
 			last_changed |= bhidden && !(last_hidden && bmerge_hidden);
 			bool headed_changed = bsubtrack && bheading_changed;
 			headed_changed |= bfake_subtrack && bfake_subtrack_header_changed;
-			headed_changed |= bhidden && (last_heading.get_length() && !last_heading.equals(track->title_heading));
+			headed_changed |= bhidden && bheading_changed;
 
 			if ((!bhidden && !bsubtrack && !bfake_subtrack) || (merge_off || last_changed || headed_changed)) {
 
@@ -1768,7 +1770,7 @@ bool parseAllTrackPositions(pfc::array_t<ReleaseTrack_ptr>& intermediate_tracks,
 
 				if (!merge_off && ((bsubtrack || bfake_subtrack) || can_fake_duration)) {
 
-					if (last_vol_preffix != parse_nfo.vol_preffix || last_trk_postfix != parse_nfo.trk_postfix) {
+					if (last_vol_preffix != parse_nfo.vol_preffix || last_trk_postfix != parse_nfo.trk_postfix || bheading_changed) {
 
 						// assign subtrack discogs durations to first subtrack
 						bool not_both = (bool)track->discogs_indextrack_duration_raw.get_length() != (bool)track->title_heading_duration.get_length();
@@ -1892,7 +1894,12 @@ bool parseAllTrackPositions(pfc::array_t<ReleaseTrack_ptr>& intermediate_tracks,
 			}
 		}
 	
-		last_ssubtrack = bsubtrack;
+        // Commit all previous-member state together after routing this row.
+        // Otherwise every headed member appears to start a new group.
+        last_ssubtrack = bsubtrack;
+        last_fake_subtrack = bfake_subtrack;
+        last_heading_ptr = track->heading_ptr;
+        last_index_ptr = track->index_ptr;
 	
 		last_heading = track->title_heading;
 		last_heading << track->title_index;
@@ -2045,6 +2052,7 @@ void Discogs::parseAllReleaseTracks(json_t* jsTracklist, bool isRelease, const p
 
 	pfc::string8 heading = "";
 	pfc::string8 heading_duration = "";
+	ReleaseHeading_ptr heading_identity;
 	has_tracklist->total_headings = 0;
 
 	size_t last_track_number = 0;
@@ -2061,14 +2069,22 @@ void Discogs::parseAllReleaseTracks(json_t* jsTracklist, bool isRelease, const p
 
 			heading = JSONAttributeString(jstrack, "title");
 			heading_duration = JSONAttributeString(jstrack, "duration");
-			has_tracklist->total_headings++;
+            heading_identity = std::make_shared<ReleaseHeading>();
+            heading_identity->position = JSONAttributeString(jstrack, "position");
+            heading_identity->title = heading;
+            heading_identity->duration = heading_duration;
+            has_tracklist->total_headings++;
 		}
 		else {
 
 			// parse track fields
 
+            const size_t first_member = intermediate_tracks.get_count();
 			parseReleaseTrack(jstrack, intermediate_tracks, heading, heading_duration,
 				/*index*/nullptr, has_artists, has_indexes, last_disc_number, last_track_number);
+            // Include recursively parsed index members in this exact heading.
+            for (size_t member = first_member; member < intermediate_tracks.get_count(); ++member)
+                intermediate_tracks[member]->heading_ptr = heading_identity;
 
 		}
 	}
