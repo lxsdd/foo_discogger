@@ -2051,7 +2051,7 @@ void Discogs::parseReleaseTrack(json_t* element, pfc::array_t<ReleaseTrack_ptr>&
 	}
 }
 
-void Discogs::parseAllReleaseTracks(json_t* jsTracklist, bool isRelease, const pfc::array_t<ReleaseFormat_ptr>& formats, HasTracklist* has_tracklist, HasArtists* has_artists, HasIndexes* has_indexes) {
+static void parseReleaseTracklistStaged(json_t* jsTracklist, bool isRelease, const pfc::array_t<ReleaseFormat_ptr>& formats, HasTracklist* has_tracklist, HasArtists* has_artists, HasIndexes* has_indexes) {
 
 	assert_is_array(jsTracklist);
 
@@ -2248,14 +2248,11 @@ void Discogs::parseAllReleaseTracks(json_t* jsTracklist, bool isRelease, const p
 
 	// parse release track positions
 
-	bool res = false;
-	if (isRelease) {
-		try {
-			res = parseAllTrackPositions(intermediate_tracks, has_tracklist);
-		}
-		catch (...) {
-			log_msg("Error parsing track posisitons");
-		}
+	if (isRelease && intermediate_tracks.get_count()) {
+        if (!formats.get_count())
+            throw foo_discogs_exception("Missing release formats for track positions.");
+        if (!parseAllTrackPositions(intermediate_tracks, has_tracklist))
+            throw foo_discogs_exception("Unable to parse complete Discogs track positions.");
 	}
 
 	// end release track positions
@@ -2270,6 +2267,25 @@ void Discogs::parseAllReleaseTracks(json_t* jsTracklist, bool isRelease, const p
 		}
 	}
 
+}
+
+void Discogs::parseAllReleaseTracks(json_t* jsTracklist, bool isRelease, const pfc::array_t<ReleaseFormat_ptr>& formats, HasTracklist* has_tracklist, HasArtists* has_artists, HasIndexes* has_indexes) {
+    if (!has_tracklist || !has_indexes)
+        throw foo_discogs_exception("Missing release tracklist context.");
+
+    // Position parsing requires a concrete Release (including its formats).
+    // Keep every mutable tracklist result private until parsing has completed;
+    // a rejected refresh must not expose a prefix or append stale indexes.
+    Release staged("");
+    staged.formats = formats;
+    staged.discogs_total_discs = has_tracklist->discogs_total_discs;
+    parseReleaseTracklistStaged(jsTracklist, isRelease, formats, &staged, has_artists, &staged);
+
+    // PFC transfers these default-allocator buffers without allocating.
+    has_tracklist->discs.move_from(staged.discs);
+    has_indexes->indexes.move_from(staged.indexes);
+    has_tracklist->discogs_tracklist_count = staged.discogs_tracklist_count;
+    has_tracklist->total_headings = staged.total_headings;
 }
 
 pfc::string8 getYearFromReleased(pfc::string8 released) {

@@ -3470,3 +3470,34 @@ assert 'ptpos.bmod_subtrack_track_is_disc && !bminuspos && !explicit_subtrack' i
 assert '!track->discogs_duration_raw.get_length()' in section_parser
 assert 'track("2.1","Disc-two","3:00")' in heading_qa
 print("PASS: native heading/index membership overrides inferred disc.track notation while ordinary duration-bearing disc tracks retain it.")
+
+
+# Tracklist parsing publishes a complete staged model only after every JSON,
+# position and notation pass succeeds. Index arrays replace old refresh data.
+transaction = section_parser.split('void Discogs::parseAllReleaseTracks(', 1)[1].split('pfc::string8 getYearFromReleased(', 1)[0]
+for required in ('if (!has_tracklist || !has_indexes)', 'Release staged("");',
+                 'staged.formats = formats;', 'staged.discogs_total_discs = has_tracklist->discogs_total_discs;',
+                 'parseReleaseTracklistStaged(jsTracklist, isRelease, formats, &staged, has_artists, &staged);',
+                 'has_tracklist->discs.move_from(staged.discs);', 'has_indexes->indexes.move_from(staged.indexes);',
+                 'has_tracklist->discogs_tracklist_count = staged.discogs_tracklist_count;',
+                 'has_tracklist->total_headings = staged.total_headings;'):
+    assert required in transaction, required
+assert transaction.index('parseReleaseTracklistStaged(') < transaction.index('has_tracklist->discs.move_from(')
+staged_parser = section_parser.split('static void parseReleaseTracklistStaged(', 1)[1].split('void Discogs::parseAllReleaseTracks(', 1)[0]
+assert 'catch (...)' not in staged_parser
+assert 'if (isRelease && intermediate_tracks.get_count())' in staged_parser
+assert 'if (!formats.get_count())' in staged_parser
+assert 'if (!parseAllTrackPositions(intermediate_tracks, has_tracklist))' in staged_parser
+transaction_qa = number_qa_source.split('static void runner_qa_tracklist_transaction(', 1)[1].split('void CTrackMatchingDialog::test_selection_recovery(', 1)[0]
+for required in ('parseAllReleaseTracks(', 'writer.match_tracks();', 'old_discs', 'old_indexes',
+                 'release->discogs_tracklist_count != count', 'release->total_headings != headings',
+                 '2147483648', 'Object assertion failed', 'Array assertion failed', 'release formats',
+                 'tracklist context', 'parse("[]")', 'match(false)', 'parse(baseline); baseline_model(); match(true);',
+                 'restore();', 'DISCOGGER_NATIVE_TRACKLIST_TRANSACTION_QA=PASS'):
+    assert required in transaction_qa, required
+native_dialog_qa = number_qa_source.split('void CTrackMatchingDialog::test_selection_recovery(', 1)[1]
+assert 'runner_qa_tracklist_transaction(files);' in native_dialog_qa
+assert 'parseAllReleaseTracks(malformed.root, true, grouped_heading_release->formats,' in native_dialog_qa
+assert 'DISCOGGER_NATIVE_TRACKLIST_TRANSACTION_RENDER_QA=PASS' in native_dialog_qa
+assert 'update_info' not in transaction_qa and 'write_tags(' not in transaction_qa
+print("PASS: original parser refreshes are complete transactions; native JSON/matcher/control cases cover rejection, replacement, clearing and recovery.")

@@ -14,6 +14,7 @@
 #include "foo_discogs.h"
 #include "file_info_manager.h"
 #include "tag_writer.h"
+#include "json_helpers.h"
 
 #include "track_matching_utils.h"
 #include "discogger_track_mapping_row.h"
@@ -938,6 +939,160 @@ static Release_ptr runner_qa_heading_groups(metadb_handle_list_cref files) {
     return rendered_release;
 }
 
+// Exercise complete replacement and rejected refreshes through the original
+// JSON parser, track-position parser and matcher, with SDK-only file hints.
+static void runner_qa_tracklist_transaction(metadb_handle_list_cref files) {
+    struct restore_settings {
+        bool duration = CONF.match_tracks_using_duration;
+        bool number = CONF.match_tracks_using_number;
+        bool assumption = CONF.assume_tracks_sorted;
+        int flags = CONF.cache_offline_cache_flag;
+        bool hidden = CONF.parse_hidden_as_regular;
+        bool hidden_titles = CONF.parse_hidden_merge_titles;
+        ~restore_settings() {
+            CONF.match_tracks_using_duration = duration;
+            CONF.match_tracks_using_number = number;
+            CONF.assume_tracks_sorted = assumption;
+            CONF.cache_offline_cache_flag = flags;
+            CONF.parse_hidden_as_regular = hidden;
+            CONF.parse_hidden_merge_titles = hidden_titles;
+        }
+    } settings;
+    file_info_impl original;
+    if (files.get_count() != 1 || !files[0] || !files[0]->get_info(original))
+        throw std::runtime_error("Tracklist transaction QA requires one synthetic source");
+    const auto stats = files[0]->get_filestats();
+    auto restore = [&] {
+        auto hints = metadb_hint_list_v3::create();
+        hints->add_hint_forced(files[0], original, stats, true);
+        hints->on_done();
+    };
+    CONF.match_tracks_using_duration = true;
+    CONF.match_tracks_using_number = false;
+    CONF.assume_tracks_sorted = true;
+    CONF.cache_offline_cache_flag |= Offline::CacheFlags::MERGE_SUBTRACKS | Offline::CacheFlags::MERGE_TRACKS_TO_HEADER;
+    CONF.parse_hidden_as_regular = false;
+    CONF.parse_hidden_merge_titles = true;
+    size_t cases = 0;
+    try {
+        metadb_handle_list selected = files;
+        pfc::string8 path = files[0]->get_path();
+        path << ".tracklist-transaction-qa";
+        selected.add_item(metadb::get()->handle_create(playable_location_impl(path, 0)));
+        if (selected[1] == files[0]) throw std::runtime_error("Tracklist QA synthetic handle collision");
+        auto hints = metadb_hint_list_v3::create();
+        std::vector<file_info_impl> expected_info(2, original);
+        for (size_t i = 0; i < 2; ++i) {
+            for (const char* field : {"TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS"})
+                expected_info[i].meta_remove_field(field);
+            expected_info[i].set_length(i ? 180 : 120);
+            hints->add_hint_forced(selected[i], expected_info[i], stats, true);
+        }
+        hints->on_done();
+        for (size_t i = 0; i < 2; ++i) {
+            file_info_impl actual;
+            if (!selected[i]->get_info(actual) || !file_info::g_is_meta_equal(expected_info[i], actual) ||
+                selected[i]->get_length() != expected_info[i].get_length())
+                throw std::runtime_error("Tracklist QA synthetic hints not applied");
+        }
+        auto release = std::make_shared<Release>("411004");
+        release->title = "Synthetic transactional tracklist";
+        release->loaded = release->loaded_preview = true;
+        JSONParser formats(pfc::string8("[{\"name\":\"CD\",\"qty\":\"1\",\"descriptions\":[]}]"));
+        parseReleaseFormats(formats.root, release->formats);
+        release->discogs_total_discs = 1;
+        const std::string group = R"({"type_":"index","position":"1","title":"OldIndex","duration":"2:00","sub_tracks":[{"type_":"track","position":"1.1","title":"Old-A","duration":""},{"type_":"track","position":"1.2","title":"Old-B","duration":""}]})";
+        const std::string heading = R"({"type_":"heading","title":"OldHeading","duration":"2:00"})";
+        const std::string second = R"({"type_":"track","position":"2","title":"Old-second","duration":"3:00"})";
+        const std::string baseline = "[" + heading + "," + group + "," + second + "]";
+        const auto parse = [&](const std::string& raw) {
+            JSONParser input{pfc::string8(raw.c_str())};
+            parseAllReleaseTracks(input.root, true, release->formats, release.get(), release.get(), release.get());
+        };
+        const auto match = [&](bool populated) {
+            TagWriter writer(std::make_shared<file_info_manager>(selected), release);
+            writer.match_tracks();
+            if (writer.m_match_status != (populated ? MATCH_SUCCESS : MATCH_FAIL) ||
+                writer.m_track_mappings.get_count() != (populated ? 2u : 0u))
+                throw std::runtime_error("Tracklist QA original matcher accepted a partial model");
+            for (size_t i = 0; i < writer.m_track_mappings.get_count(); ++i) {
+                const auto& mapping = writer.m_track_mappings[i];
+                if (!mapping.enabled || mapping.file_index != i || mapping.discogs_disc != 0 ||
+                    mapping.discogs_track != static_cast<int>(i))
+                    throw std::runtime_error("Tracklist QA original matcher lost target identity");
+            }
+        };
+        const auto baseline_model = [&] {
+            if (release->discs.get_count() != 1 || release->get_total_track_count() != 2 ||
+                release->indexes.get_count() != 1 || release->discogs_tracklist_count != 3 ||
+                release->total_headings != 1 || !release->discs[0]->tracks[0]->title.equals("Old-A + Old-B") ||
+                !release->discs[0]->tracks[1]->title.equals("Old-second"))
+                throw std::runtime_error("Tracklist QA lost complete index/heading model");
+        };
+        const auto reject = [&](const std::string& raw, const char* diagnostic, int context = 0) {
+            const pfc::array_t<ReleaseDisc_ptr> old_discs = release->discs;
+            const pfc::array_t<ReleaseIndexes_ptr> old_indexes = release->indexes;
+            const int count = release->discogs_tracklist_count, headings = release->total_headings;
+            const bool populated = release->get_total_track_count() != 0;
+            JSONParser input{pfc::string8(raw.c_str())};
+            bool rejected = false;
+            try {
+                pfc::array_t<ReleaseFormat_ptr> empty_formats;
+                parseAllReleaseTracks(input.root, true, context == 1 ? empty_formats : release->formats,
+                    context == 2 ? nullptr : release.get(), release.get(), context == 3 ? nullptr : release.get());
+            } catch (const foo_discogs_exception& e) {
+                rejected = std::string(e.what()).find(diagnostic) != std::string::npos;
+            }
+            if (!rejected || release->discs.get_count() != old_discs.get_count() ||
+                release->indexes.get_count() != old_indexes.get_count() || release->discogs_tracklist_count != count ||
+                release->total_headings != headings || release->discogs_total_discs != 1 ||
+                !release->loaded || !release->loaded_preview || !release->title.equals("Synthetic transactional tracklist"))
+                throw std::runtime_error(std::string("Tracklist QA rejected refresh changed model: ") + raw);
+            for (size_t i = 0; i < old_discs.get_count(); ++i)
+                if (release->discs[i] != old_discs[i]) throw std::runtime_error("Rejected refresh replaced disc identity");
+            for (size_t i = 0; i < old_indexes.get_count(); ++i)
+                if (release->indexes[i] != old_indexes[i] || !release->indexes[i]->title.equals("OldIndex") ||
+                    !release->indexes[i]->dc_track_first.equals("1.1") || !release->indexes[i]->dc_track_last.equals("1.2"))
+                    throw std::runtime_error("Rejected refresh changed index identity or member range");
+            if (populated) baseline_model();
+            match(populated);
+            ++cases;
+        };
+        parse(baseline); baseline_model(); match(true); ++cases;
+        const std::string overflow = R"({"type_":"track","position":"2-2147483648","title":"Bad-position","duration":"3:00"})";
+        reject("[" + heading + "," + group + "," + overflow + "]", "track positions");
+        reject("[" + heading + "," + group + ",null]", "Object assertion failed");
+        reject(R"([{"type_":"index","title":"NewIndex","sub_tracks":[null]}])", "Object assertion failed");
+        reject("{}", "Array assertion failed");
+        reject("[" + second + "]", "release formats", 1);
+        reject(baseline, "tracklist context", 2);
+        reject(baseline, "tracklist context", 3);
+        parse(R"([{"type_":"track","position":"1","title":"New-A","duration":"2:00"},{"type_":"track","position":"2","title":"New-B","duration":"3:00"}])");
+        if (release->get_total_track_count() != 2 || release->indexes.get_count() || release->total_headings ||
+            release->discogs_tracklist_count != 2 || !release->discs[0]->tracks[0]->title.equals("New-A") ||
+            !release->discs[0]->tracks[1]->title.equals("New-B"))
+            throw std::runtime_error("Completed refresh retained stale index, heading or track metadata");
+        match(true); ++cases;
+        parse("[]");
+        if (release->discs.get_count() || release->indexes.get_count() || release->total_headings || release->discogs_tracklist_count)
+            throw std::runtime_error("Completed empty tracklist retained stale model");
+        match(false); ++cases;
+        reject("[" + group + "," + overflow + "]", "track positions");
+        parse("[" + heading + "]");
+        if (release->discs.get_count() || release->indexes.get_count() || release->total_headings != 1 || release->discogs_tracklist_count)
+            throw std::runtime_error("Completed heading-only tracklist retained stale tracks");
+        match(false); ++cases;
+        parse(baseline); baseline_model(); match(true); ++cases;
+        parse(baseline); baseline_model(); match(true); ++cases;
+    } catch (...) { restore(); throw; }
+    restore();
+    file_info_impl restored;
+    if (!files[0]->get_info(restored) || !file_info::g_is_meta_equal(original, restored) ||
+        files[0]->get_length() != original.get_length())
+        throw std::runtime_error("Tracklist transaction QA did not restore synthetic metadata");
+    log_msg(PFC_string_formatter() << "DISCOGGER_NATIVE_TRACKLIST_TRANSACTION_QA=PASS cases=" << cases);
+}
+
 void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_list_cref files) {
     if (g_discogs->track_matching_dialog || files.get_count() != 1)
         throw std::runtime_error("Expected one synthetic file and no active matching dialog");
@@ -946,6 +1101,7 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
     runner_qa_release_totals_matching(files);
     runner_qa_duration_domain_matching(files);
     runner_qa_duration_text_matching(files);
+    runner_qa_tracklist_transaction(files);
     const auto grouped_heading_release = runner_qa_heading_groups(files);
     {
         struct restore_format {
@@ -985,6 +1141,17 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
         grouped.m_test_selection_only = true;
         if (!grouped.Create(owner)) throw std::runtime_error("Grouped heading dialog creation failed");
         try {
+            // A failed refresh of this same model must not change actual rows
+            // or the two already-approved, manually reversed mappings.
+            JSONParser malformed(pfc::string8(R"([{"type_":"track","position":"1","title":"Poison","duration":"4:00"},{"type_":"track","position":"2-2147483648","title":"Bad","duration":"3:00"}])"));
+            bool rejected = false;
+            try {
+                parseAllReleaseTracks(malformed.root, true, grouped_heading_release->formats,
+                    grouped_heading_release.get(), grouped_heading_release.get(), grouped_heading_release.get());
+            } catch (const foo_discogs_exception& e) {
+                rejected = std::string(e.what()).find("track positions") != std::string::npos;
+            }
+            if (!rejected) throw std::runtime_error("Original matching dialog accepted partial refresh");
             for (int repeat = 0; repeat < 2; ++repeat) {
                 grouped.m_coord.Show();
                 pfc::string8 first, merged, duration;
@@ -1000,6 +1167,7 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                         " files=" + std::to_string(grouped.m_ifile_list.GetItemCount()));
             }
             log_msg("DISCOGGER_NATIVE_HEADING_GROUP_RENDER_QA=PASS");
+            log_msg("DISCOGGER_NATIVE_TRACKLIST_TRANSACTION_RENDER_QA=PASS");
         } catch (...) { grouped.DestroyWindow(); throw; }
         grouped.DestroyWindow();
     }
