@@ -1093,6 +1093,133 @@ static void runner_qa_tracklist_transaction(metadb_handle_list_cref files) {
     log_msg(PFC_string_formatter() << "DISCOGGER_NATIVE_TRACKLIST_TRANSACTION_QA=PASS cases=" << cases);
 }
 
+// Qualify edition-format replacement through the complete original release
+// parser and matcher. All metadata hints belong to the isolated runner file.
+static void runner_qa_format_transaction(metadb_handle_list_cref files) {
+    struct restore_settings {
+        bool duration = CONF.match_tracks_using_duration;
+        bool number = CONF.match_tracks_using_number;
+        bool assumption = CONF.assume_tracks_sorted;
+        ~restore_settings() {
+            CONF.match_tracks_using_duration = duration;
+            CONF.match_tracks_using_number = number;
+            CONF.assume_tracks_sorted = assumption;
+        }
+    } settings;
+    file_info_impl original;
+    if (files.get_count() != 1 || !files[0] || !files[0]->get_info(original))
+        throw std::runtime_error("Format QA requires one synthetic source");
+    const auto stats = files[0]->get_filestats();
+    auto restore = [&] {
+        auto hints = metadb_hint_list_v3::create();
+        hints->add_hint_forced(files[0], original, stats, true);
+        hints->on_done();
+    };
+    CONF.match_tracks_using_duration = true;
+    CONF.match_tracks_using_number = true;
+    CONF.assume_tracks_sorted = true;
+    size_t cases = 0;
+    try {
+        file_info_impl info = original;
+        info.set_length(120);
+        for (const char* field : {"TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS"})
+            info.meta_set(field, "1");
+        auto hints = metadb_hint_list_v3::create();
+        hints->add_hint_forced(files[0], info, stats, true);
+        hints->on_done();
+        file_info_impl actual;
+        if (!files[0]->get_info(actual) || !file_info::g_is_meta_equal(info, actual) || files[0]->get_length() != 120)
+            throw std::runtime_error("Format QA synthetic hints not applied");
+        auto release = std::make_shared<Release>("411005");
+        release->loaded = release->loaded_preview = true;
+        const std::string cd = R"({"name":"CD","qty":"1","descriptions":["Album"],"text":"Original"})";
+        const std::string file = R"({"name":"File","qty":"12","descriptions":["FLAC"],"text":"\u65e5\u672c"})";
+        const std::string box = R"({"name":"Box Set","qty":"1","descriptions":["Limited Edition"]})";
+        const auto parse = [&](const std::string& formats, bool empty = false, const char* position = "1", bool missing = false) {
+            const std::string raw = std::string(R"({"id":411005,"title":"Synthetic format refresh","country":"ZZ","released":"2026","labels":[],"artists":[{"id":811005,"name":"Synthetic format QA"}],"format_quantity":2,)") +
+                (missing ? "" : "\"formats\":" + formats + ",") + "\"tracklist\":" + (empty ? "[]" :
+                std::string("[{\"type_\":\"track\",\"position\":\"") + position + "\",\"title\":\"Original track\",\"duration\":\"2:00\"}]") + "}";
+            JSONParser input{pfc::string8(raw.c_str())};
+            parseRelease(release.get(), input.root);
+        };
+        const auto match = [&](bool populated) {
+            TagWriter writer(std::make_shared<file_info_manager>(files), release);
+            writer.match_tracks();
+            if (writer.m_match_status != (populated ? MATCH_SUCCESS : MATCH_FAIL) ||
+                writer.m_track_mappings.get_count() != (populated ? 1u : 0u))
+                throw std::runtime_error("Original matcher lost refreshed edition identity");
+            if (populated) {
+                const auto& mapping = writer.m_track_mappings[0];
+                if (!mapping.enabled || mapping.file_index || mapping.discogs_disc || mapping.discogs_track)
+                    throw std::runtime_error("Format QA approved a different native track");
+            }
+        };
+        const auto valid = [&](const std::string& formats, size_t count, const char* position = "1", bool empty = false) {
+            parse(formats, empty, position);
+            if (release->formats.get_count() != count || release->discogs_total_discs != (empty ? 0 : 1) ||
+                release->get_total_track_count() != (empty ? 0u : 1u) || release->discs.get_count() != (empty ? 0u : 1u))
+                throw std::runtime_error("Original release parser retained stale formats or volume count");
+            match(!empty);
+            ++cases;
+        };
+        const auto reject = [&](const std::string& formats, const char* diagnostic, bool missing = false) {
+            const pfc::array_t<ReleaseFormat_ptr> previous = release->formats;
+            const pfc::array_t<ReleaseDisc_ptr> discs = release->discs;
+            const int volume_count = release->discogs_total_discs;
+            const int track_count = release->discogs_tracklist_count;
+            std::vector<std::string> fields;
+            for (const auto& format : previous)
+                fields.push_back(std::string(format->get_name().get_cvalue()) + "|" + format->qty.get_ptr() + "|" + format->text.get_ptr());
+            bool rejected = false;
+            try { parse(formats, false, "1", missing); }
+            catch (const foo_discogs_exception& e) { rejected = std::string(e.what()).find(diagnostic) != std::string::npos; }
+            if (!rejected || release->formats.get_count() != previous.get_count() ||
+                release->discs.get_count() != discs.get_count() || release->discogs_total_discs != volume_count ||
+                release->discogs_tracklist_count != track_count)
+                throw std::runtime_error("Rejected format list published partial edition metadata");
+            for (size_t i = 0; i < previous.get_count(); ++i)
+                if (release->formats[i] != previous[i] || fields[i] != std::string(previous[i]->get_name().get_cvalue()) +
+                    "|" + previous[i]->qty.get_ptr() + "|" + previous[i]->text.get_ptr())
+                    throw std::runtime_error("Rejected format list changed previous format identity or text");
+            for (size_t i = 0; i < discs.get_count(); ++i)
+                if (release->discs[i] != discs[i]) throw std::runtime_error("Rejected formats replaced existing tracks");
+            match(track_count != 0);
+            ++cases;
+        };
+        valid("[" + cd + "]", 1);
+        valid("[" + cd + "]", 1); // Actual full-release retry must not double its format/volume list.
+        valid("[" + file + "]", 1);
+        if (!release->formats[0]->qty.equals("12") || !release->formats[0]->text.equals("\xE6\x97\xA5\xE6\x9C\xAC") ||
+            release->formats[0]->descriptions.get_count() != 1 || !release->formats[0]->descriptions[0].equals("FLAC"))
+            throw std::runtime_error("Original format fields or UTF-8 were lost");
+        valid("[" + box + "," + cd + "]", 2);
+        if (!release->formats[0]->is_box() || !release->formats[1]->get_name().get_value().equals("CD"))
+            throw std::runtime_error("Original format order was lost");
+        for (const char* invalid : {"{}", "null", "42", "\"CD\""}) reject(invalid, "formats must be an array");
+        reject("", "formats must be an array", true);
+        for (const char* invalid : {"null", "42", "[]", "\"CD\""})
+            reject("[" + cd + "," + invalid + "]", "format must be an object");
+        reject("[" + cd + "," + file + ",null]", "format must be an object");
+        valid("[]", 0, "1", true);
+        reject("[" + cd + ",null]", "format must be an object");
+        valid("[" + cd + "]", 1);
+        valid("[" + cd + "]", 1);
+        // The public single-format parser has the same object contract.
+        JSONParser invalid_single(pfc::string8("[null]"));
+        bool rejected = false;
+        try { parseReleaseFormat(json_array_get(invalid_single.root, 0)); }
+        catch (const foo_discogs_exception& e) { rejected = std::string(e.what()).find("format must be an object") != std::string::npos; }
+        if (!rejected) throw std::runtime_error("Single-format parser accepted null metadata");
+        ++cases;
+    } catch (...) { restore(); throw; }
+    restore();
+    file_info_impl restored;
+    if (!files[0]->get_info(restored) || !file_info::g_is_meta_equal(original, restored) ||
+        files[0]->get_length() != original.get_length())
+        throw std::runtime_error("Format QA did not restore synthetic metadata");
+    log_msg(PFC_string_formatter() << "DISCOGGER_NATIVE_FORMAT_TRANSACTION_QA=PASS cases=" << cases);
+}
+
 void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_list_cref files) {
     if (g_discogs->track_matching_dialog || files.get_count() != 1)
         throw std::runtime_error("Expected one synthetic file and no active matching dialog");
@@ -1102,6 +1229,7 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
     runner_qa_duration_domain_matching(files);
     runner_qa_duration_text_matching(files);
     runner_qa_tracklist_transaction(files);
+    runner_qa_format_transaction(files);
     const auto grouped_heading_release = runner_qa_heading_groups(files);
     {
         struct restore_format {

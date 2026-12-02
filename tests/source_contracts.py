@@ -3501,3 +3501,27 @@ assert 'parseAllReleaseTracks(malformed.root, true, grouped_heading_release->for
 assert 'DISCOGGER_NATIVE_TRACKLIST_TRANSACTION_RENDER_QA=PASS' in native_dialog_qa
 assert 'update_info' not in transaction_qa and 'write_tags(' not in transaction_qa
 print("PASS: original parser refreshes are complete transactions; native JSON/matcher/control cases cover rejection, replacement, clearing and recovery.")
+
+
+# Edition-format refreshes are complete replacements, including on a full
+# release retry. A malformed suffix cannot publish a valid prefix.
+format_parser = section_parser.split('ReleaseFormat_ptr Discogs::parseReleaseFormat(', 1)[1].split('bool remove_chars(', 1)[0]
+assert 'if (!json_is_object(element))' in format_parser
+assert 'if (!json_is_array(element))' in format_parser
+assert 'Release format must be an object.' in format_parser
+assert 'Release formats must be an array.' in format_parser
+assert 'pfc::array_t<ReleaseFormat_ptr> staged;' in format_parser
+assert 'staged.append_single(parseReleaseFormat(json_array_get(element, i)));' in format_parser
+assert 'formats.move_from(staged);' in format_parser
+assert 'formats.append_single(' not in format_parser
+format_qa = number_qa_source.split('static void runner_qa_format_transaction(', 1)[1].split('void CTrackMatchingDialog::test_selection_recovery(', 1)[0]
+for required in ('parseRelease(release.get(), input.root);', 'parseReleaseFormat(json_array_get(',
+                 'release->discogs_total_discs != volume_count', 'release->formats[i] != previous[i]',
+                 'release->discs[i] != discs[i]', 'writer.match_tracks();', 'MATCH_SUCCESS', 'MATCH_FAIL',
+                 'valid("[]", 0, "1", true)', 'hints->add_hint_forced(', 'restore();',
+                 'Original format fields or UTF-8 were lost', 'Original format order was lost',
+                 'DISCOGGER_NATIVE_FORMAT_TRANSACTION_QA=PASS'):
+    assert required in format_qa, required
+assert 'runner_qa_format_transaction(files);' in native_dialog_qa
+assert 'update_info' not in format_qa and 'write_tags(' not in format_qa
+print("PASS: original full-release format refresh replaces complete edition metadata and rejects partial lists; native matcher and retry regressions are wired.")

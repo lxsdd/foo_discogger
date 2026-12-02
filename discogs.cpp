@@ -804,6 +804,8 @@ void Discogs::parseImages(json_t *array, pfc::array_t<Image_ptr> &images) {
 }
 
 ReleaseFormat_ptr Discogs::parseReleaseFormat(json_t *element) {
+    if (!json_is_object(element))
+        throw foo_discogs_exception("Release format must be an object.");
 	ReleaseFormat_ptr format(new ReleaseFormat());
 	format->set_name(JSONAttributeString(element, "name"));
 	format->qty = JSONAttributeString(element, "qty");
@@ -813,12 +815,14 @@ ReleaseFormat_ptr Discogs::parseReleaseFormat(json_t *element) {
 }
 
 void Discogs::parseReleaseFormats(json_t *element, pfc::array_t<ReleaseFormat_ptr> &formats) {
-	if (json_is_array(element)) {
-		for (size_t i = 0; i < json_array_size(element); i++) {
-			json_t *format = json_array_get(element, i);
-			formats.append_single(parseReleaseFormat(format));
-		}
-	}
+    if (!json_is_array(element))
+        throw foo_discogs_exception("Release formats must be an array.");
+    // A refresh replaces the complete edition format list. Neither a rejected
+    // suffix nor a repeated load may append a partial or duplicate format set.
+    pfc::array_t<ReleaseFormat_ptr> staged;
+    for (size_t i = 0; i < json_array_size(element); ++i)
+        staged.append_single(parseReleaseFormat(json_array_get(element, i)));
+    formats.move_from(staged);
 }
 
 bool remove_chars(char c) {
