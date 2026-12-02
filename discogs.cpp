@@ -1231,7 +1231,14 @@ void parseTrackPosition(ReleaseTrack_ptr& track, const pfc::array_t<ReleaseForma
 	// fix v1.0.22.2.beta.1 r:364554 first disc track '1-1', 2nd disc '2.1' (disc dot track)
 	// todo: will not work for intermediate 'disc.track' if the last disc has 'disk-track'
 	bool bminuspos = mod_dc_tn.find_last('-') < mod_dc_tn.get_length() - 1;
-	if (ptpos.bmod_subtrack_track_is_disc && !bminuspos) {
+    // A dotted position inside an explicit index, or a duration-less
+    // headed member with heading merge enabled, is already a subtrack.
+    // Do not let the release-wide final-position heuristic reinterpret it
+    // as disc.track. Ordinary tracks with their own durations retain it.
+    const bool explicit_subtrack = track->index_ptr ||
+        ((CONF.cache_offline_cache_flag & ol::CacheFlags::MERGE_TRACKS_TO_HEADER) &&
+         track->heading_ptr && track->title_heading.get_length() && !track->discogs_duration_raw.get_length());
+	if (ptpos.bmod_subtrack_track_is_disc && !bminuspos && !explicit_subtrack) {
 		//fix entry typos 30,3 -> 30.3
 		if (subdotpos > mod_dc_tn.get_length() && mod_dc_tn.get_length() > 2 && !pfc::string_is_numeric(mod_dc_tn)) {
 			std::string s = mod_dc_tn.get_ptr();

@@ -813,11 +813,12 @@ static Release_ptr runner_qa_heading_groups(metadb_handle_list_cref files) {
         parseReleaseFormats(formats.value, release->formats);
         release->discogs_total_discs = discs;
         parseAllReleaseTracks(input.value, true, release->formats, release.get(), release.get(), release.get());
-        const auto fail = [&](const char* message) {
+        const auto fail = [&](const std::string& message) {
             throw std::runtime_error(std::string("Heading QA case=") + std::to_string(cases) + " " + message + " json=" + raw);
         };
         if (release->get_total_track_count() != expected.size() || release->discs.get_count() != static_cast<size_t>(discs))
-            fail("wrong original track topology");
+            fail("wrong original track topology tracks=" + std::to_string(release->get_total_track_count()) +
+                 " discs=" + std::to_string(release->discs.get_count()));
         std::vector<std::pair<size_t, size_t>> positions;
         size_t row = 0;
         for (size_t d = 0; d < release->discs.get_count(); ++d) {
@@ -828,7 +829,9 @@ static Release_ptr runner_qa_heading_groups(metadb_handle_list_cref files) {
                 if (!actual->title.equals(want.title) || actual->track_number != static_cast<int>(row + 1) ||
                     release->discs[d]->disc_number != want.disc || actual->disc_track_number != want.number ||
                     actual->try_duration_seconds(seconds) != (want.seconds >= 0) ||
-                    (want.seconds >= 0 && seconds != want.seconds)) fail("lost title, ordinal or duration");
+                    (want.seconds >= 0 && seconds != want.seconds)) fail(std::string("lost title, ordinal or duration row=") + std::to_string(row) +
+                        " title=" + actual->title.get_ptr() + " ordinal=" + std::to_string(actual->disc_track_number) +
+                        " global=" + std::to_string(actual->track_number) + " duration=" + std::to_string(seconds));
                 positions.emplace_back(d, t);
             }
         }
@@ -909,6 +912,11 @@ static Release_ptr runner_qa_heading_groups(metadb_handle_list_cref files) {
         check(list({head("Repeated", ""),track("1a","Hidden-A","1:00"),track("1b","Hidden-B","1:00"),
                     head("Repeated", ""),track("1a","Hidden-C","bad:00"),track("1b","Hidden-D","1:30")}), true,
             {{"Hidden-A + Hidden-B",120,1,1},{"Hidden-C + Hidden-D",-1,1,2}}, MATCH_FAIL, {120,180});
+        check(list({track("1.1","Disc-one","2:00"),track("2.1","Disc-two","3:00")}), true,
+            {{"Disc-one",120,1,1},{"Disc-two",180,2,1}}, MATCH_SUCCESS, {}, 2);
+        check(list({head("Disc one", ""),track("1.1","Disc-one","2:00"),
+                    head("Disc two", ""),track("2.1","Disc-two","3:00")}), true,
+            {{"Disc-one",120,1,1},{"Disc-two",180,2,1}}, MATCH_SUCCESS, {}, 2);
         check(list({head("Outer", ""),index("Repeated","2:00"),index("Repeated","3:00")}), true,
             {{"Index-A + Index-B",120,1,1},{"Index-A + Index-B",180,1,2}}, MATCH_SUCCESS);
         check(groups("\xE6\x97\xA5\xE6\x9C\xAC","\xE6\x97\xA5\xE6\x9C\xAC","3:00"), true,

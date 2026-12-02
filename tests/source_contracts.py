@@ -3464,3 +3464,9 @@ assert 'GetSubItemText(1, 0, merged)' in number_qa_source
 assert 'GetSubItemText(1, 1, duration)' in number_qa_source
 assert 'DISCOGGER_NATIVE_HEADING_GROUP_RENDER_QA=PASS' in number_qa_source
 print("PASS: original headed/index section grouping preserves identity, ordinals, duration evidence and native manual rows.")
+
+assert 'const bool explicit_subtrack = track->index_ptr ||' in section_parser
+assert 'ptpos.bmod_subtrack_track_is_disc && !bminuspos && !explicit_subtrack' in section_parser
+assert '!track->discogs_duration_raw.get_length()' in section_parser
+assert 'track("2.1","Disc-two","3:00")' in heading_qa
+print("PASS: native heading/index membership overrides inferred disc.track notation while ordinary duration-bearing disc tracks retain it.")
