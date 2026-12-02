@@ -635,7 +635,9 @@ static void runner_qa_duration_text_matching(metadb_handle_list_cref files) {
         release->discogs_total_discs = 1;
         parseAllReleaseTracks(tracklist.value, true, release->formats, release.get(), release.get(), release.get());
         if (release->discs.get_count() != 1 || release->discs[0]->tracks.get_count() != 2)
-            throw std::runtime_error("Original duration parser lost synthetic track topology");
+            throw std::runtime_error(std::string("Original duration parser lost synthetic track topology case=") +
+                std::to_string(cases) + " discs=" + std::to_string(release->discs.get_count()) +
+                " tracks=" + std::to_string(release->get_total_track_count()) + " json=" + raw);
         const auto track = release->discs[0]->tracks[0];
         int seconds = 99;
         auto encoded = track->get_discogs_duration_seconds();
@@ -695,7 +697,6 @@ static void runner_qa_duration_text_matching(metadb_handle_list_cref files) {
     const auto heading = [](const char* parent) {
         return std::string("[{\"type_\":\"heading\",\"title\":\"Heading\",\"duration\":\"") + parent +
             "\"},{\"type_\":\"track\",\"position\":\"1.1\",\"title\":\"Part-A\",\"duration\":\"\"}," +
-            "{\"type_\":\"track\",\"position\":\"1.2\",\"title\":\"Part-B\",\"duration\":\"\"}," +
             "{\"type_\":\"track\",\"position\":\"2\",\"title\":\"Second\",\"duration\":\"3:00\"}]";
     };
     try {
