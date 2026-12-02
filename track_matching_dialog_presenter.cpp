@@ -1881,8 +1881,11 @@ void coord_presenters::populate_track_ui_mode() {
 			pfc::string8 dc_track_desc, time;
 			CONF.release_discogs_format_string->run_hook(m_location, &m_info, &m_hook, dc_track_desc, nullptr);
 
-			if (track->discogs_hidden_duration_seconds) {
-				int duration_seconds = track->discogs_duration_seconds + track->discogs_hidden_duration_seconds;
+			int duration_seconds = 0;
+			if (!track->try_duration_seconds(duration_seconds)) {
+				time = "?";
+			}
+			else if (track->discogs_hidden_duration_seconds) {
 				time = duration_to_str(duration_seconds);
 			}
 			else {

@@ -10,6 +10,44 @@
 // unclaimed Discogs track. Claimed tracks with an equal/better score make
 // the greedy mapping ambiguous, so the caller must request manual matching.
 namespace discogger_matching {
+inline bool duration_space(char c) noexcept {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v';
+}
+
+// Discogs duration text is minutes:seconds or hours:minutes:seconds.
+// Retain the legacy dot separator, but never accept a numeric prefix, a
+// signed field, an out-of-range clock field or overflowing arithmetic.
+// Missing text is zero; malformed present text is a separate failure.
+inline bool parsed_duration_seconds(const char* text, int& seconds) noexcept {
+    if (!text) { seconds = 0; return true; }
+    const char* p = text;
+    while (duration_space(*p)) ++p;
+    if (!*p) { seconds = 0; return true; }
+    int total = 0;
+    unsigned fields = 0;
+    for (;;) {
+        while (duration_space(*p)) ++p;
+        if (*p < '0' || *p > '9') return false;
+        int field = 0;
+        do {
+            const int digit = *p++ - '0';
+            if (field > ((std::numeric_limits<int>::max)() - digit) / 10) return false;
+            field = field * 10 + digit;
+        } while (*p >= '0' && *p <= '9');
+        if (fields && field > 59) return false;
+        if (total > ((std::numeric_limits<int>::max)() - field) / 60) return false;
+        total = total * 60 + field;
+        ++fields;
+        while (duration_space(*p)) ++p;
+        if (!*p) break;
+        if ((*p != ':' && *p != '.') || fields == 3) return false;
+        ++p;
+    }
+    if (fields < 2) return false;
+    seconds = total;
+    return true;
+}
+
 inline bool rounded_duration(double value, int& seconds) noexcept {
     // /fp:fast and -ffast-math may optimize isfinite() away. Inspect the
     // binary64 exponent as integer data before performing any FP arithmetic.
@@ -29,6 +67,15 @@ inline bool combined_duration(int main, int hidden, int& seconds) noexcept {
     if (main < 0 || hidden < 0 || hidden > (std::numeric_limits<int>::max)() - main)
         return false;
     seconds = main + hidden;
+    return true;
+}
+
+// Once one merged member is invalid, a later valid member cannot recover
+// that aggregate. -1 is internal unknown/invalid evidence, never a duration.
+inline bool accumulate_duration(int& total, int part) noexcept {
+    int combined = 0;
+    if (!combined_duration(total, part, combined)) { total = -1; return false; }
+    total = combined;
     return true;
 }
 

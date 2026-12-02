@@ -7,6 +7,31 @@ int main() {
     const int min = (std::numeric_limits<int>::min)();
     const std::size_t size_max = (std::numeric_limits<std::size_t>::max)();
     int seconds = 99;
+    struct text_case { const char* text; int seconds; };
+    const text_case valid_text[] = {{nullptr, 0}, {"", 0}, {" \t\r\n", 0},
+        {"0:00", 0}, {"2:03", 123}, {"1:2", 62}, {"2.03", 123},
+        {"1:02:03", 3723}, {"1.02:03", 3723}, {" 2 : 03 ", 123},
+        {"0002:03", 123}, {"35791394:07", max}, {"596523:14:07", max}};
+    for (const auto& test : valid_text) {
+        seconds = -99;
+        assert(parsed_duration_seconds(test.text, seconds) && seconds == test.seconds);
+    }
+    const char* invalid_text[] = {"120", "2:", ":03", "2::03", "2:03:",
+        "1:02:03:04", "2:60", "1:60:00", "-2:03", "+2:03", "2:-03",
+        "2:03junk", "2x:03", "2:0 3", "2:03\xC2\xA0", "NaN:00", "Inf:00",
+        "2147483648:00", "999999999999999999999999:00", "35791394:08", "596523:14:08"};
+    for (const auto text : invalid_text) {
+        seconds = 99;
+        assert(!parsed_duration_seconds(text, seconds) && seconds == 99);
+    }
+    int aggregate = 120;
+    assert(accumulate_duration(aggregate, 30) && aggregate == 150);
+    assert(accumulate_duration(aggregate, 0) && aggregate == 150);
+    assert(!accumulate_duration(aggregate, -1) && aggregate == -1);
+    assert(!accumulate_duration(aggregate, 1) && aggregate == -1);
+    aggregate = max;
+    assert(!accumulate_duration(aggregate, 1) && aggregate == -1);
+    assert(!accumulate_duration(aggregate, 0) && aggregate == -1);
     assert(rounded_duration(0, seconds) && seconds == 0);
     assert(rounded_duration(120.49, seconds) && seconds == 120);
     assert(rounded_duration(120.5, seconds) && seconds == 121);

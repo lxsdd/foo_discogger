@@ -19,6 +19,7 @@
 #include "discogger_track_mapping_row.h"
 #include "discogger_preview_completion.h"
 #include "discogger_artist_artwork_count.h"
+#include "ol_cache.h"
 
 #include "preview_dialog.h"
 #ifdef SIM_VA_MA_BETA
@@ -575,6 +576,166 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
     log_msg("DISCOGGER_NATIVE_DURATION_DOMAIN_QA=PASS");
 }
 
+// Original JSON tracklist -> ReleaseTrack -> TagWriter, using only synthetic
+// host metadata hints. No API requests, physical files or tag writes.
+static void runner_qa_duration_text_matching(metadb_handle_list_cref files) {
+    struct restore_settings {
+        bool duration = CONF.match_tracks_using_duration;
+        bool number = CONF.match_tracks_using_number;
+        bool assumption = CONF.assume_tracks_sorted;
+        bool hidden = CONF.parse_hidden_as_regular;
+        bool titles = CONF.parse_hidden_merge_titles;
+        int flags = CONF.cache_offline_cache_flag;
+        ~restore_settings() {
+            CONF.match_tracks_using_duration = duration;
+            CONF.match_tracks_using_number = number;
+            CONF.assume_tracks_sorted = assumption;
+            CONF.parse_hidden_as_regular = hidden;
+            CONF.parse_hidden_merge_titles = titles;
+            CONF.cache_offline_cache_flag = flags;
+        }
+    } settings;
+    struct json_input {
+        json_t* value;
+        explicit json_input(const std::string& raw) : value(json_loads(raw.c_str(), 0, nullptr)) {
+            if (!value) throw std::runtime_error("Invalid synthetic duration JSON");
+        }
+        ~json_input() { json_decref(value); }
+    };
+    file_info_impl original;
+    if (files.get_count() != 1 || !files[0] || !files[0]->get_info(original))
+        throw std::runtime_error("Duration text QA requires one synthetic source");
+    pfc::string8 path = files[0]->get_path();
+    path << ".duration-text-qa";
+    const auto second = metadb::get()->handle_create(playable_location_impl(path, 0));
+    if (second == files[0]) throw std::runtime_error("Duration text QA handle collision");
+    metadb_handle_list selected = files;
+    selected.add_item(second);
+    const auto stats = files[0]->get_filestats();
+    auto restore = [&] {
+        auto hints = metadb_hint_list_v3::create();
+        hints->add_hint_forced(files[0], original, stats, true);
+        hints->on_done();
+    };
+    CONF.match_tracks_using_duration = true;
+    CONF.match_tracks_using_number = false;
+    CONF.assume_tracks_sorted = true;
+    CONF.parse_hidden_as_regular = false;
+    CONF.parse_hidden_merge_titles = true;
+    CONF.cache_offline_cache_flag |= ol::CacheFlags::MERGE_SUBTRACKS | ol::CacheFlags::MERGE_TRACKS_TO_HEADER;
+    size_t cases = 0;
+    const auto check = [&](const std::string& raw, int expected, int total, int hidden = 0,
+                           double first_length = 120, double second_length = 180, bool reversed = false) {
+        json_input tracklist(raw);
+        json_input formats(R"([{"name":"CD","qty":"1","descriptions":[]}])");
+        auto release = std::make_shared<Release>("411002");
+        release->loaded = release->loaded_preview = true;
+        parseReleaseFormats(formats.value, release->formats);
+        parseAllReleaseTracks(tracklist.value, true, release->formats, release.get(), release.get(), release.get());
+        if (release->discs.get_count() != 1 || release->discs[0]->tracks.get_count() != 2)
+            throw std::runtime_error("Original duration parser lost synthetic track topology");
+        const auto track = release->discs[0]->tracks[0];
+        int seconds = 99;
+        auto encoded = track->get_discogs_duration_seconds();
+        if (track->discogs_hidden_duration_seconds != hidden ||
+            track->try_duration_seconds(seconds) != (total >= 0) ||
+            (total >= 0 && (seconds != total || !encoded.get_cvalue().equals(std::to_string(total).c_str()))) ||
+            (total < 0 && !encoded.get_cvalue().is_empty()))
+            throw std::runtime_error("Original duration parser published invalid numeric evidence");
+        const double lengths[] = {first_length, second_length};
+        file_info_impl expected_info[2];
+        auto hints = metadb_hint_list_v3::create();
+        for (size_t i = 0; i < 2; ++i) {
+            expected_info[i] = original;
+            for (const char* field : {"TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS"})
+                expected_info[i].meta_remove_field(field);
+            expected_info[i].set_length(lengths[i]);
+            hints->add_hint_forced(selected[i], expected_info[i], stats, true);
+        }
+        hints->on_done();
+        for (size_t i = 0; i < 2; ++i) {
+            file_info_impl actual;
+            if (!selected[i]->get_info(actual) || !file_info::g_is_meta_equal(expected_info[i], actual) ||
+                selected[i]->get_length() != lengths[i])
+                throw std::runtime_error("Duration text QA snapshot was not applied");
+        }
+        TagWriter writer(std::make_shared<file_info_manager>(selected), release);
+        writer.match_tracks();
+        if (writer.m_match_status != expected || writer.m_track_mappings.get_count() != 2)
+            throw std::runtime_error(std::string("Native parsed-duration match mismatch case=") +
+                std::to_string(cases) + " expected=" + std::to_string(expected) +
+                " actual=" + std::to_string(writer.m_match_status));
+        for (size_t i = 0; i < 2; ++i) {
+            const auto& mapping = writer.m_track_mappings[i];
+            if (mapping.enabled != (expected != MATCH_FAIL) || mapping.file_index != i ||
+                (expected != MATCH_FAIL && (mapping.discogs_disc != 0 ||
+                 mapping.discogs_track != static_cast<int>(reversed ? 1 - i : i))))
+                throw std::runtime_error("Parsed duration lost mapping identity or approvals");
+        }
+        ++cases;
+    };
+    const auto ordinary = [](const char* first, const char* second_duration = "3:00") {
+        return std::string("[{\"type_\":\"track\",\"position\":\"1\",\"title\":\"First\",\"duration\":\"") + first +
+            "\"},{\"type_\":\"track\",\"position\":\"2\",\"title\":\"Second\",\"duration\":\"" + second_duration + "\"}]";
+    };
+    const auto hidden = [](const char* main, const char* a, const char* b) {
+        return std::string("[{\"type_\":\"track\",\"position\":\"1a\",\"title\":\"Main\",\"duration\":\"") + main +
+            "\"},{\"type_\":\"track\",\"position\":\"1b\",\"title\":\"Hidden-A\",\"duration\":\"" + a +
+            "\"},{\"type_\":\"track\",\"position\":\"1c\",\"title\":\"Hidden-B\",\"duration\":\"" + b +
+            "\"},{\"type_\":\"track\",\"position\":\"2\",\"title\":\"Second\",\"duration\":\"3:00\"}]";
+    };
+    const auto index = [](const char* parent, const char* a, const char* b) {
+        return std::string("[{\"type_\":\"index\",\"position\":\"1\",\"title\":\"Index\",\"duration\":\"") + parent +
+            "\",\"sub_tracks\":[{\"type_\":\"track\",\"position\":\"1.1\",\"title\":\"Part-A\",\"duration\":\"" + a +
+            "\"},{\"type_\":\"track\",\"position\":\"1.2\",\"title\":\"Part-B\",\"duration\":\"" + b +
+            "\"}]},{\"type_\":\"track\",\"position\":\"2\",\"title\":\"Second\",\"duration\":\"3:00\"}]";
+    };
+    const auto heading = [](const char* parent) {
+        return std::string("[{\"type_\":\"heading\",\"title\":\"Heading\",\"duration\":\"") + parent +
+            "\"},{\"type_\":\"track\",\"position\":\"1.1\",\"title\":\"Part-A\",\"duration\":\"\"}," +
+            "{\"type_\":\"track\",\"position\":\"1.2\",\"title\":\"Part-B\",\"duration\":\"\"}," +
+            "{\"type_\":\"track\",\"position\":\"2\",\"title\":\"Second\",\"duration\":\"3:00\"}]";
+    };
+    try {
+        for (const char* valid : {"2:00", "02.00", "0:02:00", " 2 : 00 "}) {
+            if (duration_in_seconds(valid) != 120) throw std::runtime_error("Original duration wrapper rejected valid text");
+            check(ordinary(valid), MATCH_SUCCESS, 120);
+        }
+        for (const char* invalid : {"2:00junk", "-2:00", "+2:00", "2:60", "2::00", "120",
+                                   "1:02:03:04", "2147483648:00", "35791394:08"}) {
+            if (duration_in_seconds(invalid) != -1) throw std::runtime_error("Original duration wrapper accepted malformed text");
+            check(ordinary(invalid), MATCH_FAIL, -1);
+        }
+        check(ordinary("", ""), MATCH_ASSUME, 0);
+        check(ordinary("0:00", "0:00"), MATCH_ASSUME, 0);
+        check(ordinary("35791394:07"), MATCH_SUCCESS, (std::numeric_limits<int>::max)(), 0,
+            (std::numeric_limits<int>::max)());
+        check(hidden("2:00", "0:30", "0:15"), MATCH_SUCCESS, 165, 45, 165);
+        check(hidden("2:00", "0:30", "0:15"), MATCH_SUCCESS, 165, 45, 180, 165, true);
+        check(hidden("2:00", "bad:00", "0:15"), MATCH_FAIL, -1, -1);
+        check(hidden("2:00", "35791394:07", "0:01"), MATCH_FAIL, -1, -1);
+        check(hidden("35791394:07", "0:01", "0:00"), MATCH_FAIL, -1, 1);
+        check(index("2:00", "", ""), MATCH_SUCCESS, 120);
+        check(index("bad:00", "", ""), MATCH_FAIL, -1);
+        check(index("bad:00", "2:00", ""), MATCH_FAIL, -1);
+        check(index("2:00", "bad:00", ""), MATCH_FAIL, -1);
+        check(index("2:00", "", "bad:00"), MATCH_FAIL, -1);
+        check(heading("2:00"), MATCH_SUCCESS, 120);
+        check(heading("bad:00"), MATCH_FAIL, -1);
+        check(index("2:00", "", ""), MATCH_SUCCESS, 120);
+        check(ordinary("2:00"), MATCH_SUCCESS, 120);
+    } catch (...) {
+        restore();
+        throw;
+    }
+    restore();
+    file_info_impl restored;
+    if (!files[0]->get_info(restored) || !file_info::g_is_meta_equal(original, restored) ||
+        files[0]->get_length() != original.get_length())
+        throw std::runtime_error("Duration text QA did not restore its synthetic source");
+    log_msg(PFC_string_formatter() << "DISCOGGER_NATIVE_DURATION_TEXT_QA=PASS cases=" << cases);
+}
+
 void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_list_cref files) {
     if (g_discogs->track_matching_dialog || files.get_count() != 1)
         throw std::runtime_error("Expected one synthetic file and no active matching dialog");
@@ -582,6 +743,7 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
     runner_qa_partial_disc_matching(files);
     runner_qa_release_totals_matching(files);
     runner_qa_duration_domain_matching(files);
+    runner_qa_duration_text_matching(files);
     // The original OnInitDialog populates rows before InitUiList. A redraw
     // request without a bound control must be harmless for both presenters.
     {
@@ -804,12 +966,42 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
         const pfc::string8 old_track_time = text_row->first.second;
         const pfc::string8 old_title = mutable_track->title;
         const pfc::string8 old_duration = mutable_track->discogs_duration_raw;
+        const int old_seconds = mutable_track->discogs_duration_seconds;
+        const int old_hidden = mutable_track->discogs_hidden_duration_seconds;
+        const int old_index_seconds = mutable_track->discogs_indextrack_duration_seconds;
+        const int invalid_durations[][3] = {{-1, 0, 0}, {0, -1, 0},
+            {(std::numeric_limits<int>::max)(), 1, 0}, {120, 0, -1}};
+        for (const auto& invalid : invalid_durations) {
+            mutable_track->discogs_duration_seconds = invalid[0];
+            mutable_track->discogs_hidden_duration_seconds = invalid[1];
+            mutable_track->discogs_indextrack_duration_seconds = invalid[2];
+            rows.Show();
+            check(true);
+            pfc::string8 displayed_time;
+            dialog.m_idc_list.GetSubItemText(0, 1, displayed_time);
+            auto numeric = mutable_track->get_discogs_duration_seconds();
+            if (!displayed_time.equals("?") || !numeric.get_cvalue().is_empty())
+                throw std::runtime_error("Native matching control exposed invalid duration as numeric evidence");
+            if (invalid[2] < 0) {
+                auto index_numeric = mutable_track->get_discogs_indextrack_duration_seconds();
+                if (!index_numeric.get_cvalue().is_empty())
+                    throw std::runtime_error("Invalid index duration escaped numeric formatting");
+            }
+        }
+        mutable_track->discogs_duration_seconds = old_seconds;
+        mutable_track->discogs_hidden_duration_seconds = old_hidden;
+        mutable_track->discogs_indextrack_duration_seconds = old_index_seconds;
         mutable_track->discogs_duration_raw = "7:41";
         rows.Show();
         check(true);
         if (rows.GetDiscogsTrackUiAtLvPos(0, text_row) != 0 ||
             !text_row->first.second.equals("7:41"))
             throw std::runtime_error("In-place duration change retained stale native row");
+        pfc::string8 restored_time;
+        dialog.m_idc_list.GetSubItemText(0, 1, restored_time);
+        if (!restored_time.equals("7:41"))
+            throw std::runtime_error("Native duration control failed to recover after invalid evidence");
+        log_msg("DISCOGGER_NATIVE_DURATION_RENDER_QA=PASS");
         mutable_track->title = "Updated synthetic matching title";
         rows.Show();
         check(true);

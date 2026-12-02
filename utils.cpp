@@ -3,6 +3,7 @@
 #include "foo_discogs.h"
 #include "utils_path.h"
 #include "utils.h"
+#include "discogger_duration_match.h"
 #include <algorithm>
 
 #ifdef _WIN64
@@ -1376,24 +1377,8 @@ bool sortByVal(const std::pair<int, int>& a, const std::pair<int, int>& b)
 }
 
 int duration_in_seconds(pfc::string8 duration) {
-	int duration_seconds;
-	size_t pos = min(duration.find_first(':'), duration.find_first('.'));
-	size_t pos2 = min(duration.find_first(':', pos + 1), duration.find_first('.', pos + 1));
-	if (pos2 != pfc::infinite_size) {
-		pfc::string8 hour = substr(duration, 0, pos);
-		pfc::string8 min = substr(duration, pos + 1, pos2);
-		pfc::string8 sec = substr(duration, pos2 + 1);
-		duration_seconds = (3600 * atoi(hour.get_ptr()) + 60 * atoi(min.get_ptr()) + atoi(sec.get_ptr()));
-	}
-	else if (pos != pfc::infinite_size) {
-		pfc::string8 min = substr(duration, 0, pos);
-		pfc::string8 sec = substr(duration, pos + 1);
-		duration_seconds = (60 * atoi(min.get_ptr()) + atoi(sec.get_ptr()));
-	}
-	else {
-		duration_seconds = 0;
-	}
-	return duration_seconds;
+    int seconds = 0;
+    return discogger_matching::parsed_duration_seconds(duration.get_ptr(), seconds) ? seconds : -1;
 }
 
 extern bool sanitaze_track_title(pfc::string8& out) {

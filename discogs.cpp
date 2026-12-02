@@ -1772,13 +1772,14 @@ bool parseAllTrackPositions(pfc::array_t<ReleaseTrack_ptr>& intermediate_tracks,
 
 						// assign subtrack discogs durations to first subtrack
 						bool not_both = (bool)track->discogs_indextrack_duration_raw.get_length() != (bool)track->title_heading_duration.get_length();
-						if (!track->discogs_duration_raw.get_length() || not_both) {
+						if (track->discogs_duration_seconds >= 0 && (!track->discogs_duration_raw.get_length() || not_both)) {
 							track->discogs_duration_seconds = track->discogs_indextrack_duration_seconds;
 							track->discogs_duration_raw = track->discogs_indextrack_duration_raw;
 
 							//nested heading->subtrack not supported
 							if (track->title_heading_duration.get_length() && !track->discogs_indextrack_duration_raw.get_length()) {
 								track->discogs_duration_raw = track->title_heading_duration;
+								track->discogs_duration_seconds = duration_in_seconds(track->title_heading_duration);
 							}
 						}
 					}
@@ -1820,6 +1821,12 @@ bool parseAllTrackPositions(pfc::array_t<ReleaseTrack_ptr>& intermediate_tracks,
 					// merge subrack precond 2
 					if (disc->tracks.get_count()) {
 
+                        // A malformed member must not disappear behind a valid
+                        // index duration when subtracks are merged for review.
+                        int member_seconds = 0;
+                        if (!track->try_duration_seconds(member_seconds))
+                            disc->tracks[disc->tracks.get_count() - 1]->discogs_duration_seconds = -1;
+
 						// APPEND TITLES: SUBTRACK
 
 						if (bfake_subtrack) {
@@ -1852,7 +1859,10 @@ bool parseAllTrackPositions(pfc::array_t<ReleaseTrack_ptr>& intermediate_tracks,
 
 				// last_hidden (n > 1)
 				// accumulate hidden duration
-				disc->tracks[disc->tracks.get_size() - 1]->discogs_hidden_duration_seconds += track->discogs_duration_seconds;
+				int member_seconds = 0;
+                if (!track->try_duration_seconds(member_seconds)) member_seconds = -1;
+                discogger_matching::accumulate_duration(
+                    disc->tracks[disc->tracks.get_size() - 1]->discogs_hidden_duration_seconds, member_seconds);
 
 				//ignore silence, otherwise move to track's hiddens
 				if (!track->title.equals("(silence)")) {
@@ -1978,7 +1988,7 @@ void Discogs::parseReleaseTrack(json_t* element, pfc::array_t<ReleaseTrack_ptr>&
 	int duration_seconds;
 	if (duration.get_length() != 0) {
 		duration_seconds = duration_in_seconds(duration);
-		if (!duration_seconds) {
+		if (duration_seconds < 0) {
 			log_msg(PFC_string_formatter() << "Error parsing track duration: " << duration);
 		}
 		track->discogs_duration_raw = duration;

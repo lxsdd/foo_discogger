@@ -273,8 +273,7 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings) {
         for (size_t j = 0; j < disc->tracks.get_size(); ++j) {
             const ReleaseTrack_ptr& track = disc->tracks[j];
             int seconds = 0;
-            if (!track || !discogger_matching::combined_duration(
-                    track->discogs_duration_seconds, track->discogs_hidden_duration_seconds, seconds))
+            if (!track || !track->try_duration_seconds(seconds))
                 return MATCH_FAIL;
             known_duration = known_duration || track->discogs_duration_seconds != 0;
             track_lengths.push_back(seconds);

@@ -2010,14 +2010,14 @@ assert "return MATCH_FAIL;" in duration_route
 assert "deltas[i] == best" in duration_helper
 assert "claimed[i] && deltas[i] <= best" in duration_helper
 # Arithmetic is checked before casting, adding or scoring untrusted lengths.
-for required in ('combined_duration(', 'rounded_duration(item->get_length(), file_length)',
+for required in ('try_duration_seconds(seconds)', 'rounded_duration(item->get_length(), file_length)',
                  'duration_difference(file_length, length, difference)',
                  'duration_budget(citems, max_delta)', 'add_duration_difference('):
     assert required in duration_route, required
 assert 'static_cast<int>(round(' not in duration_route
 assert 'abs(' not in duration_route
 assert 'discogs_duration_seconds +' not in duration_route
-assert duration_route.index('combined_duration(') < duration_route.index('if (!known_duration) return MATCH_NA;')
+assert duration_route.index('try_duration_seconds(seconds)') < duration_route.index('if (!known_duration) return MATCH_NA;')
 assert duration_route.index('track_lengths.push_back(seconds)') < duration_route.index('for (size_t i = 0; i < citems; ++i)')
 assert 'std::memcpy(&bits, &value, sizeof(bits))' in duration_helper
 assert '(bits & exponent) == exponent' in duration_helper
@@ -3407,3 +3407,34 @@ for required in (
 ):
     assert required in matching_qa, required
 print("PASS: staged rendered matching text refreshes in place; original native controls cover metadata/format/no-op/manual/crop/restore.")
+
+# A duration safety guard must cover the original parser, merger, numeric
+# formatting, automatic matcher and owner-data native list control.
+utils_duration = (root / "utils.cpp").read_text(encoding="utf-8-sig").split(
+    "int duration_in_seconds(", 1)[1].split("extern bool sanitaze_track_title", 1)[0]
+assert "parsed_duration_seconds(duration.get_ptr(), seconds) ? seconds : -1" in utils_duration
+assert "atoi(" not in utils_duration
+assert "accumulate_duration(" in _native_discogs
+assert "discogs_hidden_duration_seconds +=" not in _native_discogs
+assert "duration_seconds < 0" in _native_discogs
+assert "track->discogs_duration_seconds >= 0" in _native_discogs
+assert "member_seconds = 0" in _native_discogs
+release_duration_header = (root / "discogs.h").read_text(encoding="utf-8-sig")
+assert "discogs_indextrack_duration_seconds >= 0" in release_duration_header
+assert "if (!try_duration_seconds(seconds)) return string_encoded_array(pfc::string8())" in release_duration_header
+assert "if (discogs_indextrack_duration_seconds < 0) return string_encoded_array(pfc::string8())" in release_duration_header
+assert "discogs_duration_seconds + discogs_hidden_duration_seconds" not in release_duration_header
+text_qa = number_qa_source.split('static void runner_qa_duration_text_matching(', 1)[1].split(
+    'void CTrackMatchingDialog::test_selection_recovery(', 1)[0]
+for required in ('parseAllReleaseTracks(', 'parseReleaseFormats(', 'duration_in_seconds(invalid) != -1',
+                 'writer.match_tracks();', 'hints->add_hint_forced(', 'hints->on_done();',
+                 'MATCH_ASSUME', 'MATCH_FAIL', 'MATCH_SUCCESS', 'restore();',
+                 'hidden("2:00", "35791394:07", "0:01")',
+                 'index("2:00", "", "bad:00")', 'DISCOGGER_NATIVE_DURATION_TEXT_QA=PASS'):
+    assert required in text_qa, required
+assert 'runner_qa_duration_text_matching(files);' in number_qa_source.split(
+    'void CTrackMatchingDialog::test_selection_recovery(', 1)[1]
+assert 'update_info' not in text_qa and 'write_tags(' not in text_qa
+assert 'GetSubItemText(0, 1, displayed_time)' in number_qa_source
+assert 'DISCOGGER_NATIVE_DURATION_RENDER_QA=PASS' in number_qa_source
+print("PASS: original duration text, merged evidence, numeric formatting and native control regressions are wired.")

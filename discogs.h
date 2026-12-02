@@ -1,5 +1,6 @@
 #pragma once
 #include "discogger_artist_refresh.h"
+#include "discogger_duration_match.h"
 
 #include "exception.h"
 #include "utils.h"
@@ -613,12 +614,20 @@ namespace Discogs
 			return discogs_duration_raw;
 		}
 		string_encoded_array get_discogs_duration_seconds() const {
-			return discogs_duration_seconds + discogs_hidden_duration_seconds;
+			int seconds = 0;
+			if (!try_duration_seconds(seconds)) return string_encoded_array(pfc::string8());
+			return seconds;
+		}
+		bool try_duration_seconds(int& seconds) const {
+			return discogs_indextrack_duration_seconds >= 0 &&
+				discogger_matching::combined_duration(discogs_duration_seconds,
+					discogs_hidden_duration_seconds, seconds);
 		}
 		string_encoded_array get_discogs_indextrack_duration_raw() const {
 			return discogs_indextrack_duration_raw;
 		}
 		string_encoded_array get_discogs_indextrack_duration_seconds() const {
+			if (discogs_indextrack_duration_seconds < 0) return string_encoded_array(pfc::string8());
 			return discogs_indextrack_duration_seconds;
 		}
 		string_encoded_array get_total_hidden_tracks() const {
