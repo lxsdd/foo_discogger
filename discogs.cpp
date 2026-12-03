@@ -836,6 +836,11 @@ void Discogs::parseReleaseFormats(json_t *element, pfc::array_t<ReleaseFormat_pt
         total_quantity += quantity;
         staged.append_single(std::move(format));
     }
+    // get_format_name stores inclusive range endpoints in MAKELPARAM's
+    // two 16-bit words. Its leading box container consumes one offset.
+    const int box_offset = staged.get_count() && staged[0]->is_box() ? 1 : 0;
+    if (total_quantity - box_offset > 0xffff)
+        throw foo_discogs_exception("Release format range exceeds the supported 16-bit range.");
     formats.move_from(staged);
 }
 

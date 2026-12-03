@@ -1213,6 +1213,12 @@ static void runner_qa_format_transaction(metadb_handle_list_cref files) {
         if (!parseReleaseFormat(maximum.root)->qty.equals("2147483647"))
             throw std::runtime_error("Format quantity upper boundary was lost");
         ++cases;
+        valid(R"([{"name":"File","qty":"65535"}])", 1);
+        valid(R"([{"name":"Box Set","qty":"1"},{"name":"File","qty":"65535"}])", 2);
+        reject(R"([{"name":"File","qty":"65536"}])", "16-bit range");
+        reject(R"([{"name":"CD","qty":"1"},{"name":"File","qty":"65535"}])", "16-bit range");
+        reject(R"([{"name":"Box Set","qty":"1"},{"name":"File","qty":"65536"}])", "16-bit range");
+        reject(R"([{"name":"File","qty":"65535"},{"name":"CD","qty":"1"}])", "16-bit range");
         valid("[]", 0, "1", true);
         reject("[" + cd + ",null]", "format must be an object");
         valid("[" + cd + "]", 1);

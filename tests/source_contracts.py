@@ -3531,3 +3531,8 @@ assert 'quantity > (std::numeric_limits<int>::max)() - total_quantity' in format
 assert 'json_is_integer(quantity)' in format_parser
 assert 'quantity sum' in format_qa and '2147483648' in format_qa
 print("PASS: original format quantities and sums reject invalid or overflowing integer evidence before publication.")
+
+assert 'total_quantity - box_offset > 0xffff' in format_parser
+assert 'staged[0]->is_box() ? 1 : 0' in format_parser
+assert '65535' in format_qa and '65536' in format_qa and '16-bit range' in format_qa
+print("PASS: format ranges reject 16-bit truncation before publication while retaining the leading box offset boundary.")
