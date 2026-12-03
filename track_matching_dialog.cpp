@@ -1200,6 +1200,19 @@ static void runner_qa_format_transaction(metadb_handle_list_cref files) {
         for (const char* invalid : {"null", "42", "[]", "\"CD\""})
             reject("[" + cd + "," + invalid + "]", "format must be an object");
         reject("[" + cd + "," + file + ",null]", "format must be an object");
+        // Original full-release path: malformed quantities must not reach atoi
+        // or publish any prefix, including after a valid format entry.
+        for (const char* quantity : {"null", "true", "[]", "{}", "0", "-1", "1.0",
+             "2147483648", "\"\"", "\"1x\"", "\"1/2\"", "\"-1\"", "\"0\"", "\"99999999999999999999\""})
+            reject("[" + cd + ",{\"name\":\"CD\",\"qty\":" + quantity + "}]", "format quantity");
+        reject("[{\"name\":\"CD\"}]", "format quantity");
+        reject(R"([{"name":"File","qty":"2147483647"},{"name":"File","qty":"1"}])", "quantity sum");
+        valid(R"([{"name":"CD","qty":1}])", 1);
+        valid(R"([{"name":"CD","qty":" 001 "}])", 1);
+        JSONParser maximum(pfc::string8(R"({"name":"File","qty":"2147483647"})"));
+        if (!parseReleaseFormat(maximum.root)->qty.equals("2147483647"))
+            throw std::runtime_error("Format quantity upper boundary was lost");
+        ++cases;
         valid("[]", 0, "1", true);
         reject("[" + cd + ",null]", "format must be an object");
         valid("[" + cd + "]", 1);

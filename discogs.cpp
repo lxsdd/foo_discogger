@@ -18,6 +18,7 @@
 #include "discogger_master_versions.h"
 #include "discogger_master_page_transaction.h"
 #include "discogger_release_id.h"
+#include "discogger_number_match.h"
 
 using namespace Discogs;
 
@@ -808,7 +809,12 @@ ReleaseFormat_ptr Discogs::parseReleaseFormat(json_t *element) {
         throw foo_discogs_exception("Release format must be an object.");
 	ReleaseFormat_ptr format(new ReleaseFormat());
 	format->set_name(JSONAttributeString(element, "name"));
-	format->qty = JSONAttributeString(element, "qty");
+    json_t* quantity = json_object_get(element, "qty");
+    format->qty = JSONAttributeString(element, "qty");
+    int parsed_quantity = 0;
+    if ((!json_is_string(quantity) && !json_is_integer(quantity)) ||
+        !discogger_number_matching::parse_total(format->qty.get_ptr(), parsed_quantity))
+        throw foo_discogs_exception("Invalid release format quantity: expected a positive integer.");
 	format->descriptions = JSONAttributeStringArray(element, "descriptions");
 	format->text = JSONAttributeString(element, "text");
 	return format;
@@ -820,8 +826,16 @@ void Discogs::parseReleaseFormats(json_t *element, pfc::array_t<ReleaseFormat_pt
     // A refresh replaces the complete edition format list. Neither a rejected
     // suffix nor a repeated load may append a partial or duplicate format set.
     pfc::array_t<ReleaseFormat_ptr> staged;
-    for (size_t i = 0; i < json_array_size(element); ++i)
-        staged.append_single(parseReleaseFormat(json_array_get(element, i)));
+    int total_quantity = 0;
+    for (size_t i = 0; i < json_array_size(element); ++i) {
+        auto format = parseReleaseFormat(json_array_get(element, i));
+        int quantity = 0;
+        if (!discogger_number_matching::parse_total(format->qty.get_ptr(), quantity) ||
+            quantity > (std::numeric_limits<int>::max)() - total_quantity)
+            throw foo_discogs_exception("Release format quantity sum exceeds the supported integer range.");
+        total_quantity += quantity;
+        staged.append_single(std::move(format));
+    }
     formats.move_from(staged);
 }
 

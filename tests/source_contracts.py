@@ -3511,7 +3511,7 @@ assert 'if (!json_is_array(element))' in format_parser
 assert 'Release format must be an object.' in format_parser
 assert 'Release formats must be an array.' in format_parser
 assert 'pfc::array_t<ReleaseFormat_ptr> staged;' in format_parser
-assert 'staged.append_single(parseReleaseFormat(json_array_get(element, i)));' in format_parser
+assert 'staged.append_single(std::move(format));' in format_parser
 assert 'formats.move_from(staged);' in format_parser
 assert 'formats.append_single(' not in format_parser
 format_qa = number_qa_source.split('static void runner_qa_format_transaction(', 1)[1].split('void CTrackMatchingDialog::test_selection_recovery(', 1)[0]
@@ -3525,3 +3525,9 @@ for required in ('parseRelease(release.get(), input.root);', 'parseReleaseFormat
 assert 'runner_qa_format_transaction(files);' in native_dialog_qa
 assert 'update_info' not in format_qa and 'write_tags(' not in format_qa
 print("PASS: original full-release format refresh replaces complete edition metadata and rejects partial lists; native matcher and retry regressions are wired.")
+
+assert 'discogger_number_matching::parse_total(format->qty.get_ptr(), parsed_quantity)' in format_parser
+assert 'quantity > (std::numeric_limits<int>::max)() - total_quantity' in format_parser
+assert 'json_is_integer(quantity)' in format_parser
+assert 'quantity sum' in format_qa and '2147483648' in format_qa
+print("PASS: original format quantities and sums reject invalid or overflowing integer evidence before publication.")
