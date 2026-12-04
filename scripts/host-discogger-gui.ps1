@@ -1009,12 +1009,13 @@ FILE "synthetic-side-b.wav" WAVE
         }
         if(Test-Path -LiteralPath $embeddedMarker -PathType Leaf){
             $proof=@(Get-Content -LiteralPath $embeddedMarker)
-            if($proof.Count -eq 5 -and
+            if($proof.Count -eq 6 -and
                $proof[0] -ceq 'FRONT_NOOP=PASS' -and
                $proof[1] -ceq 'BACK_ADDED=PASS' -and
                $proof[2] -ceq 'BACK_NOOP=PASS' -and
                $proof[3] -ceq 'EMPTY=DENIED' -and
-               $proof[4] -ceq 'META=UNCHANGED'){
+               $proof[4] -ceq 'META=UNCHANGED' -and
+               $proof[5] -ceq 'INVALID_TARGETS=DENIED'){
                 $embeddedPassed=$true;break
             }
             throw 'Malformed runner-local embedded success marker.'

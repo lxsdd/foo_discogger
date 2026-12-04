@@ -972,10 +972,22 @@ void run_disposable_embedded_artwork_qa() {
     if (!denied || raw_file() != updated_bytes ||
         std::filesystem::last_write_time(flac) != updated_time)
         throw std::runtime_error("Empty embedded artwork request changed FLAC.");
+    qa_embedded_artwork_stage = "invalid-target-denial";
+    const auto virtual_target = metadb::get()->handle_create(url.c_str(), 1);
+    if (!virtual_target || virtual_target->get_subsong_index() != 1)
+        throw std::runtime_error("Expected virtual fixture handle.");
+    for (const auto& target : {metadb_handle_ptr{}, virtual_target}) {
+        bool rejected = false;
+        try { g_discogs->embed_image(picture, target, album_art_ids::cover_back, abort); }
+        catch (const foo_discogs_exception&) { rejected = true; }
+        if (!rejected || raw_file() != updated_bytes ||
+            std::filesystem::last_write_time(flac) != updated_time)
+            throw std::runtime_error("Invalid/virtual embedded artwork target was not denied safely.");
+    }
     qa_embedded_artwork_stage = "evidence";
     std::ofstream out(marker);
     if (!out) throw std::runtime_error("Cannot record embedded artwork QA.");
-    out << "FRONT_NOOP=PASS\nBACK_ADDED=PASS\nBACK_NOOP=PASS\nEMPTY=DENIED\nMETA=UNCHANGED\n";
+    out << "FRONT_NOOP=PASS\nBACK_ADDED=PASS\nBACK_NOOP=PASS\nEMPTY=DENIED\nMETA=UNCHANGED\nINVALID_TARGETS=DENIED\n";
     out.flush();
     if (!out) throw std::runtime_error("Cannot flush embedded artwork QA.");
 }

@@ -13,7 +13,46 @@
 
 using discogger_write_safety::artwork_bytes_equal;
 using discogger_write_safety::artwork_stream_matches;
+// Exercise exactly the helper used by both production artwork writers.
+void commit_readback_cases() {
+    using discogger_write_safety::artwork_commit_result;
+    using discogger_write_safety::commit_artwork_with_readback;
+    const std::string expected = "synthetic-cover";
+    for (int mode = 0; mode < 8; ++mode) {
+        std::string disk = mode == 0 ? expected : "original-cover";
+        int commits = 0, reads = 0;
+        struct aborted {};
+        bool failed = false, cancelled = false;
+        auto outcome = artwork_commit_result::unverified;
+        try {
+            outcome = commit_artwork_with_readback([&]() {
+                if (disk == expected) return false;
+                ++commits;
+                if (mode == 3) throw std::runtime_error("commit failed");
+                if (mode != 2) disk = expected;
+                if (mode == 6) disk.back() = 'x';
+                if (mode == 7) disk.clear();
+                return true;
+            }, [&]() {
+                ++reads;
+                if (mode == 4) throw std::runtime_error("readback failed");
+                if (mode == 5) throw aborted{};
+                return artwork_bytes_equal(disk.data(),disk.size(),expected.data(),expected.size());
+            });
+        } catch (const std::runtime_error&) { failed = true; }
+          catch (const aborted&) { cancelled = true; }
+        assert(commits == (mode == 0 ? 0 : 1));
+        assert(reads == (mode == 0 || mode == 3 ? 0 : 1));
+        assert(failed == (mode == 3 || mode == 4));
+        assert(cancelled == (mode == 5));
+        if (mode == 0) assert(outcome == artwork_commit_result::unchanged && disk == expected);
+        if (mode == 1) assert(outcome == artwork_commit_result::verified && disk == expected);
+        if (mode == 2 || mode == 6 || mode == 7) assert(outcome == artwork_commit_result::unverified);
+        if (mode == 4 || mode == 5) assert(disk == expected); // already committed; not rolled back
+    }
+}
 int main() {
+    commit_readback_cases();
     const std::string a = "jpeg data alpha";
     const std::string b = "jpeg data beta!";
     assert(artwork_bytes_equal(a.data(),a.size(),a.data(),a.size()));

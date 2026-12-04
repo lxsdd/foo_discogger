@@ -850,32 +850,39 @@ void foo_discogs::fetch_image(MemoryBlock &buffer, Image_ptr &image, abort_callb
 }
 
 void foo_discogs::write_image(MemoryBlock &buffer, const pfc::string8 &full_path, abort_callback &p_abort) {
-    // Never truncate/delete an existing artwork file during a failed overwrite.
-    // The official filesystem::rewrite_file() stages the bytes and replaces
-    // the destination only after the temporary file was written and flushed.
+    // The SDK stages the replacement. Verify the actual new bytes separately;
+    // a completed SDK call alone does not establish a successful postimage.
     if (!buffer.get_ptr() || buffer.get_count() == 0) {
         throw foo_discogs_exception("Cannot write empty artwork data.");
     }
     auto fs = foobar2000_io::filesystem::get(full_path.get_ptr());
-    if (fs->exists(full_path.get_ptr(), p_abort)) {
+    auto matches_on_disk = [&]() {
         service_ptr_t<file> previous;
         foobar2000_io::filesystem::g_open_read(previous, full_path.get_ptr(), p_abort);
         const auto previous_len = previous->get_size(p_abort);
         if (previous_len == foobar2000_io::filesize_invalid) {
             throw foo_discogs_exception("Cannot safely compare existing artwork of unknown size.");
         }
-        if (previous_len == buffer.get_count() &&
+        return previous_len == buffer.get_count() &&
             discogger_write_safety::artwork_stream_matches(
                 static_cast<std::size_t>(previous_len), buffer.get_ptr(), buffer.get_count(),
-                [&](void* dst, std::size_t size) { return previous->read(dst, size, p_abort); })) {
-            return; // Exact byte-for-byte no-op, preserves file and timestamp.
-        }
-    }
+                [&](void* dst, std::size_t size) { return previous->read(dst, size, p_abort); });
+    };
     try {
-        fs->rewrite_file(full_path.get_ptr(), p_abort, 10.0, buffer.get_ptr(), buffer.get_count());
+        const auto outcome = discogger_write_safety::commit_artwork_with_readback([&]() {
+            if (fs->exists(full_path.get_ptr(), p_abort) && matches_on_disk()) {
+                return false; // Exact no-op, preserves file and timestamp.
+            }
+            p_abort.check();
+            fs->rewrite_file(full_path.get_ptr(), p_abort, 10.0, buffer.get_ptr(), buffer.get_count());
+            return true;
+        }, matches_on_disk);
+        if (outcome == discogger_write_safety::artwork_commit_result::unverified) {
+            throw foo_discogs_exception("Sidecar artwork readback differs after commit. Inspect the file before retrying; no rollback was performed.");
+        }
     } catch (const foobar2000_io::exception_io &e) {
         foo_discogs_exception ex;
-        ex << "Error atomically updating artwork file \"" << full_path << "\" [" << e.what() << "]";
+        ex << "Error updating or verifying artwork file \"" << full_path << "\" [" << e.what() << "]. Inspect the file before retrying.";
         throw ex;
     }
 }
@@ -884,24 +891,46 @@ void foo_discogs::embed_image(MemoryBlock &buffer, metadb_handle_ptr item, GUID 
     if (!buffer.get_ptr() || buffer.get_count() == 0) {
         throw foo_discogs_exception("Cannot embed empty artwork data.");
     }
+    // Enforce the physical-only boundary here as well as in the task preflight.
+    if (!item || item->get_subsong_index() != 0 || !item->get_path() || !item->get_path()[0]) {
+        throw foo_discogs_exception("Cannot embed artwork: invalid or virtual physical-file target.");
+    }
     static_api_ptr_t<file_lock_manager> api;
     file_lock_ptr lock = api->acquire_write(item->get_path(), p_abort);
-    album_art_editor_instance_ptr editor = album_art_editor_v2::g_open(nullptr, item->get_path(), p_abort);
-    album_art_data_ptr previous;
-    try {
-        previous = editor->query(embed_guid, p_abort);
-    } catch (const exception_album_art_not_found&) {
-        // Missing picture is different from a failed read of an existing picture.
+    const auto outcome = discogger_write_safety::commit_artwork_with_readback([&]() {
+        album_art_editor_instance_ptr editor = album_art_editor_v2::g_open(nullptr, item->get_path(), p_abort);
+        album_art_data_ptr previous;
+        try {
+            previous = editor->query(embed_guid, p_abort);
+        } catch (const exception_album_art_not_found&) {
+            // Missing picture is different from a failed read of an existing picture.
+        }
+        if (previous.is_valid() &&
+            discogger_write_safety::artwork_bytes_equal(
+                previous->data(), previous->size(), buffer.get_ptr(), buffer.get_count())) {
+            return false; // Exact no-op, no remove/set/commit.
+        }
+        p_abort.check();
+        album_art_data_ptr data = album_art_data_impl::g_create(buffer.get_ptr(), buffer.get_count());
+        editor->remove(embed_guid);
+        editor->set(embed_guid, data, p_abort);
+        editor->commit(p_abort);
+        return true;
+    }, [&]() {
+        // The mutating editor has left scope. Reopen under the same file lock
+        // instead of trusting the editor's buffered state after commit.
+        album_art_editor_instance_ptr verifier = album_art_editor_v2::g_open(nullptr, item->get_path(), p_abort);
+        try {
+            album_art_data_ptr actual = verifier->query(embed_guid, p_abort);
+            return actual.is_valid() && discogger_write_safety::artwork_bytes_equal(
+                actual->data(), actual->size(), buffer.get_ptr(), buffer.get_count());
+        } catch (const exception_album_art_not_found&) {
+            return false;
+        }
+    });
+    if (outcome == discogger_write_safety::artwork_commit_result::unverified) {
+        throw foo_discogs_exception("Embedded artwork readback differs after commit. Inspect the physical file before retrying; no rollback was performed.");
     }
-    if (previous.is_valid() &&
-        discogger_write_safety::artwork_bytes_equal(
-            previous->data(), previous->size(), buffer.get_ptr(), buffer.get_count())) {
-        return; // The exact same embedded picture: no remove/set/commit.
-    }
-    album_art_data_ptr data = album_art_data_impl::g_create(buffer.get_ptr(), buffer.get_count());
-    editor->remove(embed_guid);
-    editor->set(embed_guid, data, p_abort);
-    editor->commit(p_abort);
 }
 
 void foo_discogs::ui_v2_config_callback::ui_fonts_changed() {

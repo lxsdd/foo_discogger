@@ -36,4 +36,15 @@ bool artwork_stream_matches(
     }
     return true;
 }
+
+// Commit returns false for an exact no-op, true only after a completed write.
+// Read back from a new reader; do not retry an uncertain commit or turn
+// cancellation/IO exceptions into success. This is verification, not rollback.
+enum class artwork_commit_result { unchanged, verified, unverified };
+template<class Commit, class Readback>
+artwork_commit_result commit_artwork_with_readback(Commit&& commit, Readback&& readback) {
+    if (!std::forward<Commit>(commit)()) return artwork_commit_result::unchanged;
+    return std::forward<Readback>(readback)() ? artwork_commit_result::verified
+                                             : artwork_commit_result::unverified;
+}
 }

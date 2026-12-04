@@ -3726,3 +3726,14 @@ assert "on_delete_history(" not in defaults_body
 assert "case IDC_BTN_UI_CLEAR_HISTORY:" in pref_source
 assert pref_source.count("if (!preferences_ready()) return FALSE;") >= 10
 print("PASS: incomplete preferences disabled, tab bounds checked and settings reset separated from history deletion.")
+
+# A completed artwork SDK commit must be verified by a freshly opened reader.
+assert 'commit_artwork_with_readback([&]()' in sidecar and 'commit_artwork_with_readback([&]()' in embedded
+assert '}, matches_on_disk);' in sidecar
+assert sidecar.index('fs->rewrite_file(') < sidecar.index('artwork_commit_result::unverified')
+assert embedded.index('item->get_subsong_index() != 0') < embedded.index('api->acquire_write(')
+assert embedded.index('editor->commit(p_abort)') < embedded.index('album_art_editor_instance_ptr verifier') < embedded.index('verifier->query(embed_guid, p_abort)')
+assert 'artwork_commit_result::unverified' in embedded
+assert 'invalid-target-denial' in (root / "tests/native-media-writer-qa.inc").read_text(encoding="utf-8-sig")
+assert "INVALID_TARGETS=DENIED" in (root / "scripts/host-discogger-gui.ps1").read_text(encoding="utf-8-sig")
+print("PASS: actual sidecar and embedded postcommit readback, physical-only low-level guard.")
