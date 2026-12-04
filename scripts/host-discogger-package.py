@@ -204,6 +204,118 @@ def observed_database(databases):
     return present[0] if present else None
 
 
+def wait_for_startup(proc, databases, expect_error, timeout=50):
+    # PostMessage(WM_CLOSE) only queues a request. A main window and a newly
+    # installed DB can already exist while first-run appearance setup is still
+    # being created/dismissed. Require a continuous modal-free ready interval;
+    # never treat a responsive window underneath a modal as completed startup.
+    deadline = time.monotonic() + timeout
+    ready_since = None
+    installed = None
+    saw_error = False
+    appearance_pending = False
+    while time.monotonic() < deadline:
+        require(proc.poll() is None, "native host exited during startup")
+        visible = windows(proc.pid)
+        require(not any("foobar2000 has crashed" in title.lower() for _, title in visible), "native host crash dialog")
+        errors = [h for h, title in visible if title == "foo_discogger initialization"]
+        appearance = [h for h, title in visible if title == "Quick Appearance Setup"]
+        require(len(errors) <= 1, "ambiguous initialization dialog")
+        require(len(appearance) <= 1, "ambiguous appearance setup dialog")
+        current = observed_database(databases)
+        if installed is not None:
+            require(current == installed, "profile database location changed during startup")
+        installed = current
+        if errors:
+            require(expect_error, "unexpected Discogger initialization error")
+            if not saw_error:
+                close_window(errors[0])
+                saw_error = True
+            ready_since = None
+        elif appearance:
+            appearance_pending = True
+            close_window(appearance[0])
+            ready_since = None
+        else:
+            appearance_pending = False
+            main = [h for h, title in visible if "foobar2000" in title.lower() and "has crashed" not in title.lower()]
+            if installed is not None and saw_error == expect_error and any(responsive(h) for h in main):
+                now = time.monotonic()
+                if ready_since is None:
+                    ready_since = now
+                elif now - ready_since >= 2:
+                    return installed
+            else:
+                ready_since = None
+        time.sleep(0.25)
+    raise RuntimeError("appearance setup still blocks native host" if appearance_pending else "expected native startup state not observed")
+
+
+def startup_wait_selftest():
+    # Exercise the original wait loop with deterministic OS/clock boundaries.
+    # Actual Win32/x64 foobar startup is separately required by package CI.
+    from unittest.mock import patch
+    database = Path("synthetic-profile") / DB
+    main = [(10, "foobar2000")]
+    chooser = (11, "Quick Appearance Setup")
+    init_error = (12, "foo_discogger initialization")
+    cases = 0
+
+    def scenario(view, *, expected=None, expect_error=False, responsive_now=lambda t: True,
+                 db_now=lambda t: database, exit_at=None, minimum=2):
+        nonlocal cases
+        class Clock:
+            now = 0.0
+            def monotonic(self):
+                return self.now
+            def sleep(self, duration):
+                self.now += duration
+        clock = Clock()
+        class Process:
+            pid = 123
+            def poll(self):
+                return 1 if exit_at is not None and clock.now >= exit_at else None
+        closed = []
+        def list_windows(pid):
+            require(pid == 123, "foreign process enumerated")
+            return view(clock.now)
+        def close(hwnd):
+            require(hwnd in (11, 12), "unrelated window closed")
+            closed.append(hwnd)
+        replacements = dict(windows=list_windows, close_window=close,
+                            responsive=lambda hwnd: responsive_now(clock.now),
+                            observed_database=lambda _: db_now(clock.now))
+        with patch.dict(globals(), replacements), patch.object(time, "monotonic", clock.monotonic), patch.object(time, "sleep", clock.sleep):
+            try:
+                actual = wait_for_startup(Process(), [database], expect_error, timeout=12)
+            except RuntimeError as exc:
+                require(expected is not None and str(exc) == expected, "unexpected startup refusal: " + str(exc))
+            else:
+                require(expected is None and actual == database and clock.now >= minimum, "premature startup success")
+        cases += 1
+        return closed
+
+    scenario(lambda t: main)
+    # Both reproduce the real bug: a responsive main window/DB underneath
+    # setup must not pass after the old fixed two-second sleep.
+    require(scenario(lambda t: main + [chooser] if t < 4 else main, minimum=6), "chooser not dismissed")
+    require(scenario(lambda t: main + [chooser] if 1 <= t < 4 else main, minimum=6), "late chooser not dismissed")
+    scenario(lambda t: main + [chooser] if t < 1 or 2 <= t < 4 else main, minimum=6)
+    scenario(lambda t: main + [chooser], expected="appearance setup still blocks native host")
+    scenario(lambda t: main + [chooser, chooser], expected="ambiguous appearance setup dialog")
+    scenario(lambda t: main + [init_error], expected="unexpected Discogger initialization error")
+    require(scenario(lambda t: main + [init_error] if t < 1 else main, expect_error=True, minimum=3) == [12], "initialization error dismissal changed")
+    scenario(lambda t: main, expect_error=True, expected="expected native startup state not observed")
+    scenario(lambda t: main + [init_error, init_error], expected="ambiguous initialization dialog")
+    scenario(lambda t: [(13, "foobar2000 has crashed")], expected="native host crash dialog")
+    scenario(lambda t: main, exit_at=1, expected="native host exited during startup")
+    scenario(lambda t: main, responsive_now=lambda t: False, expected="expected native startup state not observed")
+    scenario(lambda t: main, db_now=lambda t: None, expected="expected native startup state not observed")
+    scenario(lambda t: main, db_now=lambda t: database if t < 1 else Path("other-profile") / DB,
+             expected="profile database location changed during startup")
+    print(f"PASS: original package startup wait loop ({cases} delayed-modal/ready/fail-closed cases)")
+
+
 def start_and_check(exe, folders, databases, expected_dll, expect_error=False):
     no_host()
     prior_database = observed_database(databases)
@@ -211,39 +323,7 @@ def start_and_check(exe, folders, databases, expected_dll, expect_error=False):
         require(prior_database is not None, "missing damaged database fixture")
     proc = subprocess.Popen([str(exe)], cwd=exe.parent)
     try:
-        deadline = time.monotonic() + 50
-        installed = None
-        saw_error = False
-        while time.monotonic() < deadline:
-            require(proc.poll() is None, "native host exited during startup")
-            visible = windows(proc.pid)
-            require(not any("foobar2000 has crashed" in title.lower() for _, title in visible), "native host crash dialog")
-            errors = [h for h, title in visible if title == "foo_discogger initialization"]
-            require(len(errors) <= 1, "ambiguous initialization dialog")
-            if errors:
-                require(expect_error, "unexpected Discogger initialization error")
-                if not saw_error:
-                    close_window(errors[0])
-                    saw_error = True
-                time.sleep(0.25)
-                continue
-            for h, title in visible:
-                if title == "Quick Appearance Setup":
-                    close_window(h)
-            installed = observed_database(databases)
-            main = [h for h, title in visible if "foobar2000" in title.lower() and "has crashed" not in title.lower()]
-            if installed is not None and saw_error == expect_error and any(responsive(h) for h in main):
-                # Wait for the initquit callback and modal dismissal to settle.
-                time.sleep(2)
-                titles = [t for _, t in windows(proc.pid)]
-                require(proc.poll() is None and not any(t == "foo_discogger initialization" or "foobar2000 has crashed" in t.lower() for t in titles),
-                        "host initialization did not settle")
-                require("Quick Appearance Setup" not in titles, "appearance setup still blocks native host")
-                require(observed_database(databases) == installed, "profile database location changed during startup")
-                break
-            time.sleep(0.25)
-        else:
-            raise RuntimeError("expected native startup state not observed")
+        installed = wait_for_startup(proc, databases, expect_error)
         modules = ps(f"(Get-Process -Id {proc.pid}).Modules | Where-Object {{$_.ModuleName -ieq 'foo_discogger.dll'}} | ForEach-Object {{$_.FileName}}")
         # foobar2000 may load a module from the installation root while its
         # SDK profile API resolves configuration into the profile subdirectory.
@@ -327,6 +407,7 @@ def qualify_host(arch, package, archive_hash, dll_hash, db_hash):
 
 
 def selftest():
+    startup_wait_selftest()
     # Synthetic cache fixtures: no installer downloads or executions.
     for arch, (sha, _) in INSTALLERS.items():
         require(re.fullmatch(r"[0-9a-f]{64}", sha) is not None, "invalid production installer pin: " + arch)
