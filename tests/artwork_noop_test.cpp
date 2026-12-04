@@ -228,7 +228,7 @@ void artwork_batch_plan_cases() {
         int writes2=0, checks=0;
         struct aborted{};
         assert(batch.stage("C:/a.jpg", "", "A", true, 0, [&](){++writes2;return true;})==admission::added);
-        assert(batch.stage("C:/b.jpg", "", "B", true, 1, [&](){++writes2;throw std::runtime_error("writer failed");return true;})==admission::added);
+        assert(batch.stage("C:/b.jpg", "", "B", true, 1, [&]() -> bool {++writes2;throw std::runtime_error("writer failed");})==admission::added);
         assert(batch.stage("C:/c.jpg", "", "C", true, 2, [&](){++writes2;return true;})==admission::added);
         bool failed=false;
         try { batch.execute([&](){++checks;if((mode==0 && checks==1)||(mode==1 && checks==3))throw aborted{};}, [](std::size_t){}); }
