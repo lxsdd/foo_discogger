@@ -1135,11 +1135,13 @@ static void runner_qa_format_transaction(metadb_handle_list_cref files) {
         const std::string cd = R"({"name":"CD","qty":"1","descriptions":["Album"],"text":"Original"})";
         const std::string file = R"({"name":"File","qty":"12","descriptions":["FLAC"],"text":"\u65e5\u672c"})";
         const std::string box = R"({"name":"Box Set","qty":"1","descriptions":["Limited Edition"]})";
-        const auto parse = [&](const std::string& formats, bool empty = false, const char* position = "1", bool missing = false) {
+        const auto parse = [&](const std::string& formats, bool empty = false, const char* position = "1", bool missing = false, const char* released = "2026") {
             const std::string raw = std::string(R"({"id":411005,"title":"Synthetic format refresh","country":"ZZ","released":"2026","labels":[],"artists":[{"id":811005,"name":"Synthetic format QA"}],"format_quantity":2,)") +
                 (missing ? "" : "\"formats\":" + formats + ",") + "\"tracklist\":" + (empty ? "[]" :
                 std::string("[{\"type_\":\"track\",\"position\":\"") + position + "\",\"title\":\"Original track\",\"duration\":\"2:00\"}]") + "}";
             JSONParser input{pfc::string8(raw.c_str())};
+            if (released) json_object_set_new(input.root, "released", json_string(released));
+            else json_object_del(input.root, "released");
             parseRelease(release.get(), input.root);
         };
         const auto match = [&](bool populated) {
@@ -1219,6 +1221,34 @@ static void runner_qa_format_transaction(metadb_handle_list_cref files) {
         reject(R"([{"name":"CD","qty":"1"},{"name":"File","qty":"65535"}])", "16-bit range");
         reject(R"([{"name":"Box Set","qty":"1"},{"name":"File","qty":"65536"}])", "16-bit range");
         reject(R"([{"name":"File","qty":"65535"},{"name":"CD","qty":"1"}])", "16-bit range");
+        const auto date_case = [&](const char* raw_date, const char* year, const char* month, const char* day) {
+            parse("[" + cd + "]", false, "1", false, raw_date);
+            if (!release->release_date_raw.equals(raw_date ? raw_date : "") || !release->release_year.equals(year) ||
+                !release->release_month.equals(month) || !release->release_day.equals(day))
+                throw std::runtime_error("Original release date refresh retained stale components");
+            match(true);
+            ++cases;
+        };
+        date_case("2026-01-02", "2026", "01", "02");
+        date_case("2027", "2027", "", "");
+        if (!release->release_date.equals("2027")) throw std::runtime_error("Year-only date display was lost");
+        date_case("2026-01-02", "2026", "01", "02");
+        const pfc::string8 previous_date = release->release_date;
+        bool date_rejected = false;
+        try { parse("[" + cd + "]", false, "1", false, "2028-99-03"); }
+        catch (const foo_discogs_exception& e) { date_rejected = std::string(e.what()).find("Error parsing release date") != std::string::npos; }
+        if (!date_rejected || !release->release_date_raw.equals("2026-01-02") || !release->release_year.equals("2026") ||
+            !release->release_month.equals("01") || !release->release_day.equals("02") || release->release_date != previous_date)
+            throw std::runtime_error("Rejected date parsing published partial date attributes");
+        match(true); ++cases;
+        date_case("2028-00-00", "2028", "", "");
+        date_case("2029-01-00", "2029", "01", "");
+        date_case("", "", "", "");
+        if (release->release_date.get_length()) throw std::runtime_error("Empty date retained display text");
+        date_case("2026-01-02", "2026", "01", "02");
+        date_case(nullptr, "", "", "");
+        if (release->release_date.get_length()) throw std::runtime_error("Missing date retained display text");
+        date_case("2026-01-02", "2026", "01", "02");
         valid("[]", 0, "1", true);
         reject("[" + cd + ",null]", "format must be an object");
         valid("[" + cd + "]", 1);

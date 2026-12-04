@@ -2352,34 +2352,43 @@ void Discogs::parseRelease(Release *release, json_t *root) {
 	release->barcode = JSONAttributeObjectArrayAttributeStringWhere(root, "identifiers", "value", "type", "Barcode");
 
 	pfc::array_t<pfc::string8> tokens;
-	release->release_date_raw = JSONAttributeString(root, "released");
-	int num_tokens = tokenize(release->release_date_raw, "-", tokens, false);
+    pfc::string8 date_raw, date_text, year, month, day;
+	date_raw = JSONAttributeString(root, "released");
+	int num_tokens = tokenize(date_raw, "-", tokens, false);
 
 	//release date
 
-	release->release_date = "";
+	date_text = "";
 	try {
 		if (num_tokens) {
 			if (num_tokens == 1) {
-				release->release_year = tokens[0];
+				year = tokens[0];
 			}
 			else if (num_tokens == 3) {
-				release->release_year = tokens[0];
+				year = tokens[0];
 				if (!(STR_EQUAL(tokens[1], "00"))) {
-					release->release_month = tokens[1];
-					release->release_date << MONTH_NAMES.at(tokens[1].get_ptr()) << " ";
+					month = tokens[1];
+					date_text << MONTH_NAMES.at(tokens[1].get_ptr()) << " ";
 				}
 				if (!(STR_EQUAL(tokens[2], "00"))) {
-					release->release_day = tokens[2];
-					release->release_date << tokens[2] << " ";
+					day = tokens[2];
+					date_text << tokens[2] << " ";
 				}
 			}
-			release->release_date << tokens[0];
+			date_text << tokens[0];
 		}
 	}
 	catch (std::out_of_range) {
 		throw foo_discogs_exception("Error parsing release date.");
 	}
+
+    // Publish the date group only after parsing succeeds. Partial dates must
+    // clear unavailable components instead of retaining a previous response.
+    release->release_date_raw = date_raw;
+    release->release_date = date_text;
+    release->release_year = year;
+    release->release_month = month;
+    release->release_day = day;
 
 	//
 

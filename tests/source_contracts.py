@@ -3536,3 +3536,13 @@ assert 'total_quantity - box_offset > 0xffff' in format_parser
 assert 'staged[0]->is_box() ? 1 : 0' in format_parser
 assert '65535' in format_qa and '65536' in format_qa and '16-bit range' in format_qa
 print("PASS: format ranges reject 16-bit truncation before publication while retaining the leading box offset boundary.")
+
+# Original date refreshes stage all five related fields before publishing.
+date_block = section_parser.split('void Discogs::parseRelease(Release *release',1)[1].split('json_t *labels',1)[0]
+assert 'pfc::string8 date_raw, date_text, year, month, day;' in date_block
+assert date_block.index('Error parsing release date.') < date_block.index('release->release_date_raw = date_raw;')
+for assignment in ('release_date = date_text', 'release_year = year', 'release_month = month', 'release_day = day'):
+    assert assignment in date_block
+for case in ('2028-99-03', '2028-00-00', '2029-01-00', 'date_case(nullptr', 'previous_date'):
+    assert case in format_qa
+print("PASS: original release date refresh clears absent components and preserves the date group after a parsing error.")
