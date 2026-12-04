@@ -2333,6 +2333,22 @@ pfc::string8 remove_dot_2spaces(pfc::string8 in) {
 
 // PARSE RELEASE
 
+// Only complete full-release object lists replace prior metadata. Generic
+// append helpers retain their aggregation behavior in other parser contexts.
+template<typename T, typename Parse>
+static void replaceReleaseObjectList(json_t* input, pfc::array_t<T>& target, Parse parse) {
+    pfc::array_t<T> staged;
+    if (input && !json_is_null(input)) {
+        assert_is_array(input);
+        for (size_t i = 0; i < json_array_size(input); ++i) {
+            json_t* item = json_array_get(input, i);
+            assert_is_object(item);
+            staged.append_single(parse(item));
+        }
+    }
+    target.move_from(staged);
+}
+
 void Discogs::parseRelease(Release *release, json_t *root) {
 
 	assert_is_object(root);
@@ -2401,7 +2417,7 @@ void Discogs::parseRelease(Release *release, json_t *root) {
 	//
 
 	json_t *labels = json_object_get(root, "labels");
-	parseReleaseLabels(labels, release->labels);
+	replaceReleaseObjectList(labels, release->labels, [](json_t* item) { return parseReleaseLabel(item); });
 
 	//All Media, Box Set, File, ..., CD, DVD, ... + quantity
 	json_t *formats = json_object_get(root, "formats");
@@ -2476,9 +2492,9 @@ void Discogs::parseRelease(Release *release, json_t *root) {
 
 	release->videos = JSONAttributeObjectArrayAttributeString(root, "videos", "uri");
 	json_t* companies = json_object_get(root, "companies");
-	parseReleaseCompanies(companies, release->companies);
+	replaceReleaseObjectList(companies, release->companies, [](json_t* item) { return parseReleaseCompany(item); });
 	json_t* series = json_object_get(root, "series");
-	parseReleaseSeries(series, release->series);
+	replaceReleaseObjectList(series, release->series, [](json_t* item) { return parseReleaseSeries(item); });
 	release->weight = JSONAttributeString(root, "estimated_weight");
 
 	json_t* community = json_object_get(root, "community");

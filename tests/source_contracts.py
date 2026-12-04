@@ -3565,3 +3565,16 @@ assert full_artists.index('Release has no artists!') < full_artists.index('relea
 for case in ('artist_case(one_artist', 'reject_artists("[]"', 'Poison', 'Original track artist fallback retained stale credits', 'previous credit identity', 'role, join or ordering'):
     assert case in format_qa
 print("PASS: original artist refresh and track fallback reject partial lists, replace retries, retain credit data and recover without writes.")
+
+# Optional full-release object lists replace complete groups, without changing
+# shared append helpers used by other aggregation paths.
+objects = section_parser.split('static void replaceReleaseObjectList(',1)[1].split('void Discogs::parseRelease(',1)[0]
+assert 'input && !json_is_null(input)' in objects
+assert 'assert_is_array(input);' in objects and 'assert_is_object(item);' in objects
+assert 'target.move_from(staged);' in objects
+for group in ('labels', 'companies', 'series'):
+    assert 'qualify_objects("' + group + '"' in format_qa
+    assert 'replaceReleaseObjectList(' + group + ', release->' + group in section_parser
+for case in ('update("null", 0)', 'update("", 0)', 'previous row identity', 'Original series metadata lost', 'Original company metadata lost', 'Original label catalog lost'):
+    assert case in format_qa
+print("PASS: original label/company/series refreshes cover retries, replacement, clearing, malformed suffixes, UTF-8, metadata and recovery.")

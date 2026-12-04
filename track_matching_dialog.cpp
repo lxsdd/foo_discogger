@@ -1135,7 +1135,7 @@ static void runner_qa_format_transaction(metadb_handle_list_cref files) {
         const std::string cd = R"({"name":"CD","qty":"1","descriptions":["Album"],"text":"Original"})";
         const std::string file = R"({"name":"File","qty":"12","descriptions":["FLAC"],"text":"\u65e5\u672c"})";
         const std::string box = R"({"name":"Box Set","qty":"1","descriptions":["Limited Edition"]})";
-        const auto parse = [&](const std::string& formats, bool empty = false, const char* position = "1", bool missing = false, const char* released = "2026", const char* master = nullptr, const char* artist_json = nullptr) {
+        const auto parse = [&](const std::string& formats, bool empty = false, const char* position = "1", bool missing = false, const char* released = "2026", const char* master = nullptr, const char* artist_json = nullptr, const char* extras_json = nullptr) {
             const std::string raw = std::string(R"({"id":411005,"title":"Synthetic format refresh","country":"ZZ","released":"2026","labels":[],"artists":[{"id":811005,"name":"Synthetic format QA"}],"format_quantity":2,)") +
                 (missing ? "" : "\"formats\":" + formats + ",") + "\"tracklist\":" + (empty ? "[]" :
                 std::string("[{\"type_\":\"track\",\"position\":\"") + position + "\",\"title\":\"Original track\",\"duration\":\"2:00\"}]") + "}";
@@ -1150,6 +1150,14 @@ static void runner_qa_format_transaction(metadb_handle_list_cref files) {
                     const std::string wrapped = std::string("{\"artists\":") + artist_json + "}";
                     JSONParser payload{pfc::string8(wrapped.c_str())};
                     json_object_set(input.root, "artists", json_object_get(payload.root, "artists"));
+                }
+            }
+            if (extras_json) {
+                JSONParser payload{pfc::string8(extras_json)};
+                for (const char* field : {"labels", "companies", "series"}) {
+                    json_t* value = json_object_get(payload.root, field);
+                    if (value) json_object_set(input.root, field, value);
+                    else json_object_del(input.root, field);
                 }
             }
             parseRelease(release.get(), input.root);
@@ -1329,6 +1337,61 @@ static void runner_qa_format_transaction(metadb_handle_list_cref files) {
         }
         artist_case(new_artist, 1, "811006", "New Artist");
         artist_case(new_artist, 1, "811006", "New Artist");
+        const std::string object_one = R"({"id":901001,"name":"\u65e5\u672c","catno":"CAT-1","entity_type_name":"Manufactured By","resource_url":"https://api.discogs.com/series/901001"})";
+        const std::string object_two = R"({"id":901002,"name":"Second","catno":"CAT-2"})";
+        const std::string replacement = R"({"id":901003,"name":"Replacement","catno":"CAT-3"})";
+        const auto qualify_objects = [&](const char* field, auto& values, auto check_fields) {
+            const auto update = [&](const std::string& list, size_t count) {
+                const std::string extras = list.empty() ? "{}" : std::string("{\"") + field + "\":" + list + "}";
+                parse("[" + cd + "]", false, "1", false, "2026", nullptr, nullptr, extras.c_str());
+                if (values.get_count() != count) throw std::runtime_error(std::string("Original object-list refresh retained stale rows: ") + field);
+                if (count && !values[0]) throw std::runtime_error("Missing original object-list row");
+                match(true); ++cases;
+            };
+            const auto first_fields = [&] {
+                if (!values[0]->id.equals("901001") || !values[0]->name.equals("\xE6\x97\xA5\xE6\x9C\xAC"))
+                    throw std::runtime_error("Original object-list ID or UTF-8 name lost");
+                check_fields();
+            };
+            update("[" + object_one + "]", 1); first_fields();
+            update("[" + object_one + "]", 1); first_fields();
+            update("[" + object_one + "," + object_two + "]", 2); first_fields();
+            if (!values[1]->id.equals("901002")) throw std::runtime_error("Original object-list order lost");
+            update("[" + replacement + "]", 1);
+            if (!values[0]->id.equals("901003") || !values[0]->name.equals("Replacement")) throw std::runtime_error("Original object-list replacement lost");
+            update("[" + object_one + "," + object_two + "]", 2);
+            const auto reject = [&](const std::string& list, const char* diagnostic) {
+                const auto previous = values;
+                const std::string extras = std::string("{\"") + field + "\":" + list + "}";
+                bool rejected = false;
+                try { parse("[" + cd + "]", false, "1", false, "2026", nullptr, nullptr, extras.c_str()); }
+                catch (const foo_discogs_exception& e) { rejected = std::string(e.what()).find(diagnostic) != std::string::npos; }
+                if (!rejected || values.get_count() != previous.get_count()) throw std::runtime_error("Rejected object list published partial rows");
+                for (size_t i = 0; i < previous.get_count(); ++i)
+                    if (values[i] != previous[i]) throw std::runtime_error("Rejected object list changed previous row identity");
+                first_fields(); match(true); ++cases;
+            };
+            for (const char* bad : {"{}", "42", "true", "\"bad\""}) reject(bad, "Array assertion failed");
+            for (const char* bad : {"null", "42", "[]", "\"bad\""}) reject("[" + object_one + "," + bad + "]", "Object assertion failed");
+            update("[]", 0);
+            update("[" + object_one + "," + object_two + "]", 2);
+            update("null", 0);
+            update("[" + object_one + "," + object_two + "]", 2);
+            update("", 0);
+            update("[" + object_one + "]", 1); first_fields();
+            update("[" + object_one + "]", 1); first_fields();
+        };
+        qualify_objects("labels", release->labels, [&] {
+            if (!release->labels[0]->catalog.equals("CAT-1")) throw std::runtime_error("Original label catalog lost");
+        });
+        qualify_objects("companies", release->companies, [&] {
+            if (!release->companies[0]->catalog.equals("CAT-1") || !release->companies[0]->entity_type_name.equals("Manufactured By"))
+                throw std::runtime_error("Original company metadata lost");
+        });
+        qualify_objects("series", release->series, [&] {
+            if (!release->series[0]->number.equals("CAT-1") || !release->series[0]->api_url.equals("https://api.discogs.com/series/901001"))
+                throw std::runtime_error("Original series metadata lost");
+        });
         valid("[]", 0, "1", true);
         reject("[" + cd + ",null]", "format must be an object");
         valid("[" + cd + "]", 1);
