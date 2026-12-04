@@ -2440,13 +2440,17 @@ void Discogs::parseRelease(Release *release, json_t *root) {
 	release->discogs_total_discs = volume_count;
 
 	json_t *artists = json_object_get(root, "artists");
-	parseReleaseArtists(artists, release->artists, true);
+    pfc::array_t<ReleaseArtist_ptr> staged_artists;
+    parseReleaseArtists(artists, staged_artists, true);
 
-	if (!release->artists.get_size()) {
+    if (!staged_artists.get_size()) {
 		parser_exception ex;
-		ex << " Release has no artists!";
-		throw ex;
-	}
+        ex << " Release has no artists!";
+        throw ex;
+    }
+    // Full-release responses replace the complete artist list. Preserve the
+    // previous list if any member or the mandatory nonempty-list check fails.
+    release->artists.move_from(staged_artists);
 
 	json_t *jsTrackList = json_object_get(root, "tracklist");
 

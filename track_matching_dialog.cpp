@@ -1135,7 +1135,7 @@ static void runner_qa_format_transaction(metadb_handle_list_cref files) {
         const std::string cd = R"({"name":"CD","qty":"1","descriptions":["Album"],"text":"Original"})";
         const std::string file = R"({"name":"File","qty":"12","descriptions":["FLAC"],"text":"\u65e5\u672c"})";
         const std::string box = R"({"name":"Box Set","qty":"1","descriptions":["Limited Edition"]})";
-        const auto parse = [&](const std::string& formats, bool empty = false, const char* position = "1", bool missing = false, const char* released = "2026", const char* master = nullptr) {
+        const auto parse = [&](const std::string& formats, bool empty = false, const char* position = "1", bool missing = false, const char* released = "2026", const char* master = nullptr, const char* artist_json = nullptr) {
             const std::string raw = std::string(R"({"id":411005,"title":"Synthetic format refresh","country":"ZZ","released":"2026","labels":[],"artists":[{"id":811005,"name":"Synthetic format QA"}],"format_quantity":2,)") +
                 (missing ? "" : "\"formats\":" + formats + ",") + "\"tracklist\":" + (empty ? "[]" :
                 std::string("[{\"type_\":\"track\",\"position\":\"") + position + "\",\"title\":\"Original track\",\"duration\":\"2:00\"}]") + "}";
@@ -1144,6 +1144,14 @@ static void runner_qa_format_transaction(metadb_handle_list_cref files) {
             else json_object_del(input.root, "released");
             if (master) json_object_set_new(input.root, "master_id", json_string(master));
             else json_object_del(input.root, "master_id");
+            if (artist_json) {
+                if (!*artist_json) json_object_del(input.root, "artists");
+                else {
+                    const std::string wrapped = std::string("{\"artists\":") + artist_json + "}";
+                    JSONParser payload{pfc::string8(wrapped.c_str())};
+                    json_object_set(input.root, "artists", json_object_get(payload.root, "artists"));
+                }
+            }
             parseRelease(release.get(), input.root);
         };
         const auto match = [&](bool populated) {
@@ -1277,6 +1285,50 @@ static void runner_qa_format_transaction(metadb_handle_list_cref files) {
             throw std::runtime_error("Explicit master clear retained its previous ID");
         ++cases;
         master_case("811011", "811011");
+        const char* one_artist = R"([{"id":811005,"name":"Original Artist"}])";
+        const char* new_artist = R"([{"id":811006,"name":"New Artist"}])";
+        const char* two_artists = R"([{"id":811005,"name":"\u65e5\u672c","role":"Producer","join":","},{"id":811006,"name":"New Artist"}])";
+        const auto artist_case = [&](const char* input, size_t count, const char* first_id, const char* first_name) {
+            parse("[" + cd + "]", false, "1", false, "2026", nullptr, input);
+            if (release->artists.get_count() != count || release->has_multiple_artists() != (count > 1) ||
+                !release->artists[0]->id.equals(first_id) || !release->artists[0]->name.equals(first_name))
+                throw std::runtime_error("Original full-release refresh retained stale artist credits");
+            const auto track = release->discs[0]->tracks[0];
+            if (track->artists.get_count() != count) throw std::runtime_error("Original track artist fallback retained stale credits");
+            for (size_t i = 0; i < count; ++i)
+                if (track->artists[i] != release->artists[i]) throw std::runtime_error("Track artist fallback lost current credit identity");
+            match(true); ++cases;
+        };
+        artist_case(one_artist, 1, "811005", "Original Artist");
+        artist_case(one_artist, 1, "811005", "Original Artist");
+        artist_case(R"([{"id":811005,"name":"Renamed Artist"}])", 1, "811005", "Renamed Artist");
+        artist_case(new_artist, 1, "811006", "New Artist");
+        artist_case(two_artists, 2, "811005", "\xE6\x97\xA5\xE6\x9C\xAC");
+        if (!release->artists[0]->raw_roles.equals("Producer") || !release->artists[0]->join.equals(",") ||
+            !release->artists[1]->id.equals("811006")) throw std::runtime_error("Original credit role, join or ordering was lost");
+        const auto reject_artists = [&](const char* input, const char* diagnostic) {
+            const pfc::array_t<ReleaseArtist_ptr> previous = release->artists;
+            const auto disc = release->discs[0];
+            bool rejected = false;
+            try { parse("[" + cd + "]", false, "1", false, "2026", nullptr, input); }
+            catch (const foo_discogs_exception& e) { rejected = std::string(e.what()).find(diagnostic) != std::string::npos; }
+            if (!rejected || release->artists.get_count() != previous.get_count() || release->discs[0] != disc)
+                throw std::runtime_error("Rejected artist response published partial artist or track data");
+            for (size_t i = 0; i < previous.get_count(); ++i)
+                if (release->artists[i] != previous[i] || disc->tracks[0]->artists[i] != previous[i])
+                    throw std::runtime_error("Rejected artist response replaced previous credit identity");
+            if (!release->artists[0]->name.equals("\xE6\x97\xA5\xE6\x9C\xAC") || !release->has_multiple_artists())
+                throw std::runtime_error("Rejected artist response changed previous artist metadata");
+            match(true); ++cases;
+        };
+        for (const char* input : {"", "null", "{}", "42", "\"Artist\""}) reject_artists(input, "Array assertion failed");
+        reject_artists("[]", "Release has no artists");
+        for (const char* member : {"null", "42", "[]", "\"Artist\""}) {
+            const std::string partial = std::string(R"([{"id":811005,"name":"Poison"},)") + member + "]";
+            reject_artists(partial.c_str(), "Object assertion failed");
+        }
+        artist_case(new_artist, 1, "811006", "New Artist");
+        artist_case(new_artist, 1, "811006", "New Artist");
         valid("[]", 0, "1", true);
         reject("[" + cd + ",null]", "format must be an object");
         valid("[" + cd + "]", 1);

@@ -3555,3 +3555,13 @@ assert 'release->set_master_release(nullptr);' in full_release_parser
 for case in ('master_case(nullptr', '000811010', 'Different master reused stale identity', 'Explicit master clear retained its previous ID'):
     assert case in format_qa
 print("PASS: original master association refresh covers canonical identity, replacement, invalid/missing IDs, explicit clearing and recovery.")
+
+# Full-release artist refresh replaces a complete nonempty artist group;
+# shared append helpers retain their existing credit aggregation semantics.
+full_artists = section_parser.split('void Discogs::parseRelease(Release *release',1)[1].split('json_t *artists = json_object_get(root, "artists");',1)[1].split('json_t *jsTrackList',1)[0]
+assert 'pfc::array_t<ReleaseArtist_ptr> staged_artists;' in full_artists
+assert 'parseReleaseArtists(artists, staged_artists, true);' in full_artists
+assert full_artists.index('Release has no artists!') < full_artists.index('release->artists.move_from(staged_artists);')
+for case in ('artist_case(one_artist', 'reject_artists("[]"', 'Poison', 'Original track artist fallback retained stale credits', 'previous credit identity', 'role, join or ordering'):
+    assert case in format_qa
+print("PASS: original artist refresh and track fallback reject partial lists, replace retries, retain credit data and recover without writes.")
