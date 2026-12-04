@@ -75,8 +75,9 @@ public:
             key.append(reinterpret_cast<const char*>(&basic.nFileIndexHigh), sizeof(DWORD));
             key.append(reinterpret_cast<const char*>(&basic.nFileIndexLow), sizeof(DWORD));
         }
-        // Keep one metadata-only handle per object alive until this plan ends,
-        // preventing identifier reuse. Sharing is permissive: this is identity
+        // Keep one metadata-only handle per object alive throughout preflight,
+        // preventing identifier reuse. The plan drops its provider before SDK
+        // replacement. Sharing is permissive: this is identity
         // evidence, NOT an exclusive lock or a post-validation race guarantee.
         held_.emplace(key, handle);
         return key;

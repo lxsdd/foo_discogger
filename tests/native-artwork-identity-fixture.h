@@ -185,6 +185,10 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     phase = "positive-existing-writer";
     const auto positive = directory / "positive.jpg";
     write(positive, "previous artwork");
+    phase = "positive-baseline-writer";
+    writer(positive, "baseline artwork");
+    check(read(positive) == "baseline artwork", "Unguarded SDK baseline failed before native identity capture");
+    phase = "positive-existing-writer";
     {
         artwork_journal journal;
         artwork_batch_plan plan(journal, make_artwork_native_identity_reader());

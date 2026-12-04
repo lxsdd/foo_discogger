@@ -254,6 +254,12 @@ public:
                 if (identity_(snapshot.first.c_str()) != snapshot.second)
                     throw artwork_identity_error("Artwork file identity changed after planning. No artwork writer started.");
             }
+            // The provider owns metadata handles that reserve file IDs during
+            // preflight. Release it ONLY after every snapshot passed, but BEFORE
+            // SDK replacement: a delete-pending destination can otherwise make
+            // SDK file replacement fail with access denied.
+            // No identity query is permitted once this plan starts dispatching.
+            identity_ = {};
             for (auto& op : operations_) {
                 check_abort();
                 journal_.note_plan_dispatched();

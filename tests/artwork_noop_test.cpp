@@ -6,6 +6,7 @@
 #include <utility>
 #include <string>
 #include <vector>
+#include <memory>
 // Simulate Windows.h's min() macro during SDK header compilation.
 #define min(a,b) forbidden_windows_min_macro
 #include "../discogger_artwork_noop.h"
@@ -310,7 +311,33 @@ void artwork_native_plan_cases() {
     }
 }
 
+
+void artwork_identity_lifetime_case() {
+    using namespace discogger_write_safety;
+    bool released=false;
+    struct probe {
+        bool& flag;
+        explicit probe(bool& value):flag(value){}
+        ~probe(){flag=true;}
+    };
+    auto owned=std::make_shared<probe>(released);
+    std::weak_ptr<probe> weak=owned;
+    artwork_journal journal;
+    artwork_batch_plan plan(journal,[owned](const char*) {
+        assert(!owned->flag); return std::string("file-object");
+    });
+    owned.reset();
+    int writers=0;
+    assert(plan.stage("C:/cover.jpg","","image",true,0,[&]() {
+        assert(released&&weak.expired()); ++writers; return true;
+    })==artwork_plan_admission::added);
+    assert(!released);
+    plan.execute([](){},[](std::size_t){});
+    assert(released&&weak.expired()&&writers==1);
+}
+
 int main() {
+    artwork_identity_lifetime_case();
     artwork_native_plan_cases();
     artwork_batch_plan_cases();
     destination_claim_cases();

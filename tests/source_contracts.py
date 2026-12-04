@@ -3807,3 +3807,6 @@ assert "discogger_native_identity_qa::utf8_path(path)" in (root / "tests/native-
 assert "DISCOGGER_NATIVE_IDENTITIES_CXX20_${Architecture}=PASS" in (root / "scripts/run-msvc-unit-tests.ps1").read_text(encoding="utf-8-sig")
 
 assert "GetEnvironmentVariableW(L\"RUNNER_TEMP\"" in (root / "tests/artwork_identity_native_test.cpp").read_text(encoding="utf-8-sig")
+
+identity_plan_source = (root / "discogger_artwork_noop.h").read_text(encoding="utf-8-sig")
+assert identity_plan_source.index("if (identity_(snapshot.first.c_str()) != snapshot.second)") < identity_plan_source.index("identity_ = {};") < identity_plan_source.index("for (auto& op : operations_)")
