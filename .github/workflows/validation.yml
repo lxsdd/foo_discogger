@@ -137,6 +137,9 @@ jobs:
       - name: Check source contracts on Windows
         shell: pwsh
         run: python tests/source_contracts.py
+      - name: Test native package process isolation guard before costly build
+        shell: pwsh
+        run: python scripts/host-discogger-package.py --process-selftest
       - name: Parse strict PowerShell DLL build script before costly native compilation
         shell: pwsh
         run: |

@@ -3630,3 +3630,11 @@ assert 'data = unpack(package, archive_hash, dll_hash, db_hash)' in package_host
 assert 'credit_rows(profile) == custom_rows' in package_host
 assert 'expect_error=True' in package_host and 'profile.read_bytes() == damaged' in package_host
 print("PASS: clean package-native profile acceptance wired before temporary archive cleanup.")
+
+# No-host is a successful enumeration of zero matches, not a suppressed command error.
+process_guard = package_host.split("def process_ids(", 1)[1].split("def windows(", 1)[0]
+assert "Get-Process -ErrorAction Stop | Where-Object" in process_guard
+assert 'require_process_absent("foobar2000")' in process_guard
+assert 'except subprocess.CalledProcessError:' in process_guard
+assert "python scripts/host-discogger-package.py --process-selftest" in validation.split("  windows-baseline:", 1)[1].split("  windows-native-unit:", 1)[0]
+print("PASS: native package process-isolation guard distinguishes zero matches and real command failure before DLL build.")

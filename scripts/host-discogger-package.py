@@ -4,6 +4,7 @@ import ctypes
 import struct
 import hashlib
 import os
+import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -81,9 +82,43 @@ def ps(command):
         "$ErrorActionPreference='Stop'; " + command], text=True, timeout=20).strip().splitlines()
 
 
+def process_ids(name, invoke=ps):
+    require(re.fullmatch(r"[A-Za-z0-9_-]+", name) is not None, "invalid process name")
+    # Get-Process -Name reports absence as a nonterminating error. Even with
+    # SilentlyContinue the pwsh CLI can return exit 1. Enumerate successfully
+    # first, then filter; an empty result is a valid observation, not an error.
+    rows = invoke("Get-Process -ErrorAction Stop | Where-Object {$_.ProcessName -ieq '" + name +
+                  "'} | ForEach-Object {$_.Id}; exit 0")
+    require(all(row.isascii() and row.isdecimal() and int(row) > 0 for row in rows),
+            "invalid process enumeration output")
+    return rows
+
+
+def require_process_absent(name, invoke=ps):
+    require(not process_ids(name, invoke), "unrelated or surviving process: " + name)
+
+
 def no_host():
-    require(not ps("Get-Process -Name foobar2000 -ErrorAction SilentlyContinue | ForEach-Object {$_.Id}"),
-            "unrelated or surviving foobar2000 process")
+    require_process_absent("foobar2000")
+
+
+def process_guard_selftest():
+    require(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true", "Windows runner only")
+    no_host()  # No player should be running in this independent baseline job.
+    require(process_ids("pwsh"), "current PowerShell process was not enumerated")
+    try:
+        require_process_absent("pwsh")
+    except RuntimeError as exc:
+        require(str(exc) == "unrelated or surviving process: pwsh", "unexpected process refusal")
+    else:
+        raise AssertionError("running process was not refused")
+    try:
+        ps("throw 'synthetic process enumeration failure'")
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        raise AssertionError("real PowerShell command failure was suppressed")
+    print("PASS: native Windows process guard distinguishes absence, presence and command failure")
 
 
 def windows(pid):
@@ -239,6 +274,33 @@ def qualify_host(arch, package, archive_hash, dll_hash, db_hash):
 
 
 def selftest():
+    def absent(command):
+        assert "Get-Process -ErrorAction Stop | Where-Object" in command
+        assert "Get-Process -Name" not in command and "'foobar2000'" in command
+        return []
+    require_process_absent("foobar2000", absent)
+    assert process_ids("foobar2000", lambda _: ["123", "456"]) == ["123", "456"]
+    for result in (["123"], ["0"], ["not-a-pid"], ["-1"], ["１２３"]):
+        try:
+            require_process_absent("foobar2000", lambda _: result)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("present or invalid process evidence accepted")
+    def failed_query(command):
+        raise subprocess.CalledProcessError(1, command)
+    try:
+        require_process_absent("foobar2000", failed_query)
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        raise AssertionError("failed process enumeration treated as absence")
+    try:
+        process_ids("bad';exit 0", lambda _: [])
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("invalid process name accepted")
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         db = root / DB
@@ -335,6 +397,8 @@ def selftest():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         selftest()
+    elif sys.argv[1:] == ["--process-selftest"]:
+        process_guard_selftest()
     else:
         require(len(sys.argv) == 6 and sys.argv[1] in INSTALLERS, "expected architecture, package, archive/DLL/database hashes")
         qualify_host(sys.argv[1], Path(sys.argv[2]), *sys.argv[3:])
