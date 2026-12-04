@@ -968,7 +968,7 @@ FILE "synthetic-side-b.wav" WAVE
         Start-Sleep -Milliseconds 250
         if(Test-Path -LiteralPath $sidecarError -PathType Leaf){
             $stage=(Get-Content -LiteralPath $sidecarError -Raw).Trim()
-            if($stage -notmatch '^STAGE=[a-z-]+$'){throw 'Malformed runner-local sidecar diagnostic.'}
+            if($stage.Length -gt 2300 -or $stage -notmatch '^STAGE=[a-z-]+\r?\nIDENTITY_PHASE=[a-z-]+\r?\nDETAIL=[^\r\n]+$'){throw 'Malformed runner-local sidecar diagnostic.'}
             throw ("Native sidecar artwork QA failed at "+$stage)
         }
         if(Test-Path -LiteralPath $sidecarMarker -PathType Leaf){

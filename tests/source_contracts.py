@@ -3794,7 +3794,7 @@ assert 'FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE' in identity_head
 assert 'OPEN_EXISTING' in identity_header and 'MB_ERR_INVALID_CHARS' in identity_header
 assert 'physical_identities_' in (root / 'discogger_artwork_noop.h').read_text(encoding='utf-8-sig')
 assert 'identity_snapshots_' in (root / 'discogger_artwork_noop.h').read_text(encoding='utf-8-sig')
-assert 'CreateHardLinkW' in identity_fixture and 'mklink /J' in identity_fixture
+assert 'CreateHardLinkW' in identity_fixture and 'FSCTL_SET_REPARSE_POINT' in identity_fixture
 assert 'discogger_native_identity_qa::run(' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
 assert "'artwork_identity_native_test.cpp'" in (root / 'scripts/run-msvc-unit-tests.ps1').read_text(encoding='utf-8-sig')
 assert 'DISCOGGER_NATIVE_ARTWORK_IDENTITIES_${Architecture}=PASS' in (root / 'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
@@ -3805,3 +3805,5 @@ assert "class artwork_identity_error : public std::runtime_error" in (root / "di
 
 assert "discogger_native_identity_qa::utf8_path(path)" in (root / "tests/native-media-writer-qa.inc").read_text(encoding="utf-8-sig")
 assert "DISCOGGER_NATIVE_IDENTITIES_CXX20_${Architecture}=PASS" in (root / "scripts/run-msvc-unit-tests.ps1").read_text(encoding="utf-8-sig")
+
+assert "GetEnvironmentVariableW(L\"RUNNER_TEMP\"" in (root / "tests/artwork_identity_native_test.cpp").read_text(encoding="utf-8-sig")

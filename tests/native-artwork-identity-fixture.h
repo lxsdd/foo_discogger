@@ -6,8 +6,10 @@
 #include <fstream>
 #include <iterator>
 #include <cstdlib>
+#include <winioctl.h>
 
 namespace discogger_native_identity_qa {
+inline thread_local const char* phase = "not-started";
 inline std::string utf8_path(const std::filesystem::path& path) {
     // C++17 returns string; C++20 returns u8string. Preserve UTF-8 bytes and
     // expose char storage explicitly to the SDK's pfc::string8 interface.
@@ -28,10 +30,42 @@ inline std::string read(const std::filesystem::path& path) {
     require(static_cast<bool>(in), "Cannot read synthetic identity fixture");
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
+inline void create_junction(const std::filesystem::path& junction, const std::filesystem::path& target) {
+    // Build the documented mount-point buffer directly. GUI hosts need not
+    // have a console, COMSPEC or a command-interpreter child process.
+    require(target.is_absolute() && std::filesystem::create_directory(junction), "Cannot create synthetic junction directory");
+    const std::wstring name = target.native(), substitute = L"\\??\\" + name;
+    struct mount_header {
+        DWORD tag;
+        WORD length, reserved, substitute_offset, substitute_length, print_offset, print_length;
+    };
+    static_assert(sizeof(mount_header) == 16, "Mount-point header layout mismatch");
+    const std::size_t bytes = (substitute.size() + name.size() + 2) * sizeof(wchar_t);
+    require(bytes + sizeof(mount_header) <= 16384, "Synthetic junction path exceeds reparse buffer");
+    const mount_header header{IO_REPARSE_TAG_MOUNT_POINT, static_cast<WORD>(8 + bytes), 0, 0,
+        static_cast<WORD>(substitute.size() * sizeof(wchar_t)),
+        static_cast<WORD>((substitute.size() + 1) * sizeof(wchar_t)), static_cast<WORD>(name.size() * sizeof(wchar_t))};
+    std::vector<unsigned char> data(sizeof(header) + bytes, 0);
+    std::memcpy(data.data(), &header, sizeof(header));
+    std::memcpy(data.data() + sizeof(header), substitute.data(), substitute.size() * sizeof(wchar_t));
+    std::memcpy(data.data() + sizeof(header) + header.print_offset, name.data(), name.size() * sizeof(wchar_t));
+    HANDLE handle = CreateFileW(junction.c_str(), GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot open synthetic junction, Win32=" + std::to_string(GetLastError()));
+    DWORD returned = 0;
+    const BOOL success = DeviceIoControl(handle, FSCTL_SET_REPARSE_POINT, data.data(),
+        static_cast<DWORD>(data.size()), nullptr, 0, &returned, nullptr);
+    const DWORD error = success ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(handle);
+    if (!success) throw std::runtime_error("Cannot set synthetic junction, Win32=" + std::to_string(error));
+}
+
 template<class Writer>
 std::size_t run(const std::filesystem::path& root, Writer writer) {
     using namespace discogger_write_safety;
     using admission = artwork_plan_admission;
+    phase = "root-create";
     require(std::filesystem::create_directory(root), "Identity fixture root already exists");
     const auto junction = root / "junction";
     struct cleanup {
@@ -43,6 +77,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
             std::filesystem::remove_all(root, ec);
         }
     } cleanup_files{root, junction};
+    phase = "unicode-create";
     const auto directory = root / std::filesystem::path(L"\u00dcber_\u65e5\u672c");
     require(std::filesystem::create_directory(directory), "Cannot create Unicode fixture directory");
     const auto media = directory / std::filesystem::path(L"M\u00dcSIC.bin");
@@ -50,16 +85,16 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     const auto other = directory / "other.bin";
     const auto hard = directory / "hard.bin";
     write(media, "media-original"); write(other, "other-original");
+    phase = "hardlink-create";
     require(CreateHardLinkW(hard.c_str(), media.c_str(), nullptr) != 0, "Cannot create synthetic hard link");
-    // cmd's native mklink /J does not require the symlink developer privilege.
-    // Both paths are generated inside this disposable root, never user input.
-    const std::wstring command = L"cmd.exe /d /c mklink /J \"" + junction.native() + L"\" \"" + directory.native() + L"\" >nul";
-    require(_wsystem(command.c_str()) == 0, "Cannot create synthetic directory junction");
+    phase = "junction-create";
+    create_junction(junction, directory);
     const auto through_junction = junction / media.filename();
     const auto missing = directory / "missing.jpg";
     const auto p = utf8_path;
     std::size_t checks = 0;
     const auto check = [&](bool ok, const char* message) { require(ok, message); ++checks; };
+    phase = "identity-comparison";
     auto identity = make_artwork_native_identity_reader();
     const auto first = identity(p(media).c_str());
     check(!first.empty(), "Existing file has no native identity");
@@ -69,6 +104,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     check(identity(p(hard).c_str()) == first, "Hard link did not preserve native identity");
     check(identity(p(other).c_str()) != first, "Distinct files collapsed to one identity");
     check(identity(p(missing).c_str()).empty(), "Absent file reported an existing identity");
+    phase = "physical-alias-denial";
     for (const auto& alias : {hard, lower, through_junction}) {
         artwork_journal journal;
         artwork_batch_plan plan(journal, make_artwork_native_identity_reader());
@@ -91,21 +127,25 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
               read(media) == before_media && read(other) == before_other,
               "Unsafe native identity plan dispatched a writer");
     };
+    phase = "media-sidecar-alias";
     reject_plan([&](auto& plan, auto action) {
         require(plan.protect_physical(p(media).c_str()), "Cannot protect physical fixture");
         require(plan.stage(p(hard).c_str(), {}, "A", true, 0, action) == admission::rejected,
                 "Sidecar alias of selected media was admitted");
     });
+    phase = "sidecar-alias-denial";
     for (const auto& alias : {hard, through_junction}) reject_plan([&](auto& plan, auto action) {
         require(plan.stage(p(media).c_str(), {}, "A", true, 0, action) == admission::added, "Cannot stage original sidecar");
         require(plan.stage(p(alias).c_str(), {}, "A", true, 1, action) == admission::rejected,
                 "Distinct existing sidecar alias was silently deduplicated");
     });
+    phase = "creation-before-dispatch";
     reject_plan([&](auto& plan, auto action) {
         require(plan.stage(p(missing).c_str(), {}, "A", true, 0, action) == admission::added, "Cannot stage absent destination");
         write(missing, "external creation");
     });
     std::filesystem::remove(missing);
+    phase = "replacement-before-dispatch";
     reject_plan([&](auto& plan, auto action) {
         require(plan.stage(p(other).c_str(), {}, "A", true, 0, action) == admission::added, "Cannot stage existing destination");
         std::filesystem::rename(other, directory / "replaced-other.bin");
@@ -117,17 +157,20 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
         std::filesystem::rename(media, directory / "replaced-media.bin");
         write(media, "new physical object");
     });
+    phase = "deletion-before-dispatch";
     const auto removed = directory / "removed.bin";
     write(removed, "to be removed");
     reject_plan([&](auto& plan, auto action) {
         require(plan.stage(p(removed).c_str(), {}, "A", true, 0, action) == admission::added, "Cannot stage removed destination");
         std::filesystem::remove(removed);
     });
+    phase = "invalid-path-denial";
     for (const auto& invalid : {p(directory), std::string("C:/invalid-\xFF.bin")}) {
         bool denied = false;
         try { identity(invalid.c_str()); } catch (const std::runtime_error&) { denied = true; }
         check(denied, "Non-file or invalid Unicode identity was accepted");
     }
+    phase = "attribute-sharing";
     const auto locked = directory / "exclusive.bin";
     write(locked, "locked");
     HANDLE lock = CreateFileW(locked.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -139,6 +182,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     check(!locked_identity.empty(), "Attribute-only native identity lookup failed");
     // Positive original-writer path: same exact destination deduplicates;
     // two refresh indices still receive the verified single operation.
+    phase = "positive-existing-writer";
     const auto positive = directory / "positive.jpg";
     write(positive, "previous artwork");
     {
@@ -152,6 +196,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
         check(writers == 1 && refresh == std::vector<std::size_t>{0,1} && read(positive) == "verified artwork",
               "Positive native sidecar plan did not write exactly once");
     }
+    phase = "positive-new-writer";
     {
         artwork_journal journal;
         artwork_batch_plan plan(journal, make_artwork_native_identity_reader());
@@ -161,6 +206,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
         plan.execute([] {}, [](std::size_t) {});
         check(read(missing) == "new artwork", "Absent destination original writer failed");
     }
+    phase = "complete";
     return checks;
 }
 } // namespace discogger_native_identity_qa

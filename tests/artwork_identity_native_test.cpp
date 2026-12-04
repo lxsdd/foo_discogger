@@ -9,7 +9,13 @@
 #include <iostream>
 int main() {
     try {
-        const auto root = std::filesystem::temp_directory_path() /
+        wchar_t runner[32768]{};
+        const DWORD length = GetEnvironmentVariableW(L"RUNNER_TEMP", runner, 32768);
+        const char* actions = std::getenv("GITHUB_ACTIONS");
+        if (actions && std::string(actions) == "true" && (!length || length >= 32768))
+            throw std::runtime_error("Native identity CI requires RUNNER_TEMP");
+        const auto base = length && length < 32768 ? std::filesystem::path(runner) : std::filesystem::temp_directory_path();
+        const auto root = base /
             ("discogger-native-identity-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
         const auto checks = discogger_native_identity_qa::run(root,
             [](const std::filesystem::path& path, const std::string& bytes) { discogger_native_identity_qa::write(path, bytes); });

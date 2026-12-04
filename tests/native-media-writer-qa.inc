@@ -768,7 +768,7 @@ void record_disposable_partial_qa_error(const char* reason) noexcept {
 
 static thread_local const char* qa_sidecar_artwork_stage = "dispatch";
 
-void record_disposable_sidecar_qa_error() noexcept {
+void record_disposable_sidecar_qa_error(const char* reason = "unknown failure") noexcept {
     try {
         const char* actions = std::getenv("GITHUB_ACTIONS");
         const char* runner = std::getenv("RUNNER_TEMP");
@@ -781,7 +781,15 @@ void record_disposable_sidecar_qa_error() noexcept {
             _wcsnicmp(folder.c_str(), prefix.c_str(), prefix.size()) != 0 ||
             !std::filesystem::is_directory(folder)) return;
         std::ofstream out(folder / "qa-sidecar-error.txt");
-        if (out) out << "STAGE=" << qa_sidecar_artwork_stage << '\n';
+        if (out) {
+            // This command only touches generated runner-local fixtures. Keep
+            // diagnostics bounded/single-line; never emit provider URLs.
+            std::string detail = discogger_write_safety::artwork_report_field(reason ? reason : "unknown failure");
+            if (detail.find("://") != std::string::npos) detail = "non-local diagnostic omitted";
+            out << "STAGE=" << qa_sidecar_artwork_stage << '\n'
+                << "IDENTITY_PHASE=" << discogger_native_identity_qa::phase << '\n'
+                << "DETAIL=" << detail << '\n';
+        }
     } catch (...) {}
 }
 
@@ -1153,7 +1161,7 @@ public:
             else run_disposable_media_writer_qa(index);
         } catch (const std::exception& e) {
             if (index == 7) record_disposable_partial_qa_error(e.what());
-            if (index == 8) record_disposable_sidecar_qa_error();
+            if (index == 8) record_disposable_sidecar_qa_error(e.what());
             if (index == 9) record_disposable_embedded_qa_error();
             console::printf("DISCOGGER_RUNNER_MEDIA_QA_ERROR: %s", e.what());
         } catch (...) {
