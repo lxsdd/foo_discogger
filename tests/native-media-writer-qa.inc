@@ -910,7 +910,7 @@ void run_disposable_sidecar_artwork_qa() {
         [&](const std::filesystem::path& path, const std::string& bytes) {
             MemoryBlock data; data.set_size(bytes.size());
             std::memcpy(data.get_ptr(), bytes.data(), bytes.size());
-            const auto utf8 = path.u8string();
+            const auto utf8 = discogger_native_identity_qa::utf8_path(path);
             g_discogs->write_image(data, pfc::string8(utf8.c_str()), abort);
         });
     qa_sidecar_artwork_stage = "evidence";

@@ -79,6 +79,17 @@ foreach ($file in $Sources) {
     $Commands.Add('if errorlevel 1 exit /b 93')
     $Commands.Add("`"$exe`"")
     $Commands.Add('if errorlevel 1 exit /b 94')
+    if ($file -eq 'artwork_identity_native_test.cpp') {
+        # The SDK component uses C++20/char8_t. Test the identical Unicode
+        # fixture in that mode before launching the full SDK/DLL build.
+        $cpp20Exe = Join-Path $Work "$stem-cpp20.exe"
+        $cpp20Obj = Join-Path $Work "$stem-cpp20.obj"
+        $Commands.Add("cl /nologo /std:c++20 /EHsc /W4 /WX /Fo:`"$cpp20Obj`" /Fe:`"$cpp20Exe`" `"$source`"")
+        $Commands.Add('if errorlevel 1 exit /b 97')
+        $Commands.Add("`"$cpp20Exe`"")
+        $Commands.Add('if errorlevel 1 exit /b 98')
+        $Commands.Add("echo DISCOGGER_NATIVE_IDENTITIES_CXX20_${Architecture}=PASS")
+    }
     if ($file -eq 'duration_match_test.cpp') {
         # The production Release configurations use /fp:fast. Verify the
         # nonfinite guard in that mode as well as the ordinary unit build.

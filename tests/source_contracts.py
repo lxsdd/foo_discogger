@@ -3802,3 +3802,6 @@ print('PASS: native existing-file identities, pre-dispatch validation and shared
 
 assert "catch (const discogger_write_safety::artwork_identity_error& e)" in artwork_tasks
 assert "class artwork_identity_error : public std::runtime_error" in (root / "discogger_artwork_noop.h").read_text(encoding="utf-8-sig")
+
+assert "discogger_native_identity_qa::utf8_path(path)" in (root / "tests/native-media-writer-qa.inc").read_text(encoding="utf-8-sig")
+assert "DISCOGGER_NATIVE_IDENTITIES_CXX20_${Architecture}=PASS" in (root / "scripts/run-msvc-unit-tests.ps1").read_text(encoding="utf-8-sig")

@@ -8,6 +8,12 @@
 #include <cstdlib>
 
 namespace discogger_native_identity_qa {
+inline std::string utf8_path(const std::filesystem::path& path) {
+    // C++17 returns string; C++20 returns u8string. Preserve UTF-8 bytes and
+    // expose char storage explicitly to the SDK's pfc::string8 interface.
+    const auto bytes = path.u8string();
+    return std::string(bytes.begin(), bytes.end());
+}
 inline void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
@@ -37,10 +43,10 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
             std::filesystem::remove_all(root, ec);
         }
     } cleanup_files{root, junction};
-    const auto directory = root / std::filesystem::u8path(u8"\u00dcber_\u65e5\u672c");
+    const auto directory = root / std::filesystem::path(L"\u00dcber_\u65e5\u672c");
     require(std::filesystem::create_directory(directory), "Cannot create Unicode fixture directory");
-    const auto media = directory / std::filesystem::u8path(u8"M\u00dcSIC.bin");
-    const auto lower = directory / std::filesystem::u8path(u8"m\u00fcsic.bin");
+    const auto media = directory / std::filesystem::path(L"M\u00dcSIC.bin");
+    const auto lower = directory / std::filesystem::path(L"m\u00fcsic.bin");
     const auto other = directory / "other.bin";
     const auto hard = directory / "hard.bin";
     write(media, "media-original"); write(other, "other-original");
@@ -51,7 +57,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     require(_wsystem(command.c_str()) == 0, "Cannot create synthetic directory junction");
     const auto through_junction = junction / media.filename();
     const auto missing = directory / "missing.jpg";
-    const auto p = [](const std::filesystem::path& path) { return path.u8string(); };
+    const auto p = utf8_path;
     std::size_t checks = 0;
     const auto check = [&](bool ok, const char* message) { require(ok, message); ++checks; };
     auto identity = make_artwork_native_identity_reader();
