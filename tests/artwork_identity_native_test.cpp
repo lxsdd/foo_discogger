@@ -11,8 +11,9 @@ int main() {
     try {
         wchar_t runner[32768]{};
         const DWORD length = GetEnvironmentVariableW(L"RUNNER_TEMP", runner, 32768);
-        const char* actions = std::getenv("GITHUB_ACTIONS");
-        if (actions && std::string(actions) == "true" && (!length || length >= 32768))
+        wchar_t actions[16]{};
+        const DWORD actions_length = GetEnvironmentVariableW(L"GITHUB_ACTIONS", actions, 16);
+        if (actions_length == 4 && std::wstring(actions) == L"true" && (!length || length >= 32768))
             throw std::runtime_error("Native identity CI requires RUNNER_TEMP");
         const auto base = length && length < 32768 ? std::filesystem::path(runner) : std::filesystem::temp_directory_path();
         const auto root = base /
