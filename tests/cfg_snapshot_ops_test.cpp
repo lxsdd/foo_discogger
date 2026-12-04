@@ -89,8 +89,39 @@ static void profile_seed_cases() {
     }
 }
 
+static void profile_byte_compare_cases() {
+    using namespace discogger_profile_seed;
+    const auto dir = reserve_stage(fs::temp_directory_path());
+    assert(!dir.empty());
+    stage_cleanup cleanup{dir};
+    const auto left = dir / "left.bin", right = dir / "right.bin";
+    auto put = [](const fs::path& path, const std::string& data) {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out.write(data.data(), static_cast<std::streamsize>(data.size()));
+        out.close(); assert(out.good());
+    };
+    assert(!same_bytes(left, right));
+    for (const std::size_t length : {0u, 1u, 4095u, 4096u, 4097u, 8192u, 8193u, 152576u}) {
+        std::string data(length, '\0');
+        for (std::size_t i = 0; i < length; ++i) data[i] = static_cast<char>(i % 251);
+        put(left, data); put(right, data);
+        assert(same_bytes(left, right));
+        put(right, data + 'x'); assert(!same_bytes(left, right));
+        if (length) {
+            put(right, data.substr(0, length - 1)); assert(!same_bytes(left, right));
+            for (auto index : {std::size_t{0}, length / 2, length - 1}) {
+                auto corrupt = data;
+                corrupt[index] ^= 1;
+                put(right, corrupt); assert(!same_bytes(left, right));
+            }
+        }
+        put(right, data); assert(same_bytes(left, right));
+    }
+}
+
 int main() {
     profile_seed_cases();
+    profile_byte_compare_cases();
     ConfigList<Entry> cfg{{{10,"a"},{20,"b"},{30,"c"}},0};
     discogger_cfg::truncate(cfg, 4);
     assert(cfg.saves == 0);

@@ -1,10 +1,10 @@
 #pragma once
 // First-run database installation must never replace a user's existing profile.
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <system_error>
@@ -64,8 +64,11 @@ inline bool same_bytes(const fs::path& source, const fs::path& staged) {
         a.read(left.data(), static_cast<std::streamsize>(left.size()));
         b.read(right.data(), static_cast<std::streamsize>(right.size()));
         const auto count = a.gcount();
-        if (a.bad() || b.bad() || count != b.gcount() ||
-            !std::equal(left.begin(), left.begin() + count, right.begin())) return false;
+        if (a.bad() || b.bad() || count != b.gcount() || count < 0 ||
+            count > static_cast<std::streamsize>(left.size())) return false;
+        // gcount() is a streamsize, which can be wider than ptrdiff_t on x86.
+        // Only convert after checking the count against the fixed buffer size.
+        if (std::memcmp(left.data(), right.data(), static_cast<std::size_t>(count)) != 0) return false;
         if (a.eof() || b.eof()) return a.eof() && b.eof();
         if (!a || !b) return false;
     }
