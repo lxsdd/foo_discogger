@@ -3546,3 +3546,12 @@ for assignment in ('release_date = date_text', 'release_year = year', 'release_m
 for case in ('2028-99-03', '2028-00-00', '2029-01-00', 'date_case(nullptr', 'previous_date'):
     assert case in format_qa
 print("PASS: original release date refresh clears absent components and preserves the date group after a parsing error.")
+
+# Original full-release refreshes cannot retain stale master IDs or objects.
+master_setter = section_parser.split('void Discogs::Release::set_master_release(',1)[1].split('pfc::string8 Discogs::remove_number_suffix',1)[0]
+assert 'master_id = "";' in master_setter
+full_release_parser = section_parser.split('void Discogs::parseRelease(Release *release',1)[1].split('json_t *labels',1)[0]
+assert 'release->set_master_release(nullptr);' in full_release_parser
+for case in ('master_case(nullptr', '000811010', 'Different master reused stale identity', 'Explicit master clear retained its previous ID'):
+    assert case in format_qa
+print("PASS: original master association refresh covers canonical identity, replacement, invalid/missing IDs, explicit clearing and recovery.")

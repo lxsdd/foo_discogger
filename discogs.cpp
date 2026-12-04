@@ -305,11 +305,14 @@ inline void Discogs::MasterRelease::set_main_release(Release_ptr main) {
 	}
 }
 
-inline void Discogs::Release::set_master_release(MasterRelease_ptr master) {
+void Discogs::Release::set_master_release(MasterRelease_ptr master) {
 	master_release = master;
 	if (master) {
 		master_id = master->id;
 	}
+    else {
+        master_id = "";
+    }
 }
 
 
@@ -2341,8 +2344,13 @@ void Discogs::parseRelease(Release *release, json_t *root) {
 	master_id = discogger_search::canonical_release_id(master_id.c_str()).c_str();
 	if (master_id.get_length()) {
 		MasterRelease_ptr master = discogs_interface->get_master_release(master_id);
-		release->set_master_release(std::move(master));
-	}
+        release->set_master_release(std::move(master));
+    }
+    else {
+        // A missing/invalid master in the current response must not retain
+        // a relationship from an older response of this same release.
+        release->set_master_release(nullptr);
+    }
 
 	release->title = JSONAttributeString(root, "title");
 	release->country = JSONAttributeString(root, "country");

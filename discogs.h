@@ -1022,7 +1022,7 @@ namespace Discogs
 		bool loaded_my_rating = false;
 		size_t db_total_tracks = 0;
 
-		inline void set_master_release(MasterRelease_ptr master);
+		void set_master_release(MasterRelease_ptr master);
 
 		string_encoded_array get_id() const {
 			return id;

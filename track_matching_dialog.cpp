@@ -1135,13 +1135,15 @@ static void runner_qa_format_transaction(metadb_handle_list_cref files) {
         const std::string cd = R"({"name":"CD","qty":"1","descriptions":["Album"],"text":"Original"})";
         const std::string file = R"({"name":"File","qty":"12","descriptions":["FLAC"],"text":"\u65e5\u672c"})";
         const std::string box = R"({"name":"Box Set","qty":"1","descriptions":["Limited Edition"]})";
-        const auto parse = [&](const std::string& formats, bool empty = false, const char* position = "1", bool missing = false, const char* released = "2026") {
+        const auto parse = [&](const std::string& formats, bool empty = false, const char* position = "1", bool missing = false, const char* released = "2026", const char* master = nullptr) {
             const std::string raw = std::string(R"({"id":411005,"title":"Synthetic format refresh","country":"ZZ","released":"2026","labels":[],"artists":[{"id":811005,"name":"Synthetic format QA"}],"format_quantity":2,)") +
                 (missing ? "" : "\"formats\":" + formats + ",") + "\"tracklist\":" + (empty ? "[]" :
                 std::string("[{\"type_\":\"track\",\"position\":\"") + position + "\",\"title\":\"Original track\",\"duration\":\"2:00\"}]") + "}";
             JSONParser input{pfc::string8(raw.c_str())};
             if (released) json_object_set_new(input.root, "released", json_string(released));
             else json_object_del(input.root, "released");
+            if (master) json_object_set_new(input.root, "master_id", json_string(master));
+            else json_object_del(input.root, "master_id");
             parseRelease(release.get(), input.root);
         };
         const auto match = [&](bool populated) {
@@ -1249,6 +1251,32 @@ static void runner_qa_format_transaction(metadb_handle_list_cref files) {
         date_case(nullptr, "", "", "");
         if (release->release_date.get_length()) throw std::runtime_error("Missing date retained display text");
         date_case("2026-01-02", "2026", "01", "02");
+        const auto master_case = [&](const char* input, const char* expected) {
+            parse("[" + cd + "]", false, "1", false, "2026", input);
+            if (!release->master_id.equals(expected) || static_cast<bool>(release->master_release) != (*expected != '\0') ||
+                (release->master_release && !release->master_release->id.equals(expected)))
+                throw std::runtime_error("Original release refresh retained a stale master relationship");
+            match(true);
+            ++cases;
+        };
+        master_case("811010", "811010");
+        const auto previous_master = release->master_release;
+        master_case("000811010", "811010");
+        if (release->master_release != previous_master) throw std::runtime_error("Canonical master refresh lost cached identity");
+        master_case("811011", "811011");
+        if (release->master_release == previous_master) throw std::runtime_error("Different master reused stale identity");
+        for (const char* invalid : {"", "0", "-1", "bad", "811010x", "2147483648"}) {
+            master_case("811010", "811010");
+            master_case(invalid, "");
+        }
+        master_case("811010", "811010");
+        master_case(nullptr, "");
+        master_case("811010", "811010");
+        release->set_master_release(nullptr);
+        if (release->master_release || release->master_id.get_length())
+            throw std::runtime_error("Explicit master clear retained its previous ID");
+        ++cases;
+        master_case("811011", "811011");
         valid("[]", 0, "1", true);
         reject("[" + cd + ",null]", "format must be an object");
         valid("[" + cd + "]", 1);
