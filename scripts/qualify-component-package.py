@@ -18,7 +18,8 @@ MEMBERS = ("foo_discogger.dll", "foo_discogs_help.html", "titleformat_help.css",
 DB_TABLES = {"credit_cat", "credit_cat_sub", "history_releases", "parsed_credit",
              "parsed_credit_det", "version", "def_credit", "credit"}
 EMPTY_TABLES = ("history_releases", "parsed_credit", "parsed_credit_det")
-MARKERS = (b"DISCOGGER_QA_RUNNER", b"DISCOGGER_QA_MEDIA_DIR", b"DISCOGGER_NATIVE_JSON_ROLLBACK_QA")
+MARKERS = (b"DISCOGGER_QA_RUNNER", b"DISCOGGER_QA_MEDIA_DIR", b"DISCOGGER_NATIVE_JSON_ROLLBACK_QA",
+           b"DISCOGGER_NATIVE_PROFILE_MIGRATION_QA")
 
 
 def digest(data):
@@ -200,7 +201,8 @@ def main():
     if sys.argv[1:] == ["--selftest"]:
         selftest()
         return
-    require(not sys.argv[1:] and os.environ.get("GITHUB_ACTIONS") == "true", "runner-only qualification")
+    upgrade = sys.argv[1:] == ["--upgrade"]
+    require((upgrade or not sys.argv[1:]) and os.environ.get("GITHUB_ACTIONS") == "true", "runner-only qualification")
     root = Path(__file__).resolve().parents[1]
     sha = os.environ["GITHUB_SHA"]
     require(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip() == sha,
@@ -217,13 +219,17 @@ def main():
         results = qualify(resources, component, manifest, sha, Path(scratch))
         # Test the clean DLL and SQLite sidecar extracted from each actual archive,
         # before temporary package cleanup. No QA DLL or independently seeded DB.
+        # Select the actual archive or the predecessor-to-mod host cycle.
         for record in results:
-            subprocess.run([sys.executable, str(root / "scripts/host-discogger-package.py"),
+            subprocess.run([sys.executable, str(root / "scripts/host-discogger-upgrade.py") if upgrade else str(root / "scripts/host-discogger-package.py"),
                             record["architecture"], str(Path(scratch) / record["file"]),
                             record["package_sha256"], record["dll_sha256"], record["database_sha256"]],
                            check=True, timeout=600)
     print(json.dumps(results, sort_keys=True))
-    print("PASS: local archive layout, clean DLL readback and native package profile checks; test packages removed, no distribution")
+    if upgrade:
+        print("PASS: actual two-binary database upgrade checks; test packages removed, no distribution")
+    else:
+        print("PASS: local archive layout, clean DLL readback and native package profile checks; test packages removed, no distribution")
 
 
 if __name__ == "__main__":

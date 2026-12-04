@@ -135,10 +135,8 @@ bool prepare_dbf_and_cache(bool bimport = true) {
 
 bool CConf::load() {
 
-	// Complete first-run/recovery prerequisites before mutating saved settings.
-	// Existing profile databases are preserved by the no-replace seed helper.
-	if (!prepare_dbf_and_cache(false)) return false;
-
+	// Repeated load attempts must not append a second version table.
+	vec_specs.clear();
 	// vspec vnnn { spec vector, # bools, # ints, # strings };
 	bool bres = true;
 	vspec v000{ &vec_specs, 0, 0, 0 };
@@ -158,67 +156,57 @@ bool CConf::load() {
     vspec v215{ &vec_specs, 27, 55, 20 }; // 1.0.22RC3
     vspec v216{ &vec_specs, 27, 56, 20 }; // Discogger TTL
 
-	vspec* vlast = &vec_specs.at(vec_specs.size() - 1);
+	auto bool_values = cfg_bool_entries.get();
+	auto int_values = cfg_int_entries.get();
+	auto string_values = cfg_string_entries.get();
+	vspec vLoad = { nullptr, bool_values.size(), int_values.size(), string_values.size() };
 
-	vspec vLoad = {
-		nullptr,
-		cfg_bool_entries.get_count(),
-		cfg_int_entries.get_count(),
-		cfg_string_entries.get_count()
-	};
+	// Unknown counts and duplicate IDs are not permission to reset or truncate.
+	if (std::find(vec_specs.begin(), vec_specs.end(), vLoad) == vec_specs.end() ||
+		!discogger_cfg::unique_ids(bool_values) || !discogger_cfg::unique_ids(int_values) ||
+		!discogger_cfg::unique_ids(string_values)) {
+		log_msg("Unsupported or ambiguous Discogger configuration; saved settings preserved");
+		return false;
+	}
+
+	const bool recent_layout = vLoad == v215short || vLoad == v215 || vLoad == v216;
+	const auto original_int_count = int_values.size();
+	if (recent_layout) {
+		// Use the very same field inventory as save(), not a second schema.
+		CConf defaults;
+		std::vector<conf_bool_entry> expected_bool;
+		std::vector<conf_int_entry> expected_int;
+		std::vector<conf_string_entry> expected_string;
+		defaults.build_snapshots(expected_bool, expected_int, expected_string);
+		if (!discogger_cfg::complete_layout(bool_values, expected_bool, {}) ||
+			!discogger_cfg::complete_layout(int_values, expected_int, {CFG_DISK_CACHE_EXP, CFG_ARTIST_RELEASE_CACHE_HOURS}) ||
+			!discogger_cfg::complete_layout(string_values, expected_string, {})) {
+			log_msg("Unsupported recent Discogger configuration IDs; saved settings preserved");
+			return false;
+		}
+	}
+
+	// Complete first-run/recovery prerequisites before mutating saved settings.
+	// Existing profile databases are preserved by the no-replace seed helper.
+	if (!prepare_dbf_and_cache(false)) return false;
 
 	if (vLoad == v000) {
 		console::print("Installing foo_discogger");
 		awt_set_alt_mode(false);
 		save();
-		//EXIT
-		return bres;
+		return true;
 	}
-	else {
-		if (vLoad < v204) {
-			//reset unknown version
-			vLoad = *vlast;
-			pfc::string8 title;
-			title << "Configuration Reset";
-			pfc::string8 msg("This upgrade is incompatible with the current foo_discogger configuration version.\n");
-			msg << "Configuration will be reset.\n";
-			uMessageBox(core_api::get_main_window(), msg, title, MB_APPLMODAL | MB_ICONASTERISK);
-
-			save();
-
-			//EXIT
-			return bres;
-		}
-		else if (vLoad > *vlast) {
-
-			//todo: test
-
-			//cfg downgrade
-
-			// < it will truncate
-			auto fallback = std::find_if(vec_specs.rbegin(), vec_specs.rend(),
-				[vLoad](auto e) {return e.boolvals <= vLoad.boolvals && e.intvals <= vLoad.intvals && e.stringvals <= vLoad.stringvals; });
-		
-			if (fallback != vec_specs.rend()) {
-				//truncate to the closest
-				discogger_cfg::truncate(cfg_bool_entries, fallback->boolvals);
-				discogger_cfg::truncate(cfg_int_entries, fallback->intvals);
-				discogger_cfg::truncate(cfg_string_entries, fallback->stringvals);
-
-				log_msg(PFC_string_formatter() << "Downgrading config file - src: " << vLoad.boolvals << " bools, " << vLoad.intvals << " ints, " << vLoad.stringvals << " strs" << ", dst: " << fallback->boolvals << " bools, " << fallback->intvals << " ints, " << fallback->stringvals << " strs");
-
-				vLoad = *fallback;
-			}
-			else {
-				//todo: reset ?
-			}
-
-			//..
-		}
-		else {
-			log_msg(PFC_string_formatter() << "Loaded config file."); // - " << vLoad.boolvals << " cfg bool, " << vLoad.intvals << " cfg int and " << vLoad.stringvals << " cfg str");
-		}
+	if (recent_layout) {
+		for (const auto& entry : bool_values) if (!bool_load(entry)) return false;
+		for (const auto& entry : int_values) if (!int_load(entry)) return false;
+		for (const auto& entry : string_values) if (!string_load(entry)) return false;
+		// Persist only the missing optional IDs, once; no replacement of user values.
+		if (int_values.size() != original_int_count)
+			cfg_int_entries.set(std::move(int_values));
+		log_msg("Loaded recent Discogger configuration by stable IDs");
+		return true;
 	}
+	log_msg("Loaded recognized legacy Discogger configuration");
 
 	// ignore bres while upgrading (loading depricated values will fail)
 	for (unsigned int i = 0; i < cfg_bool_entries.get_count(); i++) {
@@ -289,8 +277,6 @@ bool CConf::load() {
 		);
 	}
 
-    if (vLoad == v215short)
-        cfg_int_entries.add_item(make_conf_entry(CFG_DISK_CACHE_EXP, disk_cache_exp));
     if (vLoad < v216)
         cfg_int_entries.add_item(make_conf_entry(CFG_ARTIST_RELEASE_CACHE_HOURS, artist_release_cache_hours));
 
@@ -1330,8 +1316,8 @@ void CConf::save(cfgFilter cfgfilter, const CConf& in_conf, int id) {
 	}
 }
 
-void CConf::save() {
-	std::vector<conf_bool_entry> bool_snapshot;
+void CConf::build_snapshots(std::vector<conf_bool_entry>& bool_snapshot,
+	std::vector<conf_int_entry>& int_snapshot, std::vector<conf_string_entry>& string_snapshot) {
 	bool_snapshot.emplace_back(make_conf_entry(CFG_REPLACE_ANVS, replace_ANVs));
 	bool_snapshot.emplace_back(make_conf_entry(CFG_MOVE_THE_AT_BEGINNING, move_the_at_beginning));
 	bool_snapshot.emplace_back(make_conf_entry(CFG_DISCARD_NUMERIC_SUFFIX, discard_numeric_suffix));
@@ -1364,8 +1350,6 @@ void CConf::save() {
 	bool_snapshot.emplace_back(make_conf_entry(CFG_PARSE_HIDDEN_MERGE_TITLES, parse_hidden_merge_titles));
 	//..
 
-	cfg_bool_entries.set(std::move(bool_snapshot));
-	std::vector<conf_int_entry> int_snapshot;
 	int_snapshot.emplace_back(make_conf_entry(CFG_TAGSAVE_FLAGS, tag_save_flags));
 	int_snapshot.emplace_back(make_conf_entry(CFG_EDIT_TAGS_DIALOG_COL1_WIDTH, edit_tags_dialog_col1_width));
 	int_snapshot.emplace_back(make_conf_entry(CFG_EDIT_TAGS_DIALOG_COL2_WIDTH, edit_tags_dialog_col2_width));
@@ -1437,8 +1421,6 @@ void CConf::save() {
         discogger_cache::artist_hours(artist_release_cache_hours)));
 	//..
 
-	cfg_int_entries.set(std::move(int_snapshot));
-	std::vector<conf_string_entry> string_snapshot;
 	string_snapshot.emplace_back(make_conf_entry(CFG_ALBUM_ART_DIRECTORY_STRING, pfc::string8((const char*)album_art_directory_string)));
 	string_snapshot.emplace_back(make_conf_entry(CFG_ALBUM_ART_FILENAME_STRING, pfc::string8((const char*)album_art_filename_string)));
 	string_snapshot.emplace_back(make_conf_entry(CFG_ARTIST_ART_DIRECTORY_STRING, pfc::string8((const char*)artist_art_directory_string)));
@@ -1468,7 +1450,16 @@ void CConf::save() {
 	string_snapshot.emplace_back(make_conf_entry(CFG_STATUS_BAR_FORMATTING, pfc::string8((const char*)release_status_bar_info_format_string)));
 
 
+}
+
+void CConf::save() {
+	std::vector<conf_bool_entry> bool_snapshot;
+	std::vector<conf_int_entry> int_snapshot;
+	std::vector<conf_string_entry> string_snapshot;
+	build_snapshots(bool_snapshot, int_snapshot, string_snapshot);
 	// Persist once per list, never remove_all followed by intermediate saves.
+	cfg_bool_entries.set(std::move(bool_snapshot));
+	cfg_int_entries.set(std::move(int_snapshot));
 	cfg_string_entries.set(std::move(string_snapshot));
 }
 

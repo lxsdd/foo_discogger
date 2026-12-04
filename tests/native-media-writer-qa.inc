@@ -13,6 +13,7 @@
 #include <array>
 #include "live-discogs-search-corpus-qa.h"
 #include "tests/runner-live-search-telemetry.h"
+#include "native-profile-migration-qa.inc"
 
 namespace {
 static const GUID qa_mp3_command = {0x4a1d5a11,0x9b8e,0x43a4,{0xa8,0x33,0x6b,0x8c,0x32,0x6d,0x21,0x10}};
@@ -26,6 +27,7 @@ static const GUID qa_partial_audit_command = {0x4a1d5a18,0x9b8e,0x43a4,{0xa8,0x3
 static const GUID qa_sidecar_artwork_command = {0x4a1d5a19,0x9b8e,0x43a4,{0xa8,0x33,0x6b,0x8c,0x32,0x6d,0x21,0x10}};
 static const GUID qa_embedded_artwork_command = {0x4a1d5a1a,0x9b8e,0x43a4,{0xa8,0x33,0x6b,0x8c,0x32,0x6d,0x21,0x10}};
 static const GUID qa_live_search_probe_command = {0x4a1d5a1b,0x9b8e,0x43a4,{0xa8,0x33,0x6b,0x8c,0x32,0x6d,0x21,0x10}};
+static const GUID qa_native_profile_migration_command = {0x4a1d5a1c,0x9b8e,0x43a4,{0xa8,0x33,0x6b,0x8c,0x32,0x6d,0x21,0x10}};
 
 void run_disposable_media_writer_qa(t_uint32 format) {
     const char* github = std::getenv("GITHUB_ACTIONS");
@@ -980,15 +982,15 @@ void run_disposable_embedded_artwork_qa() {
 
 class discogger_runner_media_commands : public mainmenu_commands {
 public:
-    t_uint32 get_command_count() override { return 11; }
+    t_uint32 get_command_count() override { return 12; }
     GUID get_command(t_uint32 index) override {
         static const GUID commands[] = {
             qa_mp3_command, qa_flac_command, qa_targets_command, qa_batch_command,
             qa_populated_gui_command, qa_stale_disk_command, qa_removal_command,
             qa_partial_audit_command, qa_sidecar_artwork_command,
-            qa_embedded_artwork_command, qa_live_search_probe_command
+            qa_embedded_artwork_command, qa_live_search_probe_command, qa_native_profile_migration_command
         };
-        return index < 11 ? commands[index] : GUID{};
+        return index < 12 ? commands[index] : GUID{};
     }
     void get_name(t_uint32 index, pfc::string_base& out) override {
         static const char* names[] = {
@@ -997,9 +999,9 @@ public:
             "Discogger QA populated GUI", "Discogger QA stale disk",
             "Discogger QA unsafe removals", "Discogger QA injected partial",
             "Discogger QA sidecar artwork", "Discogger QA embedded artwork",
-            "Discogger QA live search probe"
+            "Discogger QA live search probe", "Discogger QA native profile migration"
         };
-        out = index < 11 ? names[index] : "Invalid Discogger QA command";
+        out = index < 12 ? names[index] : "Invalid Discogger QA command";
     }
     bool get_description(t_uint32, pfc::string_base& out) override {
         out = "Test-only physical metadata writer for disposable GitHub runner media.";
@@ -1008,8 +1010,9 @@ public:
     GUID get_parent() override { return mainmenu_groups::file; }
     void execute(t_uint32 index, service_ptr_t<service_base>) override {
         try {
-            if (index > 10) throw std::runtime_error("Invalid synthetic QA action.");
-            if (index == 10) run_live_search_probe_qa();
+            if (index > 11) throw std::runtime_error("Invalid synthetic QA action.");
+            if (index == 11) run_native_profile_migration_qa();
+            else if (index == 10) run_live_search_probe_qa();
             else if (index == 9) run_disposable_embedded_artwork_qa();
             else if (index == 8) run_disposable_sidecar_artwork_qa();
             else if (index == 7) run_disposable_partial_write_audit_qa();

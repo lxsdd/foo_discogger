@@ -1443,8 +1443,9 @@ assert "IDC_EDIT_CFG_ARTIST_CACHE_HOURS" in config
 assert "IDC_EDIT_CFG_ARTIST_CACHE_HOURS" in (root / "foo_discogger.rc").read_text(encoding="utf-8-sig")
 assert "v215short{ &vec_specs, 27, 54, 20 }" in conf_code
 assert "v216{ &vec_specs, 27, 56, 20 }" in conf_code
-assert "if (vLoad == v215short)" in conf_code
-save_ints = conf_code[conf_code.index("std::vector<conf_int_entry> int_snapshot"):conf_code.index("cfg_int_entries.set(std::move(int_snapshot))")]
+assert "const bool recent_layout = vLoad == v215short || vLoad == v215 || vLoad == v216;" in conf_code
+snapshot_builder = conf_code.split("void CConf::build_snapshots(", 1)[1].split("void CConf::save()", 1)[0]
+save_ints = snapshot_builder
 assert save_ints.count("int_snapshot.emplace_back(make_conf_entry(") == 56
 assert "CFG_DISK_CACHE_EXP, disk_cache_exp" in save_ints
 assert "CFG_ARTIST_RELEASE_CACHE_HOURS" in save_ints
@@ -3639,6 +3640,24 @@ assert 'except subprocess.CalledProcessError:' in process_guard
 assert "python scripts/host-discogger-package.py --process-selftest" in validation.split("  windows-baseline:", 1)[1].split("  windows-native-unit:", 1)[0]
 print("PASS: native package process-isolation guard distinguishes zero matches and real command failure before DLL build.")
 
+# Actual saved configuration layout and portable fixture must stay synchronized.
+config_ids = {name: int(number) for name, number in re.findall(r"^#define\s+(CFG_\w+)\s+(\d+)\b", (root / "conf.h").read_text(encoding="utf-8-sig"), re.M)}
+migration_fixture = (root / "tests/cfg_snapshot_ops_test.cpp").read_text(encoding="utf-8")
+for kind in ("bool", "int", "string"):
+    saved_names = re.findall(kind + r"_snapshot\.emplace_back\(make_conf_entry\((CFG_\w+)", snapshot_builder)
+    fixture_ids = [int(value) for value in re.search(r"const int " + kind + r"_ids\[\] = \{([^}]+)\};", migration_fixture).group(1).split(",")]
+    assert [config_ids[name] for name in saved_names] == fixture_ids
+    load_section = conf_code.split("bool CConf::" + kind + "_load(", 1)[1].split("\n}\n", 1)[0]
+    assert all("case " + name + ":" in load_section for name in saved_names)
+recent_load = conf_code.split("bool CConf::load() {", 1)[1].split("bool CConf::bool_load(", 1)[0]
+assert "defaults.build_snapshots(expected_bool, expected_int, expected_string);" in recent_load
+assert "complete_layout(int_values, expected_int, {CFG_DISK_CACHE_EXP, CFG_ARTIST_RELEASE_CACHE_HOURS})" in recent_load
+assert "cfg_int_entries.set(std::move(int_values));" in recent_load
+assert "discogger_cfg::truncate(" not in recent_load
+assert recent_load.index("!discogger_cfg::complete_layout(string_values") < recent_load.index("if (!prepare_dbf_and_cache(false)) return false;")
+assert "vec_specs.clear();" in recent_load
+print("PASS: recent profile layout fixtures match original saved IDs, optional TTL completion and non-destructive rejection.")
+
 # foobar2000 module placement and core_api profile roots are independent.
 assert 'module_index = verified_loaded_module(modules, folders, expected_dll)' in package_host
 assert 'installed == prior_database' in package_host
@@ -3647,6 +3666,19 @@ assert 'databases[allowed_modules.index(module)]' not in package_host
 assert 'DISCOGGER_PACKAGE_LAYOUT' in package_host
 assert 'ambiguous portable profile database' in package_host
 print("PASS: archive DLL identity and unique stable profile DB independently checked, including shutdown.")
+
+# The two-binary upgrade is a separate native gate, after clean archive acceptance.
+predecessor_builder = (root / "scripts/build-discogger-predecessor.ps1").read_text(encoding="utf-8")
+upgrade_host = (root / "scripts/host-discogger-upgrade.py").read_text(encoding="utf-8")
+assert "65d99aa91059a1dab4ed627422eab1bcb84d4b0a" in predecessor_builder and "65d99aa91059a1dab4ed627422eab1bcb84d4b0a" in upgrade_host
+assert "09cb80603d47d8799e7ee9cd58571c18545d71c1" in predecessor_builder and "09cb80603d47d8799e7ee9cd58571c18545d71c1" in upgrade_host
+assert "git -C $repo archive" in predecessor_builder and "Current DLL restoration failed" in predecessor_builder
+assert "python3 scripts/host-discogger-upgrade.py --selftest" in validation
+assert validation.index("HARD GATE - local clean non-QA install-package readback (no artifacts)") < validation.index("Build exact 1.0.22.3 predecessor locally (no artifacts)") < validation.index("HARD GATE - actual clean predecessor-to-mod database upgrade (no artifacts)")
+assert "python scripts/qualify-component-package.py --upgrade" in validation
+assert 'str(root / "scripts/host-discogger-upgrade.py")' in package_qualifier
+assert 'old_hash != new_hash' in upgrade_host and 'history_rows(profile) == custom_history' in upgrade_host
+print("PASS: separately built pinned predecessor and actual mod archive upgrade gate wired; no public artifacts.")
 
 # Both native test harnesses must agree on the exact pinned host installers.
 import ast
@@ -3663,3 +3695,17 @@ for arch, url, sha, directory in gui_pin_rows:
 assert 'installer = installer_path(runner, arch)' in package_host
 assert validation.index("HARD GATE - real foobar2000 x64 component host load") < validation.index("python scripts/host-discogger-package.py --verify-installer-cache") < validation.index("HARD GATE - Discogger first-run SQLite configuration and Win32 native GUI")
 print("PASS: exact Win32/x64 installer pins agree with original native GUI harness; both caches verified before native GUI and package tests.")
+
+# Migration, native QA and two-binary rehearsal share the existing clean-build boundary.
+assert 'DISCOGGER_NATIVE_PROFILE_MIGRATION_QA' in (root / "scripts/build-component-dll.ps1").read_text(encoding="utf-8-sig")
+assert 'b"DISCOGGER_NATIVE_PROFILE_MIGRATION_QA"' in package_qualifier
+native_profile_qa = (root / "tests/native-profile-migration-qa.inc").read_text(encoding="utf-8")
+assert 'run_native_profile_migration_qa();' in (root / "tests/native-media-writer-qa.inc").read_text(encoding="utf-8-sig")
+assert 'NATIVE_CONFIG_LAYOUTS=4' in native_profile_qa and 'NATIVE_REJECTIONS=4' in native_profile_qa
+assert 'if(-not $AuthorizedLive)' in gui_script and 'qa-native-profile-migration.txt' in gui_script
+assert 'installer = package_host.installer_path(runner, arch)' in upgrade_host
+history_header = (root / "utils_db.h").read_text(encoding="utf-8-sig")
+for label in ('process_release_callback', 'search_artist_process_callback', 'search_query', 'filter button'):
+    assert '"' + label + '"' in history_header and "'" + label + "'" in upgrade_host
+assert 'db.executemany(' in upgrade_host
+print("PASS: integrated profile migration QA, real history categories, shared installer pins and non-QA marker boundary.")

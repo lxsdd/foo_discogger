@@ -181,7 +181,7 @@ foreach ($platform in $Platforms) {
             }
             $cleanText = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($dll))
             foreach ($marker in @('DISCOGGER_QA_RUNNER', 'DISCOGGER_QA_MEDIA_DIR',
-                                  'DISCOGGER_NATIVE_JSON_ROLLBACK_QA')) {
+                                  'DISCOGGER_NATIVE_JSON_ROLLBACK_QA', 'DISCOGGER_NATIVE_PROFILE_MIGRATION_QA')) {
                 if ($cleanText.Contains($marker)) {
                     throw "Runner-only marker remains in clean DLL: $platform ($marker)"
                 }

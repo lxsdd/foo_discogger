@@ -348,6 +348,8 @@ class CConf
 private:
 
 	vec_spec_t vec_specs;
+	void build_snapshots(std::vector<conf_bool_entry>& bool_snapshot,
+		std::vector<conf_int_entry>& int_snapshot, std::vector<conf_string_entry>& string_snapshot);
 
 public:
 

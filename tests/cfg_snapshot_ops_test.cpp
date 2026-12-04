@@ -119,7 +119,100 @@ static void profile_byte_compare_cases() {
     }
 }
 
+// IDs taken from the actual CConf::save layout (1.0.22.3 and current mod).
+// A source contract also checks these fixtures against the production snapshot.
+static void recent_profile_layout_cases() {
+    using namespace discogger_cfg;
+    constexpr int disk = 2147, artist = 2151;
+    const int bool_ids[] = {1,2,3,6,9,10,11,59,12,36,60,37,13,14,17,34,38,40,52,55,56,58,2001,2003,2004,2005,2006};
+    const int int_ids[] = {18,25,26,27,46,51,57,2101,2102,2103,2104,2105,2106,2107,2108,2109,2110,2111,2112,2113,2114,2115,2116,2117,2118,2119,2120,2121,2122,2123,2124,2125,2126,2127,2128,2129,2132,2133,2134,2135,2136,2137,2138,2139,2140,2141,2142,2143,2144,2145,2146,2147,2148,2149,2150,2151};
+    const int string_ids[] = {28,29,30,31,32,33,35,43,44,51,47,48,45,2201,2202,2203,2204,2205,2206,2207};
+    auto fixture = [](const auto& ids, bool custom) {
+        std::vector<Entry> rows;
+        for (int id : ids) rows.push_back({id, (custom ? "custom-" : "default-") + std::to_string(id)});
+        return rows;
+    };
+    auto equal = [](const auto& a, const auto& b) {
+        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const auto& x, const auto& y) {
+            return x.id == y.id && x.value == y.value;
+        });
+    };
+    auto remove_id = [](auto& rows, int id) {
+        rows.erase(std::remove_if(rows.begin(), rows.end(), [id](const auto& row) { return row.id == id; }), rows.end());
+    };
+    const auto bool_defaults = fixture(bool_ids, false), int_defaults = fixture(int_ids, false), string_defaults = fixture(string_ids, false);
+    auto b = fixture(bool_ids, true), s = fixture(string_ids, true);
+    std::reverse(b.begin(), b.end());
+    std::reverse(s.begin(), s.end());
+    const auto old_b = b, old_s = s;
+    assert(complete_layout(b, bool_defaults, {}) && equal(b, old_b));
+    assert(complete_layout(s, string_defaults, {}) && equal(s, old_s));
+    // Historical 54-int save, 55-int full pre-TTL and partial recovery,
+    // and current 56-int layout; existing values must always win.
+    for (unsigned missing = 0; missing < 4; ++missing) {
+        auto rows = fixture(int_ids, true);
+        std::reverse(rows.begin(), rows.end());
+        if (missing & 1u) remove_id(rows, disk);
+        if (missing & 2u) remove_id(rows, artist);
+        const auto before = rows;
+        assert(complete_layout(rows, int_defaults, {disk, artist}));
+        assert(rows.size() == 56 && unique_ids(rows));
+        assert(std::equal(before.begin(), before.end(), rows.begin(), [](const auto& x, const auto& y) { return x.id == y.id && x.value == y.value; }));
+        for (std::size_t i = before.size(); i < rows.size(); ++i) {
+            assert(rows[i].id == disk || rows[i].id == artist);
+            assert(rows[i].value == "default-" + std::to_string(rows[i].id));
+        }
+        const auto completed = rows;
+        assert(complete_layout(rows, int_defaults, {disk, artist}) && equal(rows, completed));
+    }
+    auto rejects = [&](auto rows, const auto& defaults, std::initializer_list<int> optional) {
+        const auto before = rows;
+        assert(!complete_layout(rows, defaults, optional));
+        assert(equal(rows, before));
+    };
+    auto invalid = fixture(int_ids, true);
+    invalid.front().id = invalid.back().id;
+    rejects(invalid, int_defaults, {disk, artist});
+    invalid = fixture(int_ids, true);
+    invalid.front().id = 99999;
+    rejects(invalid, int_defaults, {disk, artist});
+    invalid = fixture(int_ids, true);
+    remove_id(invalid, 2150); // required query limit, not a missing cache default
+    rejects(invalid, int_defaults, {disk, artist});
+    invalid = fixture(int_ids, true);
+    remove_id(invalid, 2150); remove_id(invalid, disk);
+    rejects(invalid, int_defaults, {disk, artist});
+    // A replacement of a required ID also triggers the missing-field check.
+    // These cases isolate duplicate/unknown-ID rejection even when every
+    // required ID is present and the count matches a valid recent layout.
+    invalid = fixture(int_ids, true);
+    remove_id(invalid, disk);
+    invalid.push_back(invalid.front());
+    rejects(invalid, int_defaults, {disk, artist});
+    invalid = fixture(int_ids, true);
+    remove_id(invalid, artist);
+    invalid.push_back({99999, "unexpected"});
+    rejects(invalid, int_defaults, {disk, artist});
+    invalid = fixture(int_ids, true);
+    invalid.push_back(invalid.front());
+    rejects(invalid, int_defaults, {disk, artist});
+    invalid = fixture(int_ids, true);
+    invalid.push_back({99999, "unexpected"});
+    rejects(invalid, int_defaults, {disk, artist});
+    auto bad_bool = b; bad_bool.front().id = 99999;
+    rejects(bad_bool, bool_defaults, {});
+    auto bad_string = s; remove_id(bad_string, 32); // OAuth identity must not disappear
+    rejects(bad_string, string_defaults, {});
+    bad_string = s; bad_string.front().id = bad_string.back().id;
+    rejects(bad_string, string_defaults, {});
+    assert(!unique_ids(bad_string));
+    auto duplicate_defaults = int_defaults;
+    duplicate_defaults.push_back(duplicate_defaults.front());
+    rejects(fixture(int_ids, true), duplicate_defaults, {disk, artist});
+}
+
 int main() {
+    recent_profile_layout_cases();
     profile_seed_cases();
     profile_byte_compare_cases();
     ConfigList<Entry> cfg{{{10,"a"},{20,"b"},{30,"c"}},0};

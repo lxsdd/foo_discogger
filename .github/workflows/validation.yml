@@ -41,6 +41,8 @@ jobs:
         run: python3 scripts/qualify-component-package.py --selftest
       - name: Synthetic clean package extraction and SQLite profile regression
         run: python3 scripts/host-discogger-package.py --selftest
+      - name: Synthetic two-binary database upgrade regression
+        run: python3 scripts/host-discogger-upgrade.py --selftest
       - name: Validate 252 named HTML entities and malformed numeric guard
         run: python3 tests/html_entities_test.py
       - name: Compile and run portable Unicode numeric entity guard
@@ -145,7 +147,7 @@ jobs:
         run: |
           $tokens = $null
           $parseErrors = $null
-          foreach ($scriptFile in @('scripts/build-component-dll.ps1', 'scripts/normalize-native-bitmaps.ps1', 'tests/native-bitmap-resource-test.ps1', 'scripts/host-discogger-gui.ps1', 'scripts/private-readonly-acceptance.ps1', 'tests/private-readonly-acceptance-test.ps1')) {
+          foreach ($scriptFile in @('scripts/build-component-dll.ps1', 'scripts/build-discogger-predecessor.ps1', 'scripts/normalize-native-bitmaps.ps1', 'tests/native-bitmap-resource-test.ps1', 'scripts/host-discogger-gui.ps1', 'scripts/private-readonly-acceptance.ps1', 'tests/private-readonly-acceptance-test.ps1')) {
             $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) $scriptFile), [ref]$tokens, [ref]$parseErrors)
             if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
           }
@@ -257,6 +259,15 @@ jobs:
       - name: HARD GATE - local clean non-QA install-package readback (no artifacts)
         shell: pwsh
         run: python scripts/qualify-component-package.py
+
+      # Only build the pinned predecessor after the current clean archive passed.
+      # Reuse verified dependencies, retain current staged DLL hashes, no artifacts.
+      - name: Build exact 1.0.22.3 predecessor locally (no artifacts)
+        shell: pwsh
+        run: ./scripts/build-discogger-predecessor.ps1
+      - name: HARD GATE - actual clean predecessor-to-mod database upgrade (no artifacts)
+        shell: pwsh
+        run: python scripts/qualify-component-package.py --upgrade
 
   # Explicit manual dispatch only; no secrets for public PR/push builds.
   authorized-discogs-live:

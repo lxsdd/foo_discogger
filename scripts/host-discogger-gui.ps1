@@ -466,6 +466,32 @@ FILE "synthetic-side-b.wav" WAVE
     }
     Write-Host "DISCOGGER_INITIALIZATION_$Architecture=PASS"
     Write-Host ('DISCOGGER_INITIAL_WINDOWS='+([DiscoggerWindowTest]::List([uint32]$proc.Id) -join '|'))
+    # Run only in the secret-free QA host. The command restores the disposable
+    # profile before subsequent functional GUI cases, even on a failed assertion.
+    if(-not $AuthorizedLive){
+        $migrationProof=Join-Path $dir 'qa-native-profile-migration.txt'
+        if(Test-Path -LiteralPath $migrationProof){throw 'Stale native profile migration evidence.'}
+        $migrationCommand=Start-Process -FilePath $exe -WorkingDirectory $hostDir -ArgumentList '/command:"Discogger QA native profile migration"' -PassThru
+        if(-not $migrationCommand.WaitForExit(15000) -or $migrationCommand.ExitCode -ne 0){
+            throw 'Could not dispatch native profile migration QA.'
+        }
+        $migrationPassed=$false
+        for($n=0;$n -lt 80;$n++){
+            Start-Sleep -Milliseconds 250
+            $proc.Refresh()
+            if($proc.HasExited){throw 'Host exited during native profile migration QA.'}
+            if(Test-Path -LiteralPath $migrationProof -PathType Leaf){
+                $proof=Get-Content -LiteralPath $migrationProof -Raw
+                if($proof.Contains('DISCOGGER_NATIVE_PROFILE_MIGRATION_QA=PASS') -and
+                   $proof.Contains('NATIVE_CONFIG_LAYOUTS=4') -and $proof.Contains('NATIVE_REJECTIONS=4') -and
+                   $proof.Contains('TAG_MAPPINGS_UNCHANGED=PASS') -and $proof.Contains('SYNTHETIC_PROFILE_RESTORED=PASS')){
+                    $migrationPassed=$true;break
+                }
+            }
+        }
+        if(-not $migrationPassed){throw 'Missing successful native profile migration evidence.'}
+        Write-Host "DISCOGGER_NATIVE_PROFILE_MIGRATION_$Architecture=PASS"
+    }
     $window=[IntPtr]::Zero
     $chosenContextRoute=''
     foreach($name in @('Tagging/Discogger/Write tags...','Discogger/Write tags...','Write tags...')){
