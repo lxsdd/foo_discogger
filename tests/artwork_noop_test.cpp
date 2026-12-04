@@ -254,7 +254,64 @@ void artwork_batch_plan_cases() {
     assert(!duplicate_media.protect_physical("file://C:/MUSIC/A.FLAC"));
     assert(duplicate_media.phase()==phase::rejected);
 }
+
+void artwork_native_plan_cases() {
+    using namespace discogger_write_safety;
+    using admission = artwork_plan_admission;
+    using phase = artwork_plan_phase;
+    for (int mode = 0; mode < 13; ++mode) {
+        std::map<std::string,std::string> ids = {{"C:/media.bin","media"}, {"C:/alias.bin","media"},
+            {"C:/cover.jpg","cover"}, {"C:/cover-alias.jpg","cover"}, {"C:/new.jpg",""}};
+        bool fail_lookup=false;
+        auto identity=[&](const char* path) {
+            if (fail_lookup) throw std::runtime_error("identity unavailable");
+            return ids.at(path);
+        };
+        artwork_journal journal;
+        artwork_batch_plan plan(journal, identity);
+        int writers=0,refreshes=0;
+        auto action=[&](){++writers;return true;};
+        if (mode == 12) {
+            ids["C:/media.bin"]="";
+            assert(!plan.protect_physical("C:/media.bin"));
+        } else {
+            assert(plan.protect_physical("C:/media.bin"));
+            if (mode == 1) assert(!plan.protect_physical("C:/alias.bin"));
+            else if (mode == 2) assert(plan.stage("C:/alias.bin","","A",true,0,action)==admission::rejected);
+            else {
+                assert(plan.stage("C:/cover.jpg","","A",true,0,action)==admission::added);
+                if (mode == 3) assert(plan.stage("C:/cover-alias.jpg","","A",true,1,action)==admission::rejected);
+                if (mode == 4) ids["C:/media.bin"]="replacement";
+                if (mode == 5) ids["C:/cover.jpg"]="replacement";
+                if (mode == 6) {
+                    assert(plan.stage("C:/new.jpg","","A",true,1,action)==admission::added);
+                    ids["C:/new.jpg"]="created";
+                }
+                if (mode == 7) ids["C:/cover.jpg"]="";
+                if (mode == 8) fail_lookup=true;
+                if (mode == 9) {
+                    ids["C:/cover.jpg"]="replacement";
+                    bool rejected=false;
+                    try { plan.stage("C:/cover.jpg","","A",true,1,action); }
+                    catch(const std::runtime_error&){rejected=true;}
+                    assert(rejected && plan.phase()==phase::rejected);
+                }
+                if (mode == 10) assert(plan.stage("C:/media.bin","front","A",true,1,action)==admission::added);
+                if (mode == 11) assert(plan.stage("C:/cover.jpg","","A",true,1,action)==admission::duplicate);
+            }
+        }
+        bool denied=false;
+        try { plan.execute([](){},[&](std::size_t){++refreshes;}); }
+        catch(const std::exception&){denied=true;}
+        const bool valid=mode==0||mode==10||mode==11;
+        assert(denied!=valid);
+        if (!valid) assert(writers==0&&refreshes==0&&journal.plan_dispatched()==0);
+        else assert(writers==(mode==10?2:1)&&refreshes==(mode==0?1:2));
+    }
+}
+
 int main() {
+    artwork_native_plan_cases();
     artwork_batch_plan_cases();
     destination_claim_cases();
     receipt_cases();

@@ -975,14 +975,15 @@ FILE "synthetic-side-b.wav" WAVE
             # C++ text-mode output is CRLF on Windows; compare logical lines,
             # not a hard-coded LF byte sequence.
             $proof=@(Get-Content -LiteralPath $sidecarMarker)
-            if($proof.Count -eq 7 -and
+            if($proof.Count -eq 8 -and
                $proof[0] -ceq 'NOOP=PASS' -and
                $proof[1] -ceq 'REPLACE=PASS' -and
                $proof[2] -ceq 'EMPTY=DENIED' -and
                $proof[3] -ceq 'RECEIPTS=PASS' -and
                $proof[4] -ceq 'DESTINATION_CONFLICT=DENIED' -and
                $proof[5] -ceq 'BATCH_PLAN_ZERO_WRITES=PASS' -and
-               $proof[6] -ceq 'BATCH_PLAN_NOOP=PASS'){
+               $proof[6] -ceq 'BATCH_PLAN_NOOP=PASS' -and
+               $proof[7] -cmatch '^NATIVE_IDENTITIES=PASS checks=([1-9][0-9]+)$'){
                 $sidecarPassed=$true;break
             }
             throw 'Malformed runner-local sidecar success marker.'
@@ -992,6 +993,7 @@ FILE "synthetic-side-b.wav" WAVE
     }
     if(-not $sidecarPassed){throw 'Native sidecar artwork safety evidence missing.'}
     Write-Host "DISCOGGER_SIDECAR_ARTWORK_WRITE_NOOP_$Architecture=PASS"
+    Write-Host ("DISCOGGER_NATIVE_ARTWORK_IDENTITIES_${Architecture}=PASS " + $proof[7])
 
     # Exercise production embedded artwork on the disposable FLAC only.
     $embeddedError=Join-Path $dir 'qa-embedded-error.txt'

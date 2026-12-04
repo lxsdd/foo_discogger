@@ -158,13 +158,27 @@ class artwork_batch_plan {
     std::set<std::string> physical_;
     std::map<std::pair<std::string, std::string>, std::size_t> destinations_;
     std::vector<operation> operations_;
+    std::function<std::string(const char*)> identity_;
+    std::map<std::string, std::string> physical_identities_, sidecar_identities_;
+    std::map<std::string, std::string> identity_snapshots_;
     artwork_plan_phase phase_ = artwork_plan_phase::building;
+    std::string capture_identity(const char* path) {
+        if (!identity_) return {};
+        auto id = identity_(path);
+        const auto previous = identity_snapshots_.find(path);
+        if (previous != identity_snapshots_.end() && previous->second != id)
+            throw std::runtime_error("Artwork file identity changed while planning; no writer authorized.");
+        identity_snapshots_.emplace(path, id);
+        return id;
+    }
     artwork_plan_admission reject() noexcept {
         if (phase_ == artwork_plan_phase::building) phase_ = artwork_plan_phase::rejected;
         return artwork_plan_admission::rejected;
     }
 public:
-    explicit artwork_batch_plan(artwork_journal& journal) : journal_(journal) {}
+    explicit artwork_batch_plan(artwork_journal& journal,
+        std::function<std::string(const char*)> identity = {})
+        : journal_(journal), identity_(std::move(identity)) {}
     artwork_batch_plan(const artwork_batch_plan&) = delete;
     artwork_batch_plan& operator=(const artwork_batch_plan&) = delete;
     bool protect_physical(const char* path) {
@@ -174,6 +188,10 @@ public:
         try {
             const auto key = artwork_plan_path_key(path);
             if (key.empty() || !physical_.insert(key).second) { reject(); return false; }
+            if (identity_) {
+                const auto id = capture_identity(path);
+                if (id.empty() || !physical_identities_.emplace(id, key).second) { reject(); return false; }
+            }
             return true;
         } catch (...) { reject(); throw; }
     }
@@ -186,6 +204,19 @@ public:
         if (key.empty() || !source || !*source || !action) return reject();
         const bool media = physical_.find(key) != physical_.end();
         if ((slot.empty() && media) || (!slot.empty() && !media)) return reject();
+        if (identity_) {
+            const auto id = capture_identity(path);
+            const auto physical = physical_identities_.find(id);
+            if (!slot.empty() && (id.empty() || physical == physical_identities_.end() || physical->second != key))
+                return reject();
+            if (slot.empty() && !id.empty()) {
+                if (physical != physical_identities_.end()) return reject();
+                const auto previous = sidecar_identities_.emplace(id, key);
+                // Distinct hard-link entries may diverge on SDK replacement.
+                // Reject aliases instead of claiming a deduplicated write.
+                if (!previous.second && previous.first->second != key) return reject();
+            }
+        }
         const auto destination = std::make_pair(key, slot);
         const auto found = destinations_.find(destination);
         if (found != destinations_.end()) {
@@ -210,6 +241,14 @@ public:
         journal_.note_plan_sealed();
         try {
             check_abort();
+            // Validate every captured path/alias before dispatching even the
+            // first action. This catches pre-dispatch replacement, deletion
+            // and newly created destinations. It is not a writer-wide lock.
+            if (identity_) for (const auto& snapshot : identity_snapshots_) {
+                check_abort();
+                if (identity_(snapshot.first.c_str()) != snapshot.second)
+                    throw std::runtime_error("Artwork file identity changed after planning. No artwork writer started.");
+            }
             for (auto& op : operations_) {
                 check_abort();
                 journal_.note_plan_dispatched();

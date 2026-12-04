@@ -1,6 +1,7 @@
 // RUNNER-ONLY QA. Built ONLY when MSVC CL sets DISCOGGER_RUNNER_MEDIA_QA.
 // Never present in any ordinary user build or distributed DLL.
 #include "file_info_manager.h"
+#include "native-artwork-identity-fixture.h"
 #include "discogger_async_write_lease.h"
 #include "SDK/menu.h"
 #include "SDK/input.h"
@@ -875,7 +876,7 @@ void run_disposable_sidecar_artwork_qa() {
         throw std::runtime_error("Conflicting destination was not safely denied.");
     qa_sidecar_artwork_stage = "batch-plan-conflict";
     discogger_write_safety::artwork_journal planned_journal;
-    discogger_write_safety::artwork_batch_plan planned(planned_journal);
+    discogger_write_safety::artwork_batch_plan planned(planned_journal, discogger_write_safety::make_artwork_native_identity_reader());
     using admission = discogger_write_safety::artwork_plan_admission;
     int dispatched = 0;
     const auto alternate = host_path;
@@ -892,7 +893,7 @@ void run_disposable_sidecar_artwork_qa() {
         throw std::runtime_error("Native rejected artwork plan started a physical writer.");
     qa_sidecar_artwork_stage = "batch-plan-noop";
     discogger_write_safety::artwork_journal noop_journal;
-    discogger_write_safety::artwork_batch_plan noop_plan(noop_journal);
+    discogger_write_safety::artwork_batch_plan noop_plan(noop_journal, discogger_write_safety::make_artwork_native_identity_reader());
     int noop_writers = 0;
     auto noop_action = [&]() { ++noop_writers; g_discogs->write_image(replacement_buffer, host_path, abort, &noop_journal); return true; };
     if (noop_plan.stage(host_path.get_ptr(), {}, "synthetic-B", true, 0, noop_action) != admission::added ||
@@ -904,10 +905,19 @@ void run_disposable_sidecar_artwork_qa() {
         noop_journal.entries()[0].state != receipt_state::unchanged || bytes() != replacement ||
         std::filesystem::last_write_time(sidecar) != replacement_time)
         throw std::runtime_error("Native unique no-op plan evidence differs.");
+    qa_sidecar_artwork_stage = "native-identities";
+    const auto identity_checks = discogger_native_identity_qa::run(folder / "native-artwork-identities",
+        [&](const std::filesystem::path& path, const std::string& bytes) {
+            MemoryBlock data; data.set_size(bytes.size());
+            std::memcpy(data.get_ptr(), bytes.data(), bytes.size());
+            const auto utf8 = path.u8string();
+            g_discogs->write_image(data, pfc::string8(utf8.c_str()), abort);
+        });
     qa_sidecar_artwork_stage = "evidence";
     std::ofstream out(marker);
     if (!out) throw std::runtime_error("Cannot record sidecar artwork QA.");
     out << "NOOP=PASS\nREPLACE=PASS\nEMPTY=DENIED\nRECEIPTS=PASS\nDESTINATION_CONFLICT=DENIED\nBATCH_PLAN_ZERO_WRITES=PASS\nBATCH_PLAN_NOOP=PASS\n";
+    out << "NATIVE_IDENTITIES=PASS checks=" << identity_checks << "\n";
     out.flush();
     if (!out) throw std::runtime_error("Cannot flush sidecar artwork QA.");
 }
@@ -1075,7 +1085,7 @@ void run_disposable_embedded_artwork_qa() {
         throw std::runtime_error("Native embedded receipt classification mismatch.");
     qa_embedded_artwork_stage = "embedded-plan-conflict";
     discogger_write_safety::artwork_journal slot_journal;
-    discogger_write_safety::artwork_batch_plan slot_plan(slot_journal);
+    discogger_write_safety::artwork_batch_plan slot_plan(slot_journal, discogger_write_safety::make_artwork_native_identity_reader());
     using admission = discogger_write_safety::artwork_plan_admission;
     const auto back_slot = artwork_plan_slot(album_art_ids::cover_back);
     int slot_writers = 0;

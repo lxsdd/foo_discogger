@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "discogger_artwork_identity.h"
 #include <unordered_set>
 #include <functional>
 #include <set>
@@ -528,7 +529,8 @@ void download_art_task::safe_run(threaded_process_status& p_status, abort_callba
     const auto& config = request.config;
     const auto& selection = request.selection;
     std::map<pfc::string8, MemoryBlock> done_fetches;
-    discogger_write_safety::artwork_batch_plan plan(m_artwork_journal);
+    discogger_write_safety::artwork_batch_plan plan(m_artwork_journal,
+        discogger_write_safety::make_artwork_native_identity_reader());
     // The direct and chained artwork paths require the same physical target gate.
     discogger_require_physical_targets(items);
         for (size_t index = 0; index < items.get_count(); ++index) {
@@ -692,7 +694,8 @@ void download_art_paths_task::safe_run(threaded_process_status& p_status, abort_
     const auto& config = request.config;
     const auto& selection = request.selection;
     std::map<pfc::string8, MemoryBlock> done_fetches;
-    discogger_write_safety::artwork_batch_plan plan(m_artwork_journal);
+    discogger_write_safety::artwork_batch_plan plan(m_artwork_journal,
+        discogger_write_safety::make_artwork_native_identity_reader());
     if (!m_to_path_only) {
         if (!m_write_lease) {
             throw locked_task_exception("Another Discogger physical tag/artwork write is still active.");

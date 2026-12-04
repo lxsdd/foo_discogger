@@ -3783,3 +3783,19 @@ assert "vembeded_guids" not in artwork_impl
 assert all(marker in (root / "scripts/host-discogger-gui.ps1").read_text(encoding="utf-8-sig")
            for marker in ("BATCH_PLAN_ZERO_WRITES=PASS", "BATCH_PLAN_NOOP=PASS", "EMBEDDED_PLAN_ZERO_WRITES=PASS"))
 print("PASS: complete frozen artwork planning, cross-pass destination and slot claims, single dispatch.")
+
+# Native file identities supplement the lexical artwork plan in BOTH writers.
+# Runtime proof lives in native-artwork-identity-fixture.h (MSVC and original host).
+identity_header = (root / 'discogger_artwork_identity.h').read_text(encoding='utf-8-sig')
+identity_fixture = (root / 'tests/native-artwork-identity-fixture.h').read_text(encoding='utf-8-sig')
+assert artwork_tasks.count('discogger_write_safety::make_artwork_native_identity_reader()') == 2
+assert 'GetFileInformationByHandleEx' in identity_header and 'FILE_READ_ATTRIBUTES' in identity_header
+assert 'FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE' in identity_header
+assert 'OPEN_EXISTING' in identity_header and 'MB_ERR_INVALID_CHARS' in identity_header
+assert 'physical_identities_' in (root / 'discogger_artwork_noop.h').read_text(encoding='utf-8-sig')
+assert 'identity_snapshots_' in (root / 'discogger_artwork_noop.h').read_text(encoding='utf-8-sig')
+assert 'CreateHardLinkW' in identity_fixture and 'mklink /J' in identity_fixture
+assert 'discogger_native_identity_qa::run(' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+assert "'artwork_identity_native_test.cpp'" in (root / 'scripts/run-msvc-unit-tests.ps1').read_text(encoding='utf-8-sig')
+assert 'DISCOGGER_NATIVE_ARTWORK_IDENTITIES_${Architecture}=PASS' in (root / 'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
+print('PASS: native existing-file identities, pre-dispatch validation and shared real Windows/original-host regression fixtures wired.')
