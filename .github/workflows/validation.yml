@@ -39,6 +39,8 @@ jobs:
         run: python3 tests/source_contracts.py
       - name: Synthetic install-package validation and rejection tests
         run: python3 scripts/qualify-component-package.py --selftest
+      - name: Synthetic clean package extraction and SQLite profile regression
+        run: python3 scripts/host-discogger-package.py --selftest
       - name: Validate 252 named HTML entities and malformed numeric guard
         run: python3 tests/html_entities_test.py
       - name: Compile and run portable Unicode numeric entity guard

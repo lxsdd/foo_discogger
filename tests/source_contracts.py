@@ -3621,3 +3621,12 @@ assert 'DB_MEMBER = "foo_discogger.dll.db"' in package_qualifier
 assert "validate_database(root / DB_MEMBER)" in package_qualifier
 assert "archive.read(DB_MEMBER) == seed" in package_qualifier
 print("PASS: original configuration initialization preflights the database without overwriting existing profiles; install-package contains the validated seed.")
+
+# Package host tests consume actual clean archive bytes while the archive exists.
+package_host = (root / "scripts/host-discogger-package.py").read_text(encoding="utf-8")
+assert "python3 scripts/host-discogger-package.py --selftest" in validation
+assert package_qualifier.index("results = qualify(resources, component, manifest, sha, Path(scratch))") < package_qualifier.index('str(root / "scripts/host-discogger-package.py")') < package_qualifier.index("print(json.dumps(results, sort_keys=True))")
+assert 'data = unpack(package, archive_hash, dll_hash, db_hash)' in package_host
+assert 'credit_rows(profile) == custom_rows' in package_host
+assert 'expect_error=True' in package_host and 'profile.read_bytes() == damaged' in package_host
+print("PASS: clean package-native profile acceptance wired before temporary archive cleanup.")

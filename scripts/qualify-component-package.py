@@ -215,8 +215,15 @@ def main():
         for member in MEMBERS[1:]:
             (resources / member).write_bytes(subprocess.check_output(["git", "show", f"{sha}:{member}"], cwd=root))
         results = qualify(resources, component, manifest, sha, Path(scratch))
+        # Test the clean DLL and SQLite sidecar extracted from each actual archive,
+        # before temporary package cleanup. No QA DLL or independently seeded DB.
+        for record in results:
+            subprocess.run([sys.executable, str(root / "scripts/host-discogger-package.py"),
+                            record["architecture"], str(Path(scratch) / record["file"]),
+                            record["package_sha256"], record["dll_sha256"], record["database_sha256"]],
+                           check=True, timeout=600)
     print(json.dumps(results, sort_keys=True))
-    print("PASS: local archive layout and clean DLL readback; test packages removed, no distribution")
+    print("PASS: local archive layout, clean DLL readback and native package profile checks; test packages removed, no distribution")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,340 @@
+"""Runner-local clean package startup/restart qualification, no user profiles or uploads."""
+from contextlib import closing
+import ctypes
+import struct
+import hashlib
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+MEMBERS = ("foo_discogger.dll", "foo_discogs_help.html", "titleformat_help.css", "foo_discogger.dll.db")
+DB = MEMBERS[-1]
+INSTALLERS = {
+    "Win32": ("849bc4424326da81049746e9a2255a3a707e56b76cc69ed11714ed23c69ece52", "user-components"),
+    "x64": ("72fe15a88b085ee4e49d68114e2bb9655000c2e0fdf40dc128bbef8bcaf3600", "user-components-x64"),
+}
+SENTINEL = ("Discogger synthetic restart credit", None, "runner only", "%artist%")
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def unpack(path, expected_archive, expected_dll, expected_db):
+    require(digest(path.read_bytes()) == expected_archive, "package hash mismatch")
+    with zipfile.ZipFile(path) as archive:
+        require(archive.namelist() == list(MEMBERS) and archive.testzip() is None, "invalid package inventory")
+        data = {name: archive.read(name) for name in MEMBERS}
+    require(all(data.values()), "empty package member")
+    require(digest(data[MEMBERS[0]]) == expected_dll and digest(data[DB]) == expected_db,
+            "package member hash mismatch")
+    return data
+
+
+def materialize(folder, data):
+    folder.mkdir(parents=True, exist_ok=False)
+    for name in MEMBERS:
+        with (folder / name).open("xb") as stream:
+            stream.write(data[name])
+        require((folder / name).read_bytes() == data[name], "package extraction readback mismatch")
+
+
+def credit_rows(path):
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        require(db.execute("PRAGMA quick_check").fetchall() == [("ok",)], "profile SQLite integrity failure")
+        return db.execute('SELECT id,name,tagtype,"desc",titleformat FROM def_credit ORDER BY id').fetchall()
+
+
+def add_credit(path):
+    with closing(sqlite3.connect(path)) as db:
+        db.execute('INSERT INTO def_credit(name,tagtype,"desc",titleformat) VALUES(?,?,?,?)', SENTINEL)
+        db.commit()
+    rows = credit_rows(path)
+    require(sum(tuple(row[1:]) == SENTINEL for row in rows) == 1, "synthetic credit was not persisted")
+    return rows
+
+
+def pe_machine(path):
+    with path.open("rb") as stream:
+        header = stream.read(64)
+        require(len(header) == 64 and header[:2] == b"MZ", "invalid host DOS header")
+        offset = struct.unpack_from("<I", header, 60)[0]
+        require(64 <= offset <= path.stat().st_size - 6, "invalid host PE offset")
+        stream.seek(offset)
+        pe = stream.read(6)
+        require(pe[:4] == b"PE\0\0", "invalid host PE header")
+        return struct.unpack_from("<H", pe, 4)[0]
+
+
+def ps(command):
+    return subprocess.check_output(["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+        "$ErrorActionPreference='Stop'; " + command], text=True, timeout=20).strip().splitlines()
+
+
+def no_host():
+    require(not ps("Get-Process -Name foobar2000 -ErrorAction SilentlyContinue | ForEach-Object {$_.Id}"),
+            "unrelated or surviving foobar2000 process")
+
+
+def windows(pid):
+    from ctypes import wintypes as w
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    callback_type = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    user32.EnumWindows.argtypes = [callback_type, w.LPARAM]
+    user32.EnumWindows.restype = w.BOOL
+    user32.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
+    user32.IsWindowVisible.argtypes = [w.HWND]
+    user32.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
+    result = []
+    @callback_type
+    def collect(hwnd, _):
+        owner = w.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(hwnd):
+            title = ctypes.create_unicode_buffer(1024)
+            user32.GetWindowTextW(hwnd, title, len(title))
+            if title.value:
+                result.append((hwnd, title.value))
+        return True
+    require(user32.EnumWindows(collect, 0), "native window enumeration failed")
+    return result
+
+
+def close_window(hwnd):
+    from ctypes import wintypes as w
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+    user32.PostMessageW.restype = w.BOOL
+    require(user32.PostMessageW(hwnd, 0x0010, 0, 0), "could not close isolated host dialog")
+
+
+def responsive(hwnd):
+    from ctypes import wintypes as w
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    result = ctypes.c_size_t()
+    user32.SendMessageTimeoutW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT, ctypes.POINTER(ctypes.c_size_t)]
+    user32.SendMessageTimeoutW.restype = w.LPARAM
+    return bool(user32.SendMessageTimeoutW(hwnd, 0, 0, 0, 2, 3000, ctypes.byref(result)))
+
+
+def start_and_check(exe, folders, databases, expected_dll, expect_error=False):
+    no_host()
+    proc = subprocess.Popen([str(exe)], cwd=exe.parent)
+    try:
+        deadline = time.monotonic() + 50
+        installed = []
+        while time.monotonic() < deadline:
+            require(proc.poll() is None, "native host exited during startup")
+            visible = windows(proc.pid)
+            require(not any("foobar2000 has crashed" in title.lower() for _, title in visible), "native host crash dialog")
+            errors = [h for h, title in visible if title == "foo_discogger initialization"]
+            require(len(errors) <= 1, "ambiguous initialization dialog")
+            if errors:
+                require(expect_error, "unexpected Discogger initialization error")
+                close_window(errors[0])
+                break
+            if not expect_error:
+                for h, title in visible:
+                    if title == "Quick Appearance Setup":
+                        close_window(h)
+                installed = [p for p in databases if p.is_file()]
+                main = [h for h, title in visible if "foobar2000" in title.lower() and "has crashed" not in title.lower()]
+                if len(installed) == 1 and any(responsive(h) for h in main):
+                    # Wait for the initquit callback and any modal error to settle.
+                    time.sleep(2)
+                    titles = [t for _, t in windows(proc.pid)]
+                    require(proc.poll() is None and not any(t == "foo_discogger initialization" or "foobar2000 has crashed" in t.lower() for t in titles),
+                            "host initialization failed after database creation")
+                    require("Quick Appearance Setup" not in titles, "appearance setup still blocks native host")
+                    break
+            time.sleep(0.25)
+        else:
+            raise RuntimeError("expected native startup state not observed")
+        modules = ps(f"(Get-Process -Id {proc.pid}).Modules | Where-Object {{$_.ModuleName -ieq 'foo_discogger.dll'}} | ForEach-Object {{$_.FileName}}")
+        require(len(modules) == 1, "missing or duplicate loaded Discogger DLL")
+        module = Path(modules[0]).resolve()
+        allowed_modules = [(p / MEMBERS[0]).resolve() for p in folders]
+        require(module in allowed_modules, "host loaded DLL outside extracted package")
+        require(digest(module.read_bytes()) == expected_dll, "loaded package DLL hash mismatch")
+        if not expect_error:
+            require(len(installed) == 1, "ambiguous portable profile database")
+            require(installed[0] == databases[allowed_modules.index(module)], "DLL and profile database layouts differ")
+        subprocess.run([str(exe), "/exit"], cwd=exe.parent, check=True, timeout=20)
+        require(proc.wait(timeout=25) == 0, "native host did not shut down cleanly")
+        no_host()
+        return installed[0] if installed else None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+
+
+def exercise_profile(exe, folders, databases, data, dll_hash, start=start_and_check):
+    with tempfile.TemporaryDirectory(dir=exe.parent.parent) as fixture:
+        source = Path(fixture) / DB
+        source.write_bytes(data[DB])
+        original_rows = credit_rows(source)
+    profile = start(exe, folders, databases, dll_hash)
+    require(credit_rows(profile) == original_rows, "first-start credit definitions differ from package")
+    custom_rows = add_credit(profile)
+    # A reinstall/restart must not need the bundled seed when a valid profile exists.
+    for folder in folders:
+        (folder / DB).unlink()
+    require(start(exe, folders, databases, dll_hash) == profile, "profile location changed")
+    require(credit_rows(profile) == custom_rows, "existing credit definitions lost on restart")
+    for folder in folders:
+        (folder / DB).write_bytes(data[DB])
+    # Simulate a missing database after a previous successful config initialization.
+    # Only the disposable fixture is removed; this does not restore lost user data.
+    profile.unlink()
+    require(start(exe, folders, databases, dll_hash) == profile, "database recovery failed")
+    require(credit_rows(profile) == original_rows, "recovered database differs from package seed")
+    # Corrupt profile must be refused and left untouched, not silently replaced.
+    damaged = b"synthetic invalid database"
+    profile.write_bytes(damaged)
+    start(exe, folders, databases, dll_hash, expect_error=True)
+    require(profile.read_bytes() == damaged, "damaged existing database overwritten")
+    for folder in folders:
+        require(all((folder / n).read_bytes() == data[n] for n in MEMBERS), "extracted package member changed")
+
+
+def qualify_host(arch, package, archive_hash, dll_hash, db_hash):
+    require(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true", "Windows runner only")
+    require(not any(os.environ.get(key) for key in ("DISCOGS_OAUTH_ACCESS_TOKEN", "DISCOGS_OAUTH_TOKEN_SECRET", "DISCOGGER_QA_MEDIA_DIR")),
+            "clean package host must not inherit live or QA state")
+    runner = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    require(package.resolve(strict=True).is_relative_to(runner), "package outside runner temporary directory")
+    data = unpack(package, archive_hash, dll_hash, db_hash)
+    installer_hash, component_dir = INSTALLERS[arch]
+    installer = runner / "foobar2000-verified-installer-v1" / f"{arch}-2.26.1-{installer_hash}.exe"
+    require(installer.is_file() and digest(installer.read_bytes()) == installer_hash, "pinned host installer unavailable or changed")
+    no_host()
+    with tempfile.TemporaryDirectory(prefix="discogger-clean-package-host-", dir=runner) as temp:
+        host = Path(temp) / "host"
+        subprocess.run([str(installer), "/S", f"/D={host}"], check=True, timeout=60)
+        exe = host / "foobar2000.exe"
+        require(exe.is_file(), "official host executable missing")
+        require(pe_machine(exe) == (0x14C if arch == "Win32" else 0x8664), "wrong native host architecture")
+        (host / "portable_mode_enabled").touch(exist_ok=True)
+        roots = (host, host / "profile")
+        folders = [p / component_dir / "foo_discogger" for p in roots]
+        databases = [p / "configuration" / DB for p in roots]
+        for p in databases:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            require(not p.exists(), "fresh host already contains Discogger database")
+        for folder in folders:
+            materialize(folder, data)
+        exercise_profile(exe, folders, databases, data, dll_hash)
+    print(f"DISCOGGER_CLEAN_PACKAGE_PROFILE_{arch}=PASS first_start restart_preservation missing_db_recovery corrupt_db_refusal")
+
+
+def selftest():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        db = root / DB
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute('CREATE TABLE def_credit(id INTEGER PRIMARY KEY, name TEXT, tagtype TEXT, "desc" TEXT, titleformat TEXT)')
+            conn.execute("INSERT INTO def_credit VALUES(1,'seed',NULL,NULL,'x')")
+            conn.commit()
+        original = credit_rows(db)
+        data = {name: (db.read_bytes() if name == DB else name.encode()) for name in MEMBERS}
+        package = root / "fixture.fb2k-component"
+        def write_archive(entries):
+            with zipfile.ZipFile(package, "w") as archive:
+                for name, value in entries:
+                    archive.writestr(name, value)
+        write_archive(data.items())
+        expected = (digest(package.read_bytes()), digest(data[MEMBERS[0]]), digest(data[DB]))
+        assert unpack(package, *expected) == data
+        materialize(root / "extracted", data)
+        assert all((root / "extracted" / n).read_bytes() == data[n] for n in MEMBERS)
+        def rejects(args):
+            try:
+                unpack(package, *args)
+            except RuntimeError:
+                return
+            raise AssertionError("unsafe archive accepted")
+        for i in range(3):
+            bad = list(expected)
+            bad[i] = "0" * 64
+            rejects(bad)
+        for entries in (list(data.items())[:-1], list(data.items()) + [("../unexpected", b"x")],
+                        [(n, b"" if n == DB else b) for n, b in data.items()]):
+            write_archive(entries)
+            rejects((digest(package.read_bytes()), *expected[1:]))
+        pe = root / "host.exe"
+        image = bytearray(512)
+        image[:2] = b"MZ"
+        struct.pack_into("<I", image, 60, 128)
+        image[128:132] = b"PE\0\0"
+        struct.pack_into("<H", image, 132, 0x8664)
+        pe.write_bytes(image)
+        assert pe_machine(pe) == 0x8664
+        image[128] = 0
+        pe.write_bytes(image)
+        try:
+            pe_machine(pe)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("corrupt host PE accepted")
+        custom = add_credit(db)
+        assert custom != original and credit_rows(db) == custom
+        assert credit_rows(root / "extracted" / DB) == original
+        # Exercise the actual sequence on SQLite files with a fake host boundary.
+        # This is not a Windows or foobar2000 execution.
+        def fixture_cycle(label, overwrite=False, repair_corrupt=False):
+            cycle = root / label
+            host = cycle / "host"
+            host.mkdir(parents=True)
+            folders = [host / "user-components" / "foo_discogger"]
+            databases = [host / "configuration" / DB]
+            databases[0].parent.mkdir()
+            materialize(folders[0], data)
+            observed = []
+            def fake_start(exe, dirs, dbs, dll_hash, expect_error=False):
+                assert exe == host / "foobar2000.exe" and dirs == folders and dbs == databases
+                assert dll_hash == expected[1]
+                destination, source = dbs[0], dirs[0] / DB
+                observed.append((destination.exists(), source.exists(), expect_error))
+                if expect_error:
+                    assert destination.read_bytes() == b"synthetic invalid database"
+                    if repair_corrupt:
+                        destination.write_bytes(source.read_bytes())
+                    return None
+                if not destination.exists():
+                    destination.write_bytes(source.read_bytes())
+                elif overwrite:
+                    destination.write_bytes(data[DB])
+                return destination
+            exercise_profile(host / "foobar2000.exe", folders, databases, data, expected[1], start=fake_start)
+            assert observed == [(False, True, False), (True, False, False),
+                                (False, True, False), (True, True, True)]
+        fixture_cycle("positive-cycle")
+        for name, changes in (("reset-profile", {"overwrite": True}),
+                              ("replace-damaged", {"repair_corrupt": True})):
+            try:
+                fixture_cycle(name, **changes)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("unsafe profile behavior passed")
+    print("PASS: exact archive extraction, hash/inventory rejection, SQLite preservation and synthetic startup sequence/mutation checks")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--selftest"]:
+        selftest()
+    else:
+        require(len(sys.argv) == 6 and sys.argv[1] in INSTALLERS, "expected architecture, package, archive/DLL/database hashes")
+        qualify_host(sys.argv[1], Path(sys.argv[2]), *sys.argv[3:])
