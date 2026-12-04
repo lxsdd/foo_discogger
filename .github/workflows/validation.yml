@@ -144,6 +144,9 @@ jobs:
             $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) $scriptFile), [ref]$tokens, [ref]$parseErrors)
             if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
           }
+      - name: Test mod version and component identity rejection policy
+        shell: pwsh
+        run: ./scripts/verify-component-identity.ps1 -SelfTest
       - name: Test legacy resource image formats and fail-closed conversion
         shell: pwsh
         run: ./tests/native-bitmap-resource-test.ps1

@@ -13,11 +13,13 @@ COMPONENT_NAME_HC,
 // component version
 FOO_DISCOGGER_VERSION,
 "A foobar 2000 plugin to access Discogs database (https://www.discogs.com)\n\n"
-"Author: dayuyu\n"
+"Original author: dayuyu\n"
+"Unofficial community mod by lxsdd; provided as-is, no support commitment.\n"
 "Version: "FOO_DISCOGGER_VERSION"\n"
 "Compiled: "__DATE__ "\n"
 "fb2k SDK: "PLUGIN_FB2K_SDK"\n"
-"Website: https://github.com/ghDaYuYu/foo_discogger\n"
+"Mod source: https://github.com/lxsdd/foo_discogger\n"
+"Original project: https://github.com/ghDaYuYu/foo_discogger\n"
 "\nfoo_discogger is a fork of foo_discogs v2.23 repository by zoomorph (https://bitbucket.org/zoomorph/foo_discogs)\n\n"
 "Acknowledgements:\n"
 "Thanks to Michael Pujos (aka bubbleguuum) for starting the foo_discogs project (up to version 1.32) and "

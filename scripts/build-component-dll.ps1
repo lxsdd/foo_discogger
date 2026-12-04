@@ -173,6 +173,7 @@ foreach ($platform in $Platforms) {
         $dll = Join-Path $libDir 'foo_discogger.dll'
         [UInt16] $arch = if ($platform -eq 'Win32') { 0x14C } else { 0x8664 }
         Assert-DllMachine $dll $arch
+        & (Join-Path $PSScriptRoot 'verify-component-identity.ps1') -ComponentDll $dll -VersionHeader (Join-Path $component 'version.h')
         $hash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($CleanNonQa) {
             if ($hash -eq $previousQaHash) {

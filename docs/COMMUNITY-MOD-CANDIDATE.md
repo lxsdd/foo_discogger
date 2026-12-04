@@ -11,3 +11,7 @@ The existing clean non-QA rebuild and both original-host load gates precede runn
 ## Release boundaries
 
 The protected live OAuth/native GUI milestone is separate and must pin the exact tested source and its CI. Private delivery is a separate authorized route; the public workflow remains zero-artifact. A complete candidate still requires legal provenance, unambiguous inofficial mod branding/version, update and configuration acceptance, full live and synthetic functional gates, and qualified private delivery. No release, tag, public package or support commitment.
+
+## Candidate identity
+
+The proposed development version is 1.0.22.4 (previous local version 1.0.22.3). The About description and Windows file description identify it as an unofficial community mod and refer to this repository, retaining the original author and historical project link. The DLL basename, component registration name, original company/copyright resource fields and configuration GUIDs are not changed. The native build gate checks Windows file/product version metadata, unchanged identity and credits, and the compiled About markers in each QA and clean DLL. This does not establish upgrade/migration acceptance; no public version or download is announced.

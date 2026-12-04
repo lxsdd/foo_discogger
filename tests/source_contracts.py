@@ -3587,3 +3587,23 @@ assert "run: python scripts/qualify-component-package.py" in validation
 assert "clean_nonqa=[bool]$CleanNonQa" in clean_build
 assert "upload-artifact" not in validation
 print("PASS: local package qualification follows both clean host gates; no uploads.")
+
+# Community mod identity: retain component registration and existing DLL name;
+# verify the actual PE resource and About text in every native build.
+identity_main = (root / "main.cpp").read_text(encoding="utf-8-sig")
+identity_header = (root / "version.h").read_text(encoding="utf-8-sig")
+identity_rc = (root / "foo_discogger_ver.rc").read_text(encoding="utf-8-sig")
+assert identity_main.count("DECLARE_COMPONENT_VERSION(") == 1
+assert 'VALIDATE_COMPONENT_FILENAME("foo_discogger.dll")' in identity_main
+assert '#define COMPONENT_NAME "foo_discogger"' in identity_header
+assert '#define COMPONENT_NAME_HC "Discogger"' in identity_header
+assert 'Unofficial community mod by lxsdd' in identity_main
+assert 'Original author: dayuyu' in identity_main and 'Michael Pujos' in identity_main and 'zoomorph' in identity_main
+assert 'https://github.com/lxsdd/foo_discogger' in identity_main
+assert 'https://github.com/ghDaYuYu/foo_discogger' in identity_main
+assert 'VALUE "CompanyName", "dayuyu"' in identity_rc
+assert 'GNU Lesser General Public License (LGPL)' in identity_rc
+assert 'verify-component-identity.ps1' in clean_build
+assert clean_build.index("Assert-DllMachine $dll $arch") < clean_build.index("verify-component-identity.ps1") < clean_build.index('$hash = (Get-FileHash -LiteralPath $dll')
+assert 'run: ./scripts/verify-component-identity.ps1 -SelfTest' in validation
+print("PASS: preserved component identity, explicit unofficial mod, actual native version resource gate.")

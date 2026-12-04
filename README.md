@@ -1,5 +1,7 @@
 # Discogger Tagger
 
+This repository is an independent, unofficial community modification of Discogger. It preserves the original component identity and author credits. It is provided as-is, without a commitment to ongoing support. No official succession or endorsement is claimed.
+
 foo_discogger is a component for [foobar2000](http://www.foobar2000.org/) that allows you to tag your music with information pulled from the [Discogs](http://www.discogs.com) database. foo_discogger aims to expose all information from the Discogs database and to be highly customizable by allowing users to write tags based on formatting strings.
 
 ## Use Case
@@ -15,7 +17,7 @@ Therefore, this component is not greatly useful for tagging individual songs, an
 
 ## Download
 
-Get the component from [the releases page](https://github.com/ghDaYuYu/foo_discogger/releases).
+This development branch does not currently offer installable downloads. See [the development repository](https://github.com/lxsdd/foo_discogger) for source and qualification status. The historical original project was [ghDaYuYu/foo_discogger](https://github.com/ghDaYuYu/foo_discogger).
 
 ## OAuth and TLS 1.2
 
