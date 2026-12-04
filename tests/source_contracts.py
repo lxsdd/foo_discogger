@@ -3607,3 +3607,17 @@ assert 'verify-component-identity.ps1' in clean_build
 assert clean_build.index("Assert-DllMachine $dll $arch") < clean_build.index("verify-component-identity.ps1") < clean_build.index('$hash = (Get-FileHash -LiteralPath $dll')
 assert 'run: ./scripts/verify-component-identity.ps1 -SelfTest' in validation
 print("PASS: preserved component identity, explicit unofficial mod, actual native version resource gate.")
+
+
+# First-run database preflight occurs before any saved configuration mutation.
+profile_load = (root / "conf.cpp").read_text(encoding="utf-8-sig").split("bool CConf::load() {", 1)[1].split("bool CConf::bool_load(", 1)[0]
+assert profile_load.count("prepare_dbf_and_cache(false)") == 1
+assert profile_load.index("if (!prepare_dbf_and_cache(false)) return false;") < profile_load.index("save();")
+copy_profile_db = (root / "conf.cpp").read_text(encoding="utf-8-sig").split("bool copy_dbf_file(", 1)[1].split("bool prepare_dbf_and_cache(", 1)[0]
+assert "discogger_profile_seed::ensure(source, destination)" in copy_profile_db
+assert "copy_file(" not in copy_profile_db
+package_qualifier = (root / "scripts/qualify-component-package.py").read_text(encoding="utf-8")
+assert 'DB_MEMBER = "foo_discogger.dll.db"' in package_qualifier
+assert "validate_database(root / DB_MEMBER)" in package_qualifier
+assert "archive.read(DB_MEMBER) == seed" in package_qualifier
+print("PASS: original configuration initialization preflights the database without overwriting existing profiles; install-package contains the validated seed.")

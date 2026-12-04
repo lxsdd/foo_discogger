@@ -1,4 +1,7 @@
 #include "../cfg_snapshot_ops.h"
+#include "../discogger_profile_seed.h"
+#include <iterator>
+#include <stdexcept>
 #include <cassert>
 #include <string>
 #include <vector>
@@ -10,7 +13,84 @@ template<class T> struct ConfigList {
     void set(std::vector<T> v) { entries = std::move(v); ++saves; }
 };
 struct Entry { int id; std::string value; };
+// Exercise the exact helper used by CConf::load. The header fixtures are
+// intentionally not claimed as real SQLite databases; SQLite checks are separate.
+static void profile_seed_cases() {
+    namespace fs = std::filesystem;
+    using discogger_profile_seed::result;
+    using discogger_profile_seed::ensure;
+    const auto dir = discogger_profile_seed::reserve_stage(fs::temp_directory_path());
+    assert(!dir.empty());
+    discogger_profile_seed::stage_cleanup cleanup{dir};
+    const auto seed = dir / "source.db";
+    const auto destination = dir / "profile" / "configuration" / "foo_discogger.dll.db";
+    const std::string bytes = std::string("SQLite format 3\0", 16) + std::string(1024, 's');
+    const std::string previous = std::string("SQLite format 3\0", 16) + std::string(2048, 'p');
+    const auto put = [](const fs::path& path, const std::string& data) {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out.write(data.data(), static_cast<std::streamsize>(data.size()));
+        out.close(); assert(out.good());
+    };
+    const auto read = [](const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    assert(ensure(seed, destination) == result::failed);
+    assert(!fs::exists(destination));
+    put(seed, "invalid header");
+    assert(ensure(seed, destination) == result::failed);
+    put(seed, bytes);
+    assert(ensure(seed, destination, [&](const fs::path&, const fs::path& stage) {
+        put(stage, "partial"); return false;
+    }) == result::failed);
+    assert(!fs::exists(destination));
+    assert(ensure(seed, destination, [&](const fs::path&, const fs::path& stage) -> bool {
+        put(stage, bytes); throw std::runtime_error("injected copy error");
+    }) == result::failed);
+    assert(!fs::exists(destination));
+    assert(ensure(seed, destination, [&](const fs::path&, const fs::path& stage) {
+        put(stage, bytes.substr(0, 100)); return true;
+    }) == result::failed);
+    assert(!fs::exists(destination));
+    assert(ensure(seed, destination, [&](const fs::path&, const fs::path& stage) {
+        auto corrupted = bytes; corrupted.back() = 'x';
+        put(stage, corrupted); return true;
+    }) == result::failed);
+    assert(!fs::exists(destination));
+    assert(ensure(seed, destination) == result::installed);
+    assert(read(destination) == bytes && read(seed) == bytes);
+    put(destination, previous);
+    const auto old_time = fs::last_write_time(destination);
+    assert(ensure(seed, destination) == result::existing);
+    assert(ensure(dir / "missing.db", destination) == result::existing);
+    assert(read(destination) == previous && fs::last_write_time(destination) == old_time);
+    fs::remove(destination);
+    assert(ensure(seed, destination, [&](const fs::path& from, const fs::path& stage) {
+        put(destination, previous); return fs::copy_file(from, stage);
+    }) == result::existing);
+    assert(read(destination) == previous);
+    put(destination, "damaged existing database");
+    assert(ensure(seed, destination) == result::failed);
+    assert(read(destination) == "damaged existing database");
+    fs::remove(destination);
+    fs::create_directory(destination);
+    assert(ensure(seed, destination) == result::failed && fs::is_directory(destination));
+    fs::remove(destination);
+    std::error_code link_error;
+    fs::create_symlink(seed, destination, link_error);
+    if (!link_error) {
+        assert(ensure(seed, destination) == result::failed && fs::is_symlink(destination));
+        fs::remove(destination);
+    }
+    assert(ensure(seed, destination) == result::installed);
+    assert(read(destination) == bytes);
+    for (const auto& entry : fs::recursive_directory_iterator(dir)) {
+        assert(entry.path().filename().string().find(".discogger-db-pending-") == std::string::npos);
+    }
+}
+
 int main() {
+    profile_seed_cases();
     ConfigList<Entry> cfg{{{10,"a"},{20,"b"},{30,"c"}},0};
     discogger_cfg::truncate(cfg, 4);
     assert(cfg.saves == 0);

@@ -154,7 +154,7 @@ The following dependencies will have to be linked for you to be able to compile 
 
 ### Packaging
 
-1. In Windows File Explorer, select files to package: foo_discogger.dll, foo_discogs_help.html, titleformat_help.css
+1. In Windows File Explorer, select the clean architecture-specific foo_discogger.dll, foo_discogs_help.html, titleformat_help.css and the original validated foo_discogger.dll.db template. Never package a user profile database.
 2. Right click on selected files, Send To > Compressed (zipped) folder
 3. Rename the created zip file as "foo_discogger.fb2k-component"
 

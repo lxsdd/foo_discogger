@@ -6,6 +6,7 @@
 
 #include "conf.h"
 #include "cfg_snapshot_ops.h"
+#include "discogger_profile_seed.h"
 #include "ol_cache.h"
 #include "discogger_cache_expiry.h"
 #include "utils.h"
@@ -45,29 +46,19 @@ conf_string_entry make_conf_entry(int i, const pfc::string8& v) {
 }
 
 bool copy_dbf_file(pfc::string8 src_dbpath, pfc::string8 dst_dbpath) {
-
-	std::filesystem::path os_src = std::filesystem::u8path(src_dbpath.c_str());
-	std::filesystem::path os_dst = std::filesystem::u8path(dst_dbpath.c_str());
-
 	try {
-
-		//copy dbf...
-
-		if (std::filesystem::exists(os_dst)) {
-
-			log_msg("a previous foo_discogger.cfg.db file version was found");
+		const auto source = std::filesystem::u8path(src_dbpath.c_str());
+		const auto destination = std::filesystem::u8path(dst_dbpath.c_str());
+		const auto state = discogger_profile_seed::ensure(source, destination);
+		if (state == discogger_profile_seed::result::existing) {
+			log_msg("existing Discogger profile database preserved");
 			return true;
 		}
-		return std::filesystem::copy_file(os_src, os_dst);
+		if (state == discogger_profile_seed::result::installed) return true;
+	} catch (...) {
+		// Report only the operation, never private profile paths.
 	}
-	catch (const std::filesystem::filesystem_error& e)
-	{
-		pfc::string8 msg = "failed to install foo_discogger.cfg.db file";
-		msg << (!std::filesystem::exists(os_src) ? " (missing db source file)" : "");
-		log_msg(msg);
-		return false;
-	}
-
+	log_msg("Discogger profile database unavailable or invalid; existing data not replaced");
 	return false;
 }
 
@@ -144,6 +135,10 @@ bool prepare_dbf_and_cache(bool bimport = true) {
 
 bool CConf::load() {
 
+	// Complete first-run/recovery prerequisites before mutating saved settings.
+	// Existing profile databases are preserved by the no-replace seed helper.
+	if (!prepare_dbf_and_cache(false)) return false;
+
 	// vspec vnnn { spec vector, # bools, # ints, # strings };
 	bool bres = true;
 	vspec v000{ &vec_specs, 0, 0, 0 };
@@ -177,7 +172,7 @@ bool CConf::load() {
 		awt_set_alt_mode(false);
 		save();
 		//EXIT
-		return prepare_dbf_and_cache(false);
+		return bres;
 	}
 	else {
 		if (vLoad < v204) {
@@ -192,7 +187,7 @@ bool CConf::load() {
 			save();
 
 			//EXIT
-			return prepare_dbf_and_cache(false);
+			return bres;
 		}
 		else if (vLoad > *vlast) {
 
@@ -320,8 +315,6 @@ bool CConf::load() {
 	}
 
 	if (vLoad == v204) {
-
-		bres &= prepare_dbf_and_cache(false);
 
 		std::vector<int> vdel = {
 			DEPRI_CFG_PREVIEW_DIALOG_SIZE,
