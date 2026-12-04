@@ -220,6 +220,9 @@ jobs:
         with:
           architecture: x64
           component-dll: ${{ runner.temp }}/discogger-sdk-probe/foobar2000/foo_discogger/x64/Release/foo_discogger.dll
+      - name: Verify both pinned package host installer caches before native GUI tests
+        shell: pwsh
+        run: python scripts/host-discogger-package.py --verify-installer-cache
       - name: Stage exact shared synthetic FLAC fixture generator
         uses: actions/checkout@v4
         with:

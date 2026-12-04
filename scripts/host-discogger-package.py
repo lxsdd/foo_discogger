@@ -17,7 +17,7 @@ MEMBERS = ("foo_discogger.dll", "foo_discogs_help.html", "titleformat_help.css",
 DB = MEMBERS[-1]
 INSTALLERS = {
     "Win32": ("849bc4424326da81049746e9a2255a3a707e56b76cc69ed11714ed23c69ece52", "user-components"),
-    "x64": ("72fe15a88b085ee4e49d68114e2bb9655000c2e0fdf40dc128bbef8bcaf3600", "user-components-x64"),
+    "x64": ("72fe15a88b085ee4e49d68114e2bb9655000c2e0fdf40dcc128bbef8bcaf3600", "user-components-x64"),
 }
 SENTINEL = ("Discogger synthetic restart credit", None, "runner only", "%artist%")
 
@@ -29,6 +29,26 @@ def require(ok, message):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def installer_path(runner, arch, pins=INSTALLERS):
+    require(arch in pins, "unknown installer architecture")
+    expected_hash, _ = pins[arch]
+    require(re.fullmatch(r"[0-9a-f]{64}", expected_hash) is not None, "invalid installer SHA-256 pin: " + arch)
+    cache = runner / "foobar2000-verified-installer-v1"
+    path = cache / f"{arch}-2.26.1-{expected_hash}.exe"
+    require(path.is_file() and not path.is_symlink() and path.resolve(strict=True) == path.absolute(),
+            "pinned host installer missing or linked: " + arch)
+    require(digest(path.read_bytes()) == expected_hash, "pinned host installer hash mismatch: " + arch)
+    return path
+
+
+def verify_installer_cache():
+    require(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true", "Windows runner only")
+    runner = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    for arch in INSTALLERS:
+        installer_path(runner, arch)
+        print(f"DISCOGGER_PACKAGE_INSTALLER_{arch}=PASS", flush=True)
 
 
 def unpack(path, expected_archive, expected_dll, expected_db):
@@ -284,9 +304,8 @@ def qualify_host(arch, package, archive_hash, dll_hash, db_hash):
     runner = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     require(package.resolve(strict=True).is_relative_to(runner), "package outside runner temporary directory")
     data = unpack(package, archive_hash, dll_hash, db_hash)
-    installer_hash, component_dir = INSTALLERS[arch]
-    installer = runner / "foobar2000-verified-installer-v1" / f"{arch}-2.26.1-{installer_hash}.exe"
-    require(installer.is_file() and digest(installer.read_bytes()) == installer_hash, "pinned host installer unavailable or changed")
+    _, component_dir = INSTALLERS[arch]
+    installer = installer_path(runner, arch)
     no_host()
     with tempfile.TemporaryDirectory(prefix="discogger-clean-package-host-", dir=runner) as temp:
         host = Path(temp) / "host"
@@ -308,6 +327,34 @@ def qualify_host(arch, package, archive_hash, dll_hash, db_hash):
 
 
 def selftest():
+    # Synthetic cache fixtures: no installer downloads or executions.
+    for arch, (sha, _) in INSTALLERS.items():
+        require(re.fullmatch(r"[0-9a-f]{64}", sha) is not None, "invalid production installer pin: " + arch)
+    with tempfile.TemporaryDirectory() as temp:
+        runner = Path(temp).resolve()
+        cache = runner / "foobar2000-verified-installer-v1"
+        cache.mkdir()
+        payloads = {arch: arch.encode("ascii") for arch in INSTALLERS}
+        pins = {arch: (digest(data), INSTALLERS[arch][1]) for arch, data in payloads.items()}
+        def rejects_installer(arch, selected, message):
+            try:
+                installer_path(runner, arch, selected)
+            except RuntimeError as exc:
+                require(message in str(exc), "unexpected installer rejection")
+            else:
+                raise AssertionError("unsafe installer accepted")
+        for arch, (sha, directory) in pins.items():
+            path = cache / f"{arch}-2.26.1-{sha}.exe"
+            rejects_installer(arch, pins, "missing or linked")
+            path.write_bytes(payloads[arch])
+            assert installer_path(runner, arch, pins) == path
+            path.write_bytes(b"corrupt")
+            rejects_installer(arch, pins, "hash mismatch")
+            path.write_bytes(payloads[arch])
+            for malformed in (sha[:-1], sha + "c", "g" * 64):
+                rejects_installer(arch, {arch: (malformed, directory)}, "invalid installer SHA-256")
+            rejects_installer(arch, {arch: ("0" * 64, directory)}, "missing or linked")
+        rejects_installer("unknown", pins, "unknown installer architecture")
     def absent(command):
         assert "Get-Process -ErrorAction Stop | Where-Object" in command
         assert "Get-Process -Name" not in command and "'foobar2000'" in command
@@ -467,6 +514,8 @@ if __name__ == "__main__":
         selftest()
     elif sys.argv[1:] == ["--process-selftest"]:
         process_guard_selftest()
+    elif sys.argv[1:] == ["--verify-installer-cache"]:
+        verify_installer_cache()
     else:
         require(len(sys.argv) == 6 and sys.argv[1] in INSTALLERS, "expected architecture, package, archive/DLL/database hashes")
         qualify_host(sys.argv[1], Path(sys.argv[2]), *sys.argv[3:])

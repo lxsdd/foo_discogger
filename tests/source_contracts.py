@@ -3647,3 +3647,19 @@ assert 'databases[allowed_modules.index(module)]' not in package_host
 assert 'DISCOGGER_PACKAGE_LAYOUT' in package_host
 assert 'ambiguous portable profile database' in package_host
 print("PASS: archive DLL identity and unique stable profile DB independently checked, including shutdown.")
+
+# Both native test harnesses must agree on the exact pinned host installers.
+import ast
+installer_assignment = next(node for node in ast.parse(package_host).body
+    if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "INSTALLERS" for target in node.targets))
+package_pins = ast.literal_eval(installer_assignment.value)
+gui_script = (root / "scripts/host-discogger-gui.ps1").read_text(encoding="utf-8-sig")
+gui_pin_rows = re.findall(r"(?m)^\s*(Win32|x64) = @\{ Url='([^']+)'; Hash='([0-9A-Fa-f]+)'; PE=0x[0-9A-Fa-f]+; Dir='([^']+)' \}", gui_script)
+assert len(gui_pin_rows) == 2 and set(package_pins) == {"Win32", "x64"}
+assert {arch: (sha.lower(), directory) for arch, url, sha, directory in gui_pin_rows} == package_pins
+for arch, url, sha, directory in gui_pin_rows:
+    assert re.fullmatch(r"[0-9A-Fa-f]{64}", sha)
+    assert "/foobar2000" in url and "_v2.26.1.exe" in url
+assert 'installer = installer_path(runner, arch)' in package_host
+assert validation.index("HARD GATE - real foobar2000 x64 component host load") < validation.index("python scripts/host-discogger-package.py --verify-installer-cache") < validation.index("HARD GATE - Discogger first-run SQLite configuration and Win32 native GUI")
+print("PASS: exact Win32/x64 installer pins agree with original native GUI harness; both caches verified before native GUI and package tests.")
