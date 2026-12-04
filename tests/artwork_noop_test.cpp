@@ -51,8 +51,215 @@ void commit_readback_cases() {
         if (mode == 4 || mode == 5) assert(disk == expected); // already committed; not rolled back
     }
 }
+void artwork_selection_cases() {
+    struct block { std::uint32_t save = 0, embed = 0; };
+    using discogger_write_safety::artwork_flag_at;
+    std::vector<block> source(2);
+    source[0].save = std::uint32_t{1} << 30;
+    source[1].embed = 1;
+    const auto captured = source;
+    source[0].save = 0;
+    source[1].embed = 0;
+    source.resize(3);
+    source[2].save = 1;
+    assert(artwork_flag_at(captured, 30, 31, &block::save));
+    assert(!artwork_flag_at(captured, 30, 31, &block::embed));
+    assert(artwork_flag_at(captured, 31, 31, &block::embed));
+    assert(!artwork_flag_at(captured, 31, 31, &block::save));
+    // Runtime invalid indices exercise the same branch without GCC 14's
+    // constant-propagated vector/member-pointer false array-bounds diagnostic.
+    volatile std::size_t missing = 62;
+    volatile std::size_t extreme = static_cast<std::size_t>(-1);
+    assert(!artwork_flag_at(captured, missing, 31, &block::save));
+    assert(artwork_flag_at(source, 62, 31, &block::save));
+    assert(!artwork_flag_at(captured, extreme, 31, &block::save));
+    assert(!artwork_flag_at(captured, 0, 0, &block::save));
+    assert(!artwork_flag_at(captured, 0, 33, &block::save));
+    assert(!artwork_flag_at(std::vector<block>{}, 0, 31, &block::save));
+    assert(captured.size() == 2);
+}
+void destination_claim_cases() {
+    using namespace discogger_write_safety;
+    using claim = artwork_sidecar_claim;
+    artwork_journal journal;
+    assert(journal.claim_sidecar("C:/Music/Cover.jpg", "synthetic-A") == claim::first);
+    assert(journal.claim_sidecar("c:/music/cover.JPG", "synthetic-A") == claim::same_source);
+    assert(journal.claim_sidecar(R"(C:\Music\Cover.jpg)", "synthetic-A") == claim::same_source);
+    assert(journal.claim_sidecar("FILE://C:/Music/Cover.jpg", "synthetic-A") == claim::same_source);
+    assert(journal.claim_sidecar("c:/music/cover.jpg", "synthetic-B") == claim::conflict);
+    assert(journal.claim_sidecar("c:/music/cover.jpg", "synthetic-A") == claim::same_source);
+    assert(journal.claim_sidecar("c:/music/back.jpg", "synthetic-B") == claim::first);
+    assert(journal.claim_sidecar("c:/music/unknown.jpg", "") == claim::first);
+    assert(journal.claim_sidecar("c:/music/unknown.jpg", "") == claim::conflict);
+    assert(journal.claim_sidecar("c:/music/unknown.jpg", "synthetic-A") == claim::conflict);
+    assert(journal.claim_sidecar("", "synthetic-A") == claim::conflict);
+    assert(journal.claim_sidecar(nullptr, "synthetic-A") == claim::conflict);
+    // Claims alone do not allege any write or commit.
+    assert(journal.entries().empty());
+}
+void receipt_cases() {
+    using namespace discogger_write_safety;
+    using state = artwork_receipt_state;
+    const state expected[] = {state::unchanged, state::verified, state::preflight,
+        state::mutation_started, state::commit_returned, state::commit_returned,
+        state::commit_returned, state::preflight};
+    for (int mode=0; mode<8; ++mode) {
+        artwork_journal journal;
+        auto& receipt = journal.begin("sidecar", "synthetic.jpg");
+        int commits=0, reads=0;
+        struct aborted {};
+        bool failed=false, cancelled=false;
+        auto result = artwork_commit_result::unverified;
+        try {
+            result = commit_artwork_with_readback([&]() {
+                if (mode == 0) return false;
+                if (mode == 2) throw std::runtime_error("read failed before mutation");
+                if (mode == 7) throw aborted{};
+                artwork_mutation_started(&receipt);
+                ++commits;
+                if (mode == 3) throw std::runtime_error("write failed");
+                return true;
+            }, [&]() {
+                ++reads;
+                if (mode == 4) throw std::runtime_error("readback failed");
+                if (mode == 5) throw aborted{};
+                return mode != 6;
+            }, &receipt);
+        } catch (const std::runtime_error&) { failed=true; }
+          catch (const aborted&) { cancelled=true; }
+        assert(journal.entries().size()==1 && receipt.state==expected[mode]);
+        assert(commits==(mode==0 || mode==2 || mode==7 ? 0 : 1));
+        assert(reads==(mode==1 || mode==4 || mode==5 || mode==6 ? 1 : 0));
+        assert(failed==(mode==2 || mode==3 || mode==4));
+        assert(cancelled==(mode==5 || mode==7));
+        if(mode==0) assert(result==artwork_commit_result::unchanged);
+        if(mode==1) assert(result==artwork_commit_result::verified);
+        if(mode==6) assert(result==artwork_commit_result::unverified);
+    }
+    // A later failure must not rewrite earlier verified/no-op receipts.
+    artwork_journal batch;
+    batch.begin("sidecar", "first.jpg").state=state::verified;
+    batch.begin("embedded front", "second.flac").state=state::unchanged;
+    batch.skip_existing("protected.jpg");
+    for (int i=0; i<12; ++i) batch.begin("sidecar", "other.jpg").state=state::verified;
+    batch.begin("embedded back", "uncertain\n.flac").state=state::mutation_started;
+    batch.begin("embedded back", "readback.flac").state=state::commit_returned;
+    batch.begin("sidecar", "preflight.jpg");
+    const auto report=artwork_failure_report(batch);
+    assert(batch.entries().size()==18 && batch.entries()[0].state==state::verified);
+    assert(report.find("verified=13; identical=1; protected=1; writer not started=1; uncertain mutation=1; unverified commit=1.")!=std::string::npos);
+    assert(report.find("uncertain?.flac")<report.find("first.jpg"));
+    assert(report.find("readback.flac")<report.find("first.jpg"));
+    assert(report.find("Additional receipts not shown: 6")!=std::string::npos);
+    assert(artwork_failure_report(artwork_journal{}).find("verified=0")!=std::string::npos);
+    assert(artwork_report_field(std::string(2049,'x'))=="<long destination omitted>");
+    assert(artwork_report_target("https://user:password@example.invalid/a?token=hidden") == "<non-local or ambiguous destination omitted>");
+    assert(artwork_report_target("file://example.invalid/a?token=hidden") == "<non-local or ambiguous destination omitted>");
+    assert(artwork_report_target("file://C:/Music/cover.jpg") == "file://C:/Music/cover.jpg");
+    assert(artwork_report_target("C:/Music/cover.jpg") == "C:/Music/cover.jpg");
+    artwork_journal private_target;
+    private_target.begin("sidecar", "https://user:password@example.invalid/a?token=hidden").state=state::mutation_started;
+    const auto private_report=artwork_failure_report(private_target);
+    assert(private_report.find("<non-local or ambiguous destination omitted>")!=std::string::npos);
+    assert(private_report.find("password")==std::string::npos && private_report.find("token=hidden")==std::string::npos);
+    assert(artwork_report_field("\tA\rB\n")=="?A?B?");
+}
+void artwork_batch_plan_cases() {
+    using namespace discogger_write_safety;
+    using admission = artwork_plan_admission;
+    using phase = artwork_plan_phase;
+    assert(artwork_plan_path_key("file://C:/Music/Cover.jpg") == R"(c:\music\cover.jpg)");
+    assert(artwork_plan_path_key(R"(file://\\NAS\Music\cover.jpg)") == R"(\\nas\music\cover.jpg)");
+    for (const char* bad : {"", "cover.jpg", "C:cover.jpg", "C:/Music/../cover.jpg",
+         "C:/Music/./cover.jpg", "C:/Music/cover.jpg.", "C:/Music/cover.jpg ",
+         "C:/Music/cover.jpg:stream", "C:/Music//cover.jpg", "C:/Music/NUL.jpg",
+         "C:/Music/COM1.jpg", "https://example.invalid/cover.jpg", "file://host/cover.jpg",
+         R"(\\?\C:\Music\cover.jpg)", R"(\\nas\share)", "C:/Music/"})
+        assert(artwork_plan_path_key(bad).empty());
+    // All admission errors, including the last target, block every action.
+    for (int mode = 0; mode < 7; ++mode) {
+        artwork_journal journal;
+        artwork_batch_plan plan(journal);
+        int writes=0, refreshes=0;
+        auto action=[&](){++writes; return true;};
+        assert(plan.protect_physical("C:/music/a.flac"));
+        assert(plan.protect_physical("C:/music/b.flac"));
+        assert(plan.stage("C:/music/cover.jpg", "", "image-A", false, 0, action) == admission::added);
+        assert(plan.stage("C:/music/a.flac", "front", "image-A", true, 1, action) == admission::added);
+        assert(plan.stage("C:/music/b.flac", "front", "image-B", true, 2, action) == admission::added);
+        assert(writes==0 && refreshes==0);
+        if (mode == 0) assert(plan.stage("C:/MUSIC/cover.JPG", "", "image-B", false, 3, action)==admission::rejected);
+        if (mode == 1) assert(plan.stage("C:/music/cover.jpg", "", "image-A", true, 3, action)==admission::rejected);
+        if (mode == 2) assert(plan.stage("C:/music/a.flac", "front", "image-B", true, 3, action)==admission::rejected);
+        if (mode == 3) assert(plan.stage("C:/music/b.flac", "", "image-B", true, 3, action)==admission::rejected);
+        if (mode == 4) assert(plan.stage("C:/music/unknown.flac", "front", "image-B", true, 3, action)==admission::rejected);
+        if (mode == 5) assert(plan.stage("C:/music/back.jpg", "", "", true, 3, action)==admission::rejected);
+        if (mode == 6) assert(!plan.protect_physical("C:/music/c.flac"));
+        assert(plan.phase()==phase::rejected);
+        bool blocked=false;
+        try { plan.execute([](){}, [&](std::size_t){++refreshes;}); }
+        catch(const std::logic_error&) { blocked=true; }
+        assert(blocked && writes==0 && refreshes==0 && !journal.plan_sealed() && journal.plan_dispatched()==0);
+    }
+    // Deduplication preserves every refresh index, but executes a unique target once.
+    artwork_journal success;
+    artwork_batch_plan plan(success);
+    int writes=0;
+    std::vector<std::size_t> refreshed;
+    auto action=[&](){++writes;return true;};
+    assert(plan.protect_physical("C:/music/a.flac"));
+    assert(plan.stage("C:/music/cover.jpg", "", "image-A", false, 0, action)==admission::added);
+    assert(plan.stage("file://C:/MUSIC/Cover.JPG", "", "image-A", false, 4, action)==admission::duplicate);
+    assert(plan.stage("C:/music/cover.jpg", "", "image-A", false, 4, action)==admission::duplicate);
+    assert(plan.stage("C:/music/a.flac", "front", "image-A", true, 1, action)==admission::added);
+    assert(plan.stage("C:/music/a.flac", "back", "image-B", true, 2, action)==admission::added);
+    assert(plan.stage("C:/music/protected.jpg", "", "image-A", false, 3, [](){return false;})==admission::added);
+    assert(writes==0 && success.plan_size()==4 && !success.plan_sealed());
+    plan.execute([](){}, [&](std::size_t i){refreshed.push_back(i);});
+    assert(writes==3 && (refreshed==std::vector<std::size_t>{0,4,1,2}) && plan.phase()==phase::finished);
+    assert(success.plan_sealed() && success.plan_dispatched()==4);
+    bool repeated=false;
+    try {plan.execute([](){}, [](std::size_t){});} catch(const std::logic_error&){repeated=true;}
+    assert(repeated && writes==3);
+    // Stop before dispatch or after a partial commit; no replay of earlier work.
+    for (int mode=0;mode<3;++mode) {
+        artwork_journal partial;
+        artwork_batch_plan batch(partial);
+        int writes2=0, checks=0;
+        struct aborted{};
+        assert(batch.stage("C:/a.jpg", "", "A", true, 0, [&](){++writes2;return true;})==admission::added);
+        assert(batch.stage("C:/b.jpg", "", "B", true, 1, [&](){++writes2;throw std::runtime_error("writer failed");return true;})==admission::added);
+        assert(batch.stage("C:/c.jpg", "", "C", true, 2, [&](){++writes2;return true;})==admission::added);
+        bool failed=false;
+        try { batch.execute([&](){++checks;if((mode==0 && checks==1)||(mode==1 && checks==3))throw aborted{};}, [](std::size_t){}); }
+        catch(const aborted&){failed=true;}catch(const std::runtime_error&){failed=true;}
+        assert(failed && batch.phase()==phase::failed && partial.plan_sealed());
+        assert(writes2==mode && partial.plan_dispatched()==static_cast<std::size_t>(mode));
+        bool replay=false;
+        try {batch.execute([](){}, [](std::size_t){});}catch(const std::logic_error&){replay=true;}
+        assert(replay && writes2==mode);
+        assert(artwork_failure_report(partial).find("not dispatched="+std::to_string(3-mode))!=std::string::npos);
+    }
+    artwork_journal frozen_journal;
+    artwork_batch_plan frozen(frozen_journal);
+    std::string source="image-original", destination="C:/original.jpg", written;
+    assert(frozen.stage(destination.c_str(), "", source.c_str(), true, 0,
+        [source,destination,&written](){written=destination+"|"+source;return true;})==admission::added);
+    source="image-other"; destination="C:/other.jpg";
+    frozen.execute([](){}, [](std::size_t){});
+    assert(written=="C:/original.jpg|image-original");
+    artwork_journal aliases;
+    artwork_batch_plan duplicate_media(aliases);
+    assert(duplicate_media.protect_physical("C:/music/a.flac"));
+    assert(!duplicate_media.protect_physical("file://C:/MUSIC/A.FLAC"));
+    assert(duplicate_media.phase()==phase::rejected);
+}
 int main() {
+    artwork_batch_plan_cases();
+    destination_claim_cases();
+    receipt_cases();
     commit_readback_cases();
+    artwork_selection_cases();
     const std::string a = "jpeg data alpha";
     const std::string b = "jpeg data beta!";
     assert(artwork_bytes_equal(a.data(),a.size(),a.data(),a.size()));

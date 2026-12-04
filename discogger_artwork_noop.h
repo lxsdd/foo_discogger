@@ -1,11 +1,28 @@
 #pragma once
 // SDK-independent exact-byte artwork preflight. No physical file is modified here.
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
+#include <string>
+#include <vector>
+#include <map>
+#include <set>
+#include <functional>
+#include <algorithm>
 
 namespace discogger_write_safety {
+// Missing artwork blocks are unselected, without allocating or changing state.
+template<class Blocks, class Member>
+bool artwork_flag_at(const Blocks& blocks, std::size_t pos,
+                     std::size_t bits_per_block, Member field) noexcept {
+    if (!bits_per_block || bits_per_block > 32) return false;
+    const auto block = pos / bits_per_block;
+    if (block >= blocks.size()) return false;
+    const auto mask = std::uint32_t{1} << (pos % bits_per_block);
+    return (static_cast<std::uint32_t>(blocks.at(block).*field) & mask) != 0;
+}
 inline bool artwork_bytes_equal(
     const void* existing, std::size_t existing_len,
     const void* desired, std::size_t desired_len) noexcept {
@@ -37,14 +54,270 @@ bool artwork_stream_matches(
     return true;
 }
 
+// An operation-local receipt never retries or claims rollback. It is recorded
+// before a writer can modify the destination, and updated without allocation.
+enum class artwork_receipt_state {
+    preflight, mutation_started, commit_returned, verified, unchanged, skipped_existing
+};
+struct artwork_receipt {
+    std::string kind;
+    std::string target;
+    artwork_receipt_state state = artwork_receipt_state::preflight;
+};
+// Lexical Windows path equivalence, not a filesystem alias resolver. Never
+// use it to authorize an overwrite. Same source requires exact nonempty URL.
+enum class artwork_sidecar_claim { first, same_source, conflict };
+inline std::string artwork_path_key(const char* path) {
+    std::string key = path ? path : "";
+    for (auto& ch : key) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    if (key.size() >= 10 && key.compare(0,7,"file://") == 0 &&
+        key[7] >= 'a' && key[7] <= 'z' && key[8] == ':' &&
+        (key[9] == '/' || key[9] == '\\')) key.erase(0,7);
+    for (auto& ch : key) if (ch == '/') ch = '\\';
+    return key;
+}
+class artwork_journal {
+    std::vector<artwork_receipt> entries_;
+    std::map<std::string,std::string> sidecar_claims_;
+    std::size_t plan_size_ = 0, plan_dispatched_ = 0;
+    bool plan_sealed_ = false;
+public:
+    artwork_sidecar_claim claim_sidecar(const char* path, const char* source) {
+        const auto key = artwork_path_key(path);
+        if (key.empty()) return artwork_sidecar_claim::conflict;
+        const std::string source_key = source ? source : "";
+        const auto found = sidecar_claims_.find(key);
+        if (found != sidecar_claims_.end()) {
+            return !source_key.empty() && found->second == source_key
+                ? artwork_sidecar_claim::same_source : artwork_sidecar_claim::conflict;
+        }
+        sidecar_claims_.emplace(key, source_key);
+        return artwork_sidecar_claim::first;
+    }
+    artwork_receipt& begin(const char* kind, const char* target) {
+        entries_.push_back({kind ? kind : "unknown", target ? target : "<invalid target>",
+                            artwork_receipt_state::preflight});
+        return entries_.back();
+    }
+    void skip_existing(const char* target) {
+        begin("sidecar", target).state = artwork_receipt_state::skipped_existing;
+    }
+    const std::vector<artwork_receipt>& entries() const noexcept { return entries_; }
+    void note_plan_size(std::size_t size) noexcept { plan_size_ = size; }
+    void note_plan_sealed() noexcept { plan_sealed_ = true; }
+    void note_plan_dispatched() noexcept { ++plan_dispatched_; }
+    std::size_t plan_size() const noexcept { return plan_size_; }
+    std::size_t plan_dispatched() const noexcept { return plan_dispatched_; }
+    bool plan_sealed() const noexcept { return plan_sealed_; }
+};
+// A strict lexical key for absolute local Windows destinations. This is NOT a
+// filesystem alias resolver (Unicode case, junctions, hard links and 8.3 names
+// require separate native evidence). Reject ambiguous syntax rather than guess.
+inline std::string artwork_plan_path_key(const char* path) {
+    auto key = artwork_path_key(path);
+    if (key.compare(0, 7, R"(file:\\)") == 0) key.erase(0, 7);
+    const bool drive = key.size() >= 4 && key[0] >= 'a' && key[0] <= 'z' &&
+                       key[1] == ':' && key[2] == '\\';
+    const bool unc = key.size() >= 5 && key[0] == '\\' && key[1] == '\\';
+    if (!drive && !unc) return {};
+    std::size_t components = 0;
+    for (std::size_t pos = drive ? 3 : 2; pos < key.size();) {
+        const auto end = key.find('\\', pos);
+        const auto part = key.substr(pos, end == std::string::npos ? end : end - pos);
+        if (part.empty() || part.back() == '.' || part.back() == ' ') return {};
+        for (const unsigned char ch : part) {
+            if (ch < 32 || ch == 127 || ch == ':' || ch == '?' || ch == '*' ||
+                ch == '"' || ch == '<' || ch == '>' || ch == '|') return {};
+        }
+        const auto stem = part.substr(0, part.find('.'));
+        if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" ||
+            (stem.size() == 4 && (stem.compare(0, 3, "com") == 0 || stem.compare(0, 3, "lpt") == 0) &&
+             stem[3] >= '1' && stem[3] <= '9')) return {};
+        ++components;
+        if (end == std::string::npos) break;
+        pos = end + 1;
+        if (pos == key.size()) return {};
+    }
+    if (components < (unc ? 3u : 1u)) return {};
+    return key;
+}
+
+enum class artwork_plan_admission { added, duplicate, rejected };
+enum class artwork_plan_phase { building, rejected, executing, finished, failed };
+// One ephemeral plan spans every physical target and album/artist pass. Actions
+// capture their exact destination and source once; the planner cannot write.
+// A rejected plan is terminal, even if a caller accidentally tries execute().
+class artwork_batch_plan {
+    struct operation {
+        std::string source;
+        bool overwrite;
+        std::vector<std::size_t> refresh_indices;
+        std::function<bool()> action;
+    };
+    artwork_journal& journal_;
+    std::set<std::string> physical_;
+    std::map<std::pair<std::string, std::string>, std::size_t> destinations_;
+    std::vector<operation> operations_;
+    artwork_plan_phase phase_ = artwork_plan_phase::building;
+    artwork_plan_admission reject() noexcept {
+        if (phase_ == artwork_plan_phase::building) phase_ = artwork_plan_phase::rejected;
+        return artwork_plan_admission::rejected;
+    }
+public:
+    explicit artwork_batch_plan(artwork_journal& journal) : journal_(journal) {}
+    artwork_batch_plan(const artwork_batch_plan&) = delete;
+    artwork_batch_plan& operator=(const artwork_batch_plan&) = delete;
+    bool protect_physical(const char* path) {
+        if (phase_ != artwork_plan_phase::building || !operations_.empty()) {
+            reject(); return false;
+        }
+        try {
+            const auto key = artwork_plan_path_key(path);
+            if (key.empty() || !physical_.insert(key).second) { reject(); return false; }
+            return true;
+        } catch (...) { reject(); throw; }
+    }
+    artwork_plan_admission stage(const char* path, const std::string& slot,
+                                 const char* source, bool overwrite,
+                                 std::size_t refresh_index, std::function<bool()> action) {
+        if (phase_ != artwork_plan_phase::building) return reject();
+        try {
+        const auto key = artwork_plan_path_key(path);
+        if (key.empty() || !source || !*source || !action) return reject();
+        const bool media = physical_.find(key) != physical_.end();
+        if ((slot.empty() && media) || (!slot.empty() && !media)) return reject();
+        const auto destination = std::make_pair(key, slot);
+        const auto found = destinations_.find(destination);
+        if (found != destinations_.end()) {
+            auto& previous = operations_.at(found->second);
+            if (previous.source != source || previous.overwrite != overwrite) return reject();
+            if (std::find(previous.refresh_indices.begin(), previous.refresh_indices.end(), refresh_index) == previous.refresh_indices.end())
+                previous.refresh_indices.push_back(refresh_index);
+            return artwork_plan_admission::duplicate;
+        }
+        // If allocation throws, invalidate the whole plan before propagating.
+        operations_.push_back({source, overwrite, {refresh_index}, std::move(action)});
+        destinations_.emplace(destination, operations_.size()-1);
+        journal_.note_plan_size(operations_.size());
+        return artwork_plan_admission::added;
+        } catch (...) { reject(); throw; }
+    }
+    template<class CheckAbort, class Refresh>
+    void execute(CheckAbort&& check_abort, Refresh&& refresh) {
+        if (phase_ != artwork_plan_phase::building)
+            throw std::logic_error("Artwork plan cannot execute twice or after rejection");
+        phase_ = artwork_plan_phase::executing;
+        journal_.note_plan_sealed();
+        try {
+            check_abort();
+            for (auto& op : operations_) {
+                check_abort();
+                journal_.note_plan_dispatched();
+                if (op.action()) for (const auto i : op.refresh_indices) refresh(i);
+            }
+            phase_ = artwork_plan_phase::finished;
+        } catch (...) { phase_ = artwork_plan_phase::failed; throw; }
+    }
+    artwork_plan_phase phase() const noexcept { return phase_; }
+};
+
+inline const char* artwork_state_label(artwork_receipt_state state) noexcept {
+    switch (state) {
+    case artwork_receipt_state::preflight: return "writer not started";
+    case artwork_receipt_state::mutation_started: return "mutation attempted; result uncertain";
+    case artwork_receipt_state::commit_returned: return "commit returned; readback not verified";
+    case artwork_receipt_state::verified: return "written and verified";
+    case artwork_receipt_state::unchanged: return "identical; not written";
+    case artwork_receipt_state::skipped_existing: return "existing image protected; not written";
+    }
+    return "unknown";
+}
+inline void artwork_mutation_started(artwork_receipt* receipt) noexcept {
+    if (receipt) receipt->state = artwork_receipt_state::mutation_started;
+}
+// Error dialog only. Bound displayed rows, escape ASCII control characters,
+// and prioritize uncertain physical destinations. No persistent log or URL.
+inline std::string artwork_report_field(const std::string& value) {
+    // Avoid cutting UTF-8 bytes at a display limit: replace an overlong field
+    // entirely rather than inventing a misleading truncated destination.
+    if (value.size() > 2048) return "<long destination omitted>";
+    std::string result = value;
+    for (auto& ch : result) {
+        const auto c = static_cast<unsigned char>(ch);
+        if (c < 32 || c == 127) ch = '?';
+    }
+    return result;
+}
+// Only local filesystem destinations may appear in an error popup. A provider
+// or non-local URI can contain userinfo, bearer parameters, or private tokens.
+inline std::string artwork_report_target(const std::string& value) {
+    const auto drive_path = [](const std::string& path, std::size_t offset) {
+        if (path.size() < offset+3) return false;
+        const auto drive = path[offset];
+        return ((drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z')) &&
+               path[offset+1] == ':' && (path[offset+2] == '/' || path[offset+2] == '\\');
+    };
+    if (value.compare(0,7,"file://") == 0) {
+        if (!drive_path(value,7) || value.find('?') != std::string::npos)
+            return "<non-local or ambiguous destination omitted>";
+    } else if (value.find(':') != std::string::npos && !drive_path(value,0)) {
+        return "<non-local or ambiguous destination omitted>";
+    }
+    return artwork_report_field(value);
+}
+inline std::string artwork_failure_report(const artwork_journal& journal) {
+    using state = artwork_receipt_state;
+    const auto& entries = journal.entries();
+    std::size_t preflight=0, uncertain=0, unverified=0, verified=0, unchanged=0, skipped=0;
+    for (const auto& entry : entries) {
+        switch (entry.state) {
+        case state::preflight: ++preflight; break;
+        case state::mutation_started: ++uncertain; break;
+        case state::commit_returned: ++unverified; break;
+        case state::verified: ++verified; break;
+        case state::unchanged: ++unchanged; break;
+        case state::skipped_existing: ++skipped; break;
+        }
+    }
+    std::string report = "\nArtwork writer receipts (not a complete write plan): verified=" +
+        std::to_string(verified) + "; identical=" + std::to_string(unchanged) +
+        "; protected=" + std::to_string(skipped) + "; writer not started=" +
+        std::to_string(preflight) + "; uncertain mutation=" + std::to_string(uncertain) +
+        "; unverified commit=" + std::to_string(unverified) + ".";
+    std::size_t shown = 0;
+    for (int pass=0; pass<2; ++pass) {
+        for (const auto& entry : entries) {
+            const bool priority = entry.state == state::mutation_started || entry.state == state::commit_returned;
+            if ((pass == 0) != priority || shown >= 12) continue;
+            report += "\n - ";
+            report += artwork_report_field(entry.kind) + ": " + artwork_report_target(entry.target) +
+                      " [" + artwork_state_label(entry.state) + "]";
+            ++shown;
+        }
+    }
+    if (shown < entries.size()) report += "\nAdditional receipts not shown: " + std::to_string(entries.size()-shown);
+    report += "\nArtwork plan: " + std::string(journal.plan_sealed() ? "complete" : "not completed") +
+              "; admitted=" + std::to_string(journal.plan_size()) +
+              "; dispatched=" + std::to_string(journal.plan_dispatched()) +
+              "; not dispatched=" + std::to_string(journal.plan_size()-journal.plan_dispatched()) + ".";
+    report += "\nDirectory creation is not tracked. A complete plan is not a transaction. No rollback or automatic retry.";
+    return report;
+}
+
 // Commit returns false for an exact no-op, true only after a completed write.
 // Read back from a new reader; do not retry an uncertain commit or turn
 // cancellation/IO exceptions into success. This is verification, not rollback.
 enum class artwork_commit_result { unchanged, verified, unverified };
 template<class Commit, class Readback>
-artwork_commit_result commit_artwork_with_readback(Commit&& commit, Readback&& readback) {
-    if (!std::forward<Commit>(commit)()) return artwork_commit_result::unchanged;
-    return std::forward<Readback>(readback)() ? artwork_commit_result::verified
-                                             : artwork_commit_result::unverified;
+artwork_commit_result commit_artwork_with_readback(Commit&& commit, Readback&& readback,
+                                                   artwork_receipt* receipt = nullptr) {
+    if (!std::forward<Commit>(commit)()) {
+        if (receipt) receipt->state = artwork_receipt_state::unchanged;
+        return artwork_commit_result::unchanged;
+    }
+    if (receipt) receipt->state = artwork_receipt_state::commit_returned;
+    if (!std::forward<Readback>(readback)()) return artwork_commit_result::unverified;
+    if (receipt) receipt->state = artwork_receipt_state::verified;
+    return artwork_commit_result::verified;
 }
 }

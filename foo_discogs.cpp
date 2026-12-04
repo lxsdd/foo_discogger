@@ -22,12 +22,21 @@
 
 #include "foo_discogs.h"
 #include "discogger_artwork_noop.h"
+#include <cstdio>
 
 using namespace std;
 
 HICON g_icon = nullptr;
 
-static const char* ERROR_IMAGE_NUMBER_REQUIRED = "Cannot save multiple images with the same name. Use %IMAGE_NUMBER% when forming image names.";
+// Preview-only collision detection; the write plan owns actual destinations.
+static void require_artwork_sidecar_claim(discogger_write_safety::artwork_journal* journal,
+        const pfc::string8& path, const pfc::string8& source, bool preview) {
+    using discogger_write_safety::artwork_sidecar_claim;
+    if (journal && journal->claim_sidecar(path.get_ptr(), source.get_ptr()) == artwork_sidecar_claim::conflict) {
+        if (!preview) journal->begin("sidecar collision", path.get_ptr());
+        throw foo_discogs_exception("Different or unidentified artwork sources resolve to the same filename. Choose distinct artwork filenames before retrying.");
+    }
+}
 
 class initquit_discogs : public initquit
 {
@@ -271,9 +280,71 @@ const ReleaseDisc_ptr& foo_discogs::get_discogs_disc(const Release_ptr &release,
 
 typedef std::map<pfc::string8, MemoryBlock>::iterator done_fetches_it;
 
+// Stage first, fetch/write only after every album/artist destination is resolved.
+static MemoryBlock planned_artwork_bytes(const pfc::string8& url,
+        std::map<pfc::string8, MemoryBlock>& cache, abort_callback& abort) {
+    const auto found = cache.find(url);
+    if (found != cache.end()) return found->second;
+    MemoryBlock buffer;
+    discogs_interface->fetcher->fetch_url(url, "", buffer, abort, false);
+    if (!buffer.get_ptr() || !buffer.get_count())
+        throw foo_discogs_exception("Cannot write empty artwork data.");
+    cache.emplace(url, buffer);
+    return buffer;
+}
+static void reject_artwork_plan(discogger_write_safety::artwork_journal* journal,
+        const char* kind, const char* path) {
+    if (journal) journal->begin(kind, path);
+    throw foo_discogs_exception("Artwork plan rejected: conflicting or unsafe destination, source or overwrite policy. No artwork writer has been started by this plan.");
+}
+static void stage_artwork_sidecar(discogger_write_safety::artwork_batch_plan* plan,
+        discogger_write_safety::artwork_journal* journal, const pfc::string8& path,
+        const pfc::string8& directory, const pfc::string8& url, bool overwrite,
+        size_t index, std::map<pfc::string8, MemoryBlock>& cache, abort_callback& abort) {
+    if (!plan || plan->stage(path.get_ptr(), {}, url.get_ptr(), overwrite, index,
+        [path, directory, url, overwrite, journal, &cache, &abort]() {
+            if (!overwrite && foobar2000_io::filesystem::g_exists(path, abort)) {
+                if (journal) journal->skip_existing(path.get_ptr());
+                return false;
+            }
+            auto buffer = planned_artwork_bytes(url, cache, abort);
+            abort.check();
+            ensure_directory_exists(directory);
+            g_discogs->write_image(buffer, path, abort, journal);
+            return true;
+        }) == discogger_write_safety::artwork_plan_admission::rejected)
+        reject_artwork_plan(journal, "sidecar plan rejection", path.get_ptr());
+}
+static std::string artwork_plan_slot(GUID guid) {
+    char key[64];
+    std::snprintf(key, sizeof(key), "%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+        static_cast<unsigned long>(guid.Data1), static_cast<unsigned>(guid.Data2),
+        static_cast<unsigned>(guid.Data3), static_cast<unsigned>(guid.Data4[0]),
+        static_cast<unsigned>(guid.Data4[1]), static_cast<unsigned>(guid.Data4[2]),
+        static_cast<unsigned>(guid.Data4[3]), static_cast<unsigned>(guid.Data4[4]),
+        static_cast<unsigned>(guid.Data4[5]), static_cast<unsigned>(guid.Data4[6]),
+        static_cast<unsigned>(guid.Data4[7]));
+    return key;
+}
+static void stage_artwork_embedded(discogger_write_safety::artwork_batch_plan* plan,
+        discogger_write_safety::artwork_journal* journal, metadb_handle_ptr item,
+        GUID guid, const pfc::string8& url, size_t index,
+        std::map<pfc::string8, MemoryBlock>& cache, abort_callback& abort) {
+    if (!item || item->get_subsong_index() != 0 || !album_art_ids::name_of(guid) || !plan ||
+        plan->stage(item->get_path(), artwork_plan_slot(guid), url.get_ptr(), true, index,
+        [item, guid, url, journal, &cache, &abort]() {
+            auto buffer = planned_artwork_bytes(url, cache, abort);
+            if (guid == album_art_ids::icon) buffer = MemoryBlockToPngIcon(buffer);
+            abort.check();
+            g_discogs->embed_image(buffer, item, guid, abort, journal);
+            return true;
+        }) == discogger_write_safety::artwork_plan_admission::rejected)
+        reject_artwork_plan(journal, "embedded plan rejection", item ? item->get_path() : nullptr);
+}
+
 void foo_discogs::save_album_art(Release_ptr& release, metadb_handle_ptr item,
 	art_download_attribs ada, pfc::array_t<GUID> my_album_art_ids, bit_array_bittable& saved_mask,
-	pfc::array_t<pfc::string8>& done_files, std::map<pfc::string8, MemoryBlock>& done_fetches, threaded_process_status& p_status, abort_callback& p_abort) {
+	pfc::array_t<pfc::string8>& done_files, std::map<pfc::string8, MemoryBlock>& done_fetches, threaded_process_status& p_status, abort_callback& p_abort, const artwork_request_settings& request, discogger_write_safety::artwork_journal* journal, discogger_write_safety::artwork_batch_plan* plan) {
 	if (!release->images.get_size()) {
 		return;
 	}
@@ -293,7 +364,7 @@ void foo_discogs::save_album_art(Release_ptr& release, metadb_handle_ptr item,
 
 	if (ada.write_it) {
 
-		CONF.album_art_directory_string->run_hook(item->get_location(), &info, &hook, directory, nullptr);
+		request.config.album_art_directory_string->run_hook(item->get_location(), &info, &hook, directory, nullptr);
 
 		// hardcoded "nullptr" ?
 		if (!STR_EQUAL(directory, "nullptr") && directory.get_length() != 0) {
@@ -313,7 +384,6 @@ void foo_discogs::save_album_art(Release_ptr& release, metadb_handle_ptr item,
 
 	size_t cimage_batch = 0;
 	size_t offset = 0; //todo: unify album and artist routines
-	pfc::string8 last_path = "";
 
 	std::vector<bool> vwrite_it;
 	std::vector<bool> voverwrite_it;
@@ -335,15 +405,16 @@ void foo_discogs::save_album_art(Release_ptr& release, metadb_handle_ptr item,
 			vwrite_it.resize(cimage_batch);
 			voverwrite_it.resize(cimage_batch);
 			vembed_it.resize(cimage_batch);
-			vwrite_it[wib]		= CONF_MULTI_ARTWORK.getflag(af::alb_sd, wib /*+ offset*/);
-			voverwrite_it[wib]	= CONF_MULTI_ARTWORK.getflag(af::alb_ovr, wib /*+ offset*/);
-			vembed_it[wib]		= CONF_MULTI_ARTWORK.getflag(af::alb_emb, wib /*+ offset*/);
+			vwrite_it[wib]		= request.selection.getflag_readonly(af::alb_sd, wib /*+ offset*/);
+			voverwrite_it[wib]	= request.selection.getflag_readonly(af::alb_ovr, wib /*+ offset*/);
+			vembed_it[wib]		= request.selection.getflag_readonly(af::alb_emb, wib /*+ offset*/);
 		}
 	}
 
-	std::vector<GUID> vembeded_guids;
 
 	for (size_t i = 0; i < cimage_batch; i++) {
+        p_abort.check();
+        if (!release->images[i]) throw foo_discogs_exception("Album artwork identity is unavailable.");
 		pfc::string8 path = directory;
 		bool write_this = vwrite_it[i] && ada.write_it;
 		bool embed_req = true; //only embed first album/artist image on non custom jobs
@@ -351,7 +422,11 @@ void foo_discogs::save_album_art(Release_ptr& release, metadb_handle_ptr item,
 		if (write_this) {
 
 			//skip file match zero guids
-			if (i + offset >= my_album_art_ids.get_count() || my_album_art_ids[i + offset] == zero_guid) {
+			if (i + offset >= my_album_art_ids.get_count()) {
+                if (!ada.to_path_only) throw foo_discogs_exception("Artwork destination mapping is incomplete.");
+                continue;
+            }
+            if (my_album_art_ids[i + offset] == zero_guid) {
 				continue;
 			}
 
@@ -399,7 +474,7 @@ void foo_discogs::save_album_art(Release_ptr& release, metadb_handle_ptr item,
 				if (!file.get_length() && !ada.file_match) {
 					embed_req = true; //req is ok, vembed_it[i] will decide
 				}
-				CONF.album_art_filename_string->run_hook(item->get_location(), &info, &hook, file, nullptr);
+				request.config.album_art_filename_string->run_hook(item->get_location(), &info, &hook, file, nullptr);
 			}
 
 			if (STR_EQUAL(file, "nullptr") || STR_EQUAL(file, "")) {
@@ -411,22 +486,18 @@ void foo_discogs::save_album_art(Release_ptr& release, metadb_handle_ptr item,
 			makeFsCompliant(file);
 			path += file;
 			path += ".jpg";
+            if (ada.to_path_only) require_artwork_sidecar_claim(journal, path, release->images[i]->url, ada.to_path_only);
 
-			if (STR_EQUAL(path, last_path)) {
-				foo_discogs_exception ex;
-				ex << ERROR_IMAGE_NUMBER_REQUIRED;
-				throw ex;
-			}
-			for (size_t walk_done = 0; walk_done < done_files.get_count(); walk_done++) {
-				if (done_files[walk_done].equals(path.get_ptr())) {
-					write_this = false;
-					break;
-				}
-			}
-			if (write_this) {
-				done_files.append_single_val(path);
-			}
-		}
+            // Retain path-only enumeration, but never suppress an actual
+            // plan claim using the old path-only done_files list.
+            if (ada.to_path_only) {
+                bool listed = false;
+                for (size_t walk_done = 0; walk_done < done_files.get_count(); ++walk_done) {
+                    if (done_files[walk_done].equals(path.get_ptr())) { listed = true; break; }
+                }
+                if (!listed) done_files.append_single_val(path);
+            }
+        }
 
 		if (!write_this && (!vembed_it[i] || !embed_req)) {
 			continue;
@@ -436,80 +507,28 @@ void foo_discogs::save_album_art(Release_ptr& release, metadb_handle_ptr item,
 			continue;
 		}
 
-		MemoryBlock buffer;
-
-		if (write_this) {
-
-			if (voverwrite_it[i] || !foobar2000_io::filesystem::g_exists(path, p_abort)) {
-				buffer = done_fetches[release->images[i]->url];
-				if (!buffer.get_ptr()) {
-					auto mbmi = done_fetches.emplace(release->images[i]->url, buffer);
-					g_discogs->fetch_image(mbmi.first->second, release->images[i], p_abort);
-					buffer = mbmi.first->second;
-				}
-				// Path previews and unchanged/failed fetches must not create directories.
-				if (!buffer.get_ptr() || buffer.get_count() == 0) {
-					throw foo_discogs_exception("Cannot write empty artwork data.");
-				}
-				ensure_directory_exists(directory);
-				g_discogs->write_image(buffer, path, p_abort);
-
-				saved_mask.set(i, true);
-			}
-			last_path = path;
-		}
-
-		//embeds
-
-		if (vembed_it[i] && embed_req) {
-
-			if (my_album_art_ids.size() > i + offset) {
-
-				GUID this_guid = my_album_art_ids[i + offset];
-
-				this_guid = IsEqualGUID(this_guid, undef_guid) ? album_art_ids::cover_front : this_guid;
-
-				auto guid_it = std::find_if(vembeded_guids.begin(), vembeded_guids.end(), [=](const auto &w) {
-					return IsEqualGUID(w, this_guid);
-					});
-
-				if (guid_it != std::end(vembeded_guids)) continue;
-
-				if (!buffer.get_count()) {
-
-					buffer = done_fetches[release->images[i]->url];
-
-					if (!buffer.get_ptr()) {
-						auto mbmi = done_fetches.emplace(release->images[i]->url, buffer);
-						g_discogs->fetch_image(mbmi.first->second, release->images[i], p_abort);
-						buffer = mbmi.first->second;
-					}
-				}
-
-				if (this_guid == album_art_ids::icon) {
-
-					MemoryBlock iconbuffer = MemoryBlockToPngIcon(buffer);
-					if (iconbuffer.size()) {
-						g_discogs->embed_image(iconbuffer, item, this_guid, p_abort);
-					}
-				}
-				else {
-					if (buffer.get_ptr()) {
-						g_discogs->embed_image(buffer, item, this_guid, p_abort);
-					}
-				}
-				vembeded_guids.emplace_back(this_guid);
-			}
-			else {
-				log_msg("Invalid index found embeding artist artwork");
-			}
-		}
-	}
+        const auto url = release->images[i]->url;
+        if (write_this) {
+            if (i + offset >= saved_mask.size())
+                throw foo_discogs_exception("Artwork refresh index exceeds the captured mapping.");
+            stage_artwork_sidecar(plan, journal, path, directory, url, voverwrite_it[i],
+                                  i + offset, done_fetches, p_abort);
+        }
+        if (vembed_it[i] && embed_req && (ada.custom_save_or_embed || i == 0)) {
+            if (i + offset >= my_album_art_ids.get_count() || i + offset >= saved_mask.size())
+                throw foo_discogs_exception("Embedded artwork mapping is incomplete.");
+            GUID guid = my_album_art_ids[i + offset];
+            if (guid != zero_guid) {
+                guid = IsEqualGUID(guid, undef_guid) ? album_art_ids::cover_front : guid;
+                stage_artwork_embedded(plan, journal, item, guid, url, i + offset, done_fetches, p_abort);
+            }
+        }
+    }
 }
 
 void foo_discogs::save_artist_art(Release_ptr &release, metadb_handle_ptr item,
 	art_download_attribs ada, pfc::array_t<GUID> my_album_art_ids, bit_array_bittable& saved_mask,
-	pfc::array_t<pfc::string8> &done_files, std::map<pfc::string8, MemoryBlock>& done_fetches, threaded_process_status &p_status, abort_callback &p_abort) {
+	pfc::array_t<pfc::string8> &done_files, std::map<pfc::string8, MemoryBlock>& done_fetches, threaded_process_status &p_status, abort_callback &p_abort, const artwork_request_settings& request, discogger_write_safety::artwork_journal* journal, discogger_write_safety::artwork_batch_plan* plan) {
 
 	// ensure release is loaded
 	release->load(p_status, p_abort);
@@ -556,7 +575,7 @@ void foo_discogs::save_artist_art(Release_ptr &release, metadb_handle_ptr item,
 		}
 
 		if (ada.write_it || ada.embed_it) {
-				save_artist_art(artists, release, item, ada, my_album_art_ids, saved_mask, done_files, done_fetches, p_status, p_abort);
+				save_artist_art(artists, release, item, ada, my_album_art_ids, saved_mask, done_files, done_fetches, p_status, p_abort, request, journal, plan);
 		}
 	}
 	catch (foo_discogs_exception &e) {
@@ -569,7 +588,7 @@ void foo_discogs::save_artist_art(Release_ptr &release, metadb_handle_ptr item,
 
 void foo_discogs::save_artist_art(pfc::array_t<Artist_ptr>& artists, Release_ptr &release, metadb_handle_ptr item,
 	art_download_attribs ada, pfc::array_t<GUID> my_album_art_ids, bit_array_bittable& saved_mask,
-	pfc::array_t<pfc::string8> &done_files, std::map<pfc::string8, MemoryBlock>& done_fetches, threaded_process_status &p_status, abort_callback &p_abort) {
+	pfc::array_t<pfc::string8> &done_files, std::map<pfc::string8, MemoryBlock>& done_fetches, threaded_process_status &p_status, abort_callback &p_abort, const artwork_request_settings& request, discogger_write_safety::artwork_journal* journal, discogger_write_safety::artwork_batch_plan* plan) {
 
 	size_t cartist_art = 0;
 
@@ -594,7 +613,7 @@ void foo_discogs::save_artist_art(pfc::array_t<Artist_ptr>& artists, Release_ptr
 
 	if (ada.write_it) {
 
-		CONF.artist_art_directory_string->run_hook(item->get_location(), &info, &hook, directory, nullptr);
+		request.config.artist_art_directory_string->run_hook(item->get_location(), &info, &hook, directory, nullptr);
 
 		// hardcoded "nullptr" ?
 		if (STR_EQUAL(directory, "nullptr")) {
@@ -609,7 +628,6 @@ void foo_discogs::save_artist_art(pfc::array_t<Artist_ptr>& artists, Release_ptr
 
 	size_t cimage_batch = 0;
 	size_t offset = release->images.get_size();
-	pfc::string8 last_path = "";
 
 	std::vector<bool> vwrite_it;
 	std::vector<bool> voverwrite_it;
@@ -631,26 +649,29 @@ void foo_discogs::save_artist_art(pfc::array_t<Artist_ptr>& artists, Release_ptr
 			vwrite_it.resize(cimage_batch);
 			voverwrite_it.resize(cimage_batch);
 			vembed_it.resize(cimage_batch);
-			vwrite_it[wib] = CONF_MULTI_ARTWORK.getflag(af::art_sd, wib /*+ offset*/);
-			voverwrite_it[wib] = CONF_MULTI_ARTWORK.getflag(af::art_ovr, wib /*+ offset*/);
-			vembed_it[wib] = CONF_MULTI_ARTWORK.getflag(af::art_emb, wib /*+ offset*/);
+			vwrite_it[wib] = request.selection.getflag_readonly(af::art_sd, wib /*+ offset*/);
+			voverwrite_it[wib] = request.selection.getflag_readonly(af::art_ovr, wib /*+ offset*/);
+			vembed_it[wib] = request.selection.getflag_readonly(af::art_emb, wib /*+ offset*/);
 		}
 	}
 
 	bool b_multiple_artist_head = false;
 
-	std::vector<GUID> vembeded_guids;
 
 	Artist_ptr artist;
 
 	for (size_t i = 0; i < cimage_batch; i++) {
+        p_abort.check();
 
 		Artist_ptr artist;
 		size_t artist_img_ndx = ~0;
-		discogs_interface->img_artists_ndx_to_artist(release, i, artist, artist_img_ndx);
+        if (!discogs_interface->img_artists_ndx_to_artist(release, i, artist, artist_img_ndx) ||
+            !artist || artist_img_ndx >= artist->images.get_count() || !artist->images[artist_img_ndx]) {
+            throw foo_discogs_exception("Artist artwork identity is unavailable or inconsistent.");
+        }
 
 		hook.set_artist(&artist);
-		CONF.artist_art_directory_string->run_hook(item->get_location(), &info, &hook, directory, nullptr);
+		request.config.artist_art_directory_string->run_hook(item->get_location(), &info, &hook, directory, nullptr);
 
 		if (vwrite_it[i] && !STR_EQUAL(directory, "nullptr") && directory.get_length() != 0) {
 			if (directory[directory.get_length() - 1] != '\\') {
@@ -663,7 +684,7 @@ void foo_discogs::save_artist_art(pfc::array_t<Artist_ptr>& artists, Release_ptr
 
 		if (i == 0) {
 			pfc::string8 tmp_str, tmp_file;
-			CONF.artist_art_filename_string->run_hook(item->get_location(), &info, &hook, tmp_file, nullptr);
+			request.config.artist_art_filename_string->run_hook(item->get_location(), &info, &hook, tmp_file, nullptr);
 			tmp_str = extract_max_number(tmp_file, 'z');
 			b_multiple_artist_head = STR_EQUAL(tmp_str, release->artists[0]->full_artist->id);
 		}
@@ -673,7 +694,11 @@ void foo_discogs::save_artist_art(pfc::array_t<Artist_ptr>& artists, Release_ptr
 		bool embed_req = true & b_multiple_artist_head;
 
 		if (write_this) {
-			if (i + offset >= my_album_art_ids.get_count() || my_album_art_ids[i + offset] == zero_guid) {
+			if (i + offset >= my_album_art_ids.get_count()) {
+                if (!ada.to_path_only) throw foo_discogs_exception("Artwork destination mapping is incomplete.");
+                continue;
+            }
+            if (my_album_art_ids[i + offset] == zero_guid) {
 				continue;
 			}
 
@@ -724,7 +749,7 @@ void foo_discogs::save_artist_art(pfc::array_t<Artist_ptr>& artists, Release_ptr
 				if (!file.get_length() && !ada.file_match) {
 					embed_req = true; //req is ok, vembed_it[i] will decide
 				}
-				CONF.artist_art_filename_string->run_hook(item->get_location(), &info, &hook, file, nullptr);
+				request.config.artist_art_filename_string->run_hook(item->get_location(), &info, &hook, file, nullptr);
 			}
 
 			if (STR_EQUAL(file, "nullptr") || STR_EQUAL(file, "")) {
@@ -736,23 +761,18 @@ void foo_discogs::save_artist_art(pfc::array_t<Artist_ptr>& artists, Release_ptr
 			makeFsCompliant(file);
 			path += file;
 			path += ".jpg";
+            if (ada.to_path_only) require_artwork_sidecar_claim(journal, path, artist->images[artist_img_ndx]->url, ada.to_path_only);
 
-			if (STR_EQUAL(path, last_path)) {
-				foo_discogs_exception ex;
-				ex << ERROR_IMAGE_NUMBER_REQUIRED;
-				throw ex;
-			}
-
-			for (size_t walk_done = 0; walk_done < done_files.get_count(); walk_done++) {
-				if (done_files[walk_done].equals(path)) {
-					write_this = false;
-					break;
-				}
-			}
-			if (write_this) {
-				done_files.append_single_val(path);
-			}
-		}
+            // Retain path-only enumeration, but never suppress an actual
+            // plan claim using the old path-only done_files list.
+            if (ada.to_path_only) {
+                bool listed = false;
+                for (size_t walk_done = 0; walk_done < done_files.get_count(); ++walk_done) {
+                    if (done_files[walk_done].equals(path.get_ptr())) { listed = true; break; }
+                }
+                if (!listed) done_files.append_single_val(path);
+            }
+        }
 
 		if (!write_this && (!vembed_it[i] || !embed_req)) {
 			continue;
@@ -762,71 +782,24 @@ void foo_discogs::save_artist_art(pfc::array_t<Artist_ptr>& artists, Release_ptr
 			continue;
 		}
 
-		MemoryBlock buffer;
-
-		if (write_this) {
-
-			if (voverwrite_it[i] || !foobar2000_io::filesystem::filesystem::g_exists(path, p_abort)) {
-				
-				buffer = done_fetches[artist->images[artist_img_ndx]->url];
-				if (!buffer.get_ptr()) {
-					auto mbmi = done_fetches.emplace(artist->images[artist_img_ndx]->url, buffer);
-					g_discogs->fetch_image(mbmi.first->second, artist->images[artist_img_ndx], p_abort);
-					buffer = mbmi.first->second;
-				}
-
-				// Path previews and unchanged/failed fetches must not create directories.
-				if (!buffer.get_ptr() || buffer.get_count() == 0) {
-					throw foo_discogs_exception("Cannot write empty artwork data.");
-				}
-				ensure_directory_exists(directory);
-				g_discogs->write_image(buffer, path, p_abort);
-				saved_mask.set(i + offset, true);
-			}
-			last_path = path;
-		}
-
-		//embeds do not check overwrites (always writes)
-
-		if (vembed_it[i] && embed_req) {
-
-			if (my_album_art_ids.size() > i + offset) {
-
-				GUID this_guid = my_album_art_ids[i + offset];
-				//default to artist
-				this_guid = IsEqualGUID(this_guid, undef_guid) ? album_art_ids::artist : this_guid;
-
-				auto guid_it = std::find_if(vembeded_guids.begin(), vembeded_guids.end(), [=](const auto& w) {
-					return IsEqualGUID(w, this_guid);
-					});
-
-				if (guid_it != std::end(vembeded_guids)) continue;
-
-				buffer = done_fetches[artist->images[artist_img_ndx]->url];
-				if (!buffer.get_ptr()) {					
-					auto mbmi = done_fetches.emplace(artist->images[artist_img_ndx]->url, buffer);
-					g_discogs->fetch_image(mbmi.first->second, artist->images[artist_img_ndx], p_abort);
-					buffer = mbmi.first->second;
-				}
-
-				if (this_guid == album_art_ids::icon) {
-
-					MemoryBlock iconbuffer = MemoryBlockToPngIcon(buffer);
-					g_discogs->embed_image(iconbuffer, item, this_guid, p_abort);
-				}
-				else {
-					g_discogs->embed_image(buffer, item, this_guid, p_abort);
-				}
-
-				vembeded_guids.emplace_back(this_guid);
-			}
-			else {
-				log_msg("Invalid index found embeding artist artwork");
-			}
-		}
-	}
+        const auto url = artist->images[artist_img_ndx]->url;
+        if (write_this) {
+            if (i + offset >= saved_mask.size())
+                throw foo_discogs_exception("Artwork refresh index exceeds the captured mapping.");
+            stage_artwork_sidecar(plan, journal, path, directory, url, voverwrite_it[i],
+                                  i + offset, done_fetches, p_abort);
+        }
+        if (vembed_it[i] && embed_req && (ada.custom_save_or_embed || i == 0)) {
+            if (i + offset >= my_album_art_ids.get_count() || i + offset >= saved_mask.size())
+                throw foo_discogs_exception("Embedded artwork mapping is incomplete.");
+            GUID guid = my_album_art_ids[i + offset];
+            if (guid != zero_guid) {
+                guid = IsEqualGUID(guid, undef_guid) ? album_art_ids::artist : guid;
+                stage_artwork_embedded(plan, journal, item, guid, url, i + offset, done_fetches, p_abort);
+            }
+        }
+    }
 }
-
 
 void foo_discogs::fetch_image(MemoryBlock &buffer, Image_ptr &image, abort_callback &p_abort) {
 	if (!image->url.get_length()) {
@@ -849,7 +822,9 @@ void foo_discogs::fetch_image(MemoryBlock &buffer, Image_ptr &image, abort_callb
 	}
 }
 
-void foo_discogs::write_image(MemoryBlock &buffer, const pfc::string8 &full_path, abort_callback &p_abort) {
+void foo_discogs::write_image(MemoryBlock &buffer, const pfc::string8 &full_path, abort_callback &p_abort,
+                              discogger_write_safety::artwork_journal* journal) {
+    auto* receipt = journal ? &journal->begin("sidecar", full_path.get_ptr()) : nullptr;
     // The SDK stages the replacement. Verify the actual new bytes separately;
     // a completed SDK call alone does not establish a successful postimage.
     if (!buffer.get_ptr() || buffer.get_count() == 0) {
@@ -874,9 +849,10 @@ void foo_discogs::write_image(MemoryBlock &buffer, const pfc::string8 &full_path
                 return false; // Exact no-op, preserves file and timestamp.
             }
             p_abort.check();
+            discogger_write_safety::artwork_mutation_started(receipt);
             fs->rewrite_file(full_path.get_ptr(), p_abort, 10.0, buffer.get_ptr(), buffer.get_count());
             return true;
-        }, matches_on_disk);
+        }, matches_on_disk, receipt);
         if (outcome == discogger_write_safety::artwork_commit_result::unverified) {
             throw foo_discogs_exception("Sidecar artwork readback differs after commit. Inspect the file before retrying; no rollback was performed.");
         }
@@ -887,7 +863,20 @@ void foo_discogs::write_image(MemoryBlock &buffer, const pfc::string8 &full_path
     }
 }
 
-void foo_discogs::embed_image(MemoryBlock &buffer, metadb_handle_ptr item, GUID embed_guid, abort_callback &p_abort) {
+void foo_discogs::embed_image(MemoryBlock &buffer, metadb_handle_ptr item, GUID embed_guid, abort_callback &p_abort,
+                              discogger_write_safety::artwork_journal* journal) {
+    // Keep an exact slot identity even for an unknown/custom GUID; no URLs or
+    // credential material are included in the transient failure dialog.
+    char slot[128];
+    const char* slot_name = album_art_ids::name_of(embed_guid);
+    std::snprintf(slot, sizeof(slot), "embedded %s [%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X]",
+        slot_name ? slot_name : "custom", static_cast<unsigned long>(embed_guid.Data1), static_cast<unsigned>(embed_guid.Data2),
+        static_cast<unsigned>(embed_guid.Data3), static_cast<unsigned>(embed_guid.Data4[0]),
+        static_cast<unsigned>(embed_guid.Data4[1]), static_cast<unsigned>(embed_guid.Data4[2]),
+        static_cast<unsigned>(embed_guid.Data4[3]), static_cast<unsigned>(embed_guid.Data4[4]),
+        static_cast<unsigned>(embed_guid.Data4[5]), static_cast<unsigned>(embed_guid.Data4[6]),
+        static_cast<unsigned>(embed_guid.Data4[7]));
+    auto* receipt = journal ? &journal->begin(slot, item ? item->get_path() : nullptr) : nullptr;
     if (!buffer.get_ptr() || buffer.get_count() == 0) {
         throw foo_discogs_exception("Cannot embed empty artwork data.");
     }
@@ -912,6 +901,7 @@ void foo_discogs::embed_image(MemoryBlock &buffer, metadb_handle_ptr item, GUID 
         }
         p_abort.check();
         album_art_data_ptr data = album_art_data_impl::g_create(buffer.get_ptr(), buffer.get_count());
+        discogger_write_safety::artwork_mutation_started(receipt);
         editor->remove(embed_guid);
         editor->set(embed_guid, data, p_abort);
         editor->commit(p_abort);
@@ -927,7 +917,7 @@ void foo_discogs::embed_image(MemoryBlock &buffer, metadb_handle_ptr item, GUID 
         } catch (const exception_album_art_not_found&) {
             return false;
         }
-    });
+    }, receipt);
     if (outcome == discogger_write_safety::artwork_commit_result::unverified) {
         throw foo_discogs_exception("Embedded artwork readback differs after commit. Inspect the physical file before retrying; no rollback was performed.");
     }

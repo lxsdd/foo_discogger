@@ -21,6 +21,8 @@ class foo_discogs_threaded_locked_process_callback;
 class CFindReleaseDialog;
 class CFindReleaseArtistDialog;
 class CTrackMatchingDialog;
+struct artwork_request_settings;
+namespace discogger_write_safety { class artwork_journal; class artwork_batch_plan; }
 class CPreviewTagsDialog;
 class CPreviewLeadingTagDialog;
 class CTagMappingDialog;
@@ -109,13 +111,13 @@ public:
 	//tree, will crash locked and called from the same thread
 	std::mutex tree_locked_mutex;
 
-	void save_album_art(Release_ptr &release, metadb_handle_ptr item, art_download_attribs ada, pfc::array_t<GUID> album_art_ids, bit_array_bittable &saved_mask, pfc::array_t<pfc::string8> &done_files, std::map<pfc::string8, MemoryBlock> &done_fetches, threaded_process_status &p_status, abort_callback &p_abort);
-	void save_artist_art(Release_ptr &release, metadb_handle_ptr item, art_download_attribs ada, pfc::array_t<GUID> album_art_ids, bit_array_bittable& saved_mask, pfc::array_t<pfc::string8> &done_files, std::map<pfc::string8, MemoryBlock>& done_fetches, threaded_process_status &p_status, abort_callback &p_abort);
-	void save_artist_art(pfc::array_t<Artist_ptr> &artists, Release_ptr &release, metadb_handle_ptr item, art_download_attribs ada, pfc::array_t<GUID> album_art_ids, bit_array_bittable& saved_mask, pfc::array_t<pfc::string8> &done_files, std::map<pfc::string8, MemoryBlock>& done_fetches, threaded_process_status &p_status, abort_callback &p_abort);
+	void save_album_art(Release_ptr &release, metadb_handle_ptr item, art_download_attribs ada, pfc::array_t<GUID> album_art_ids, bit_array_bittable &saved_mask, pfc::array_t<pfc::string8> &done_files, std::map<pfc::string8, MemoryBlock> &done_fetches, threaded_process_status &p_status, abort_callback &p_abort, const artwork_request_settings& request, discogger_write_safety::artwork_journal* journal, discogger_write_safety::artwork_batch_plan* plan);
+	void save_artist_art(Release_ptr &release, metadb_handle_ptr item, art_download_attribs ada, pfc::array_t<GUID> album_art_ids, bit_array_bittable& saved_mask, pfc::array_t<pfc::string8> &done_files, std::map<pfc::string8, MemoryBlock>& done_fetches, threaded_process_status &p_status, abort_callback &p_abort, const artwork_request_settings& request, discogger_write_safety::artwork_journal* journal, discogger_write_safety::artwork_batch_plan* plan);
+	void save_artist_art(pfc::array_t<Artist_ptr> &artists, Release_ptr &release, metadb_handle_ptr item, art_download_attribs ada, pfc::array_t<GUID> album_art_ids, bit_array_bittable& saved_mask, pfc::array_t<pfc::string8> &done_files, std::map<pfc::string8, MemoryBlock>& done_fetches, threaded_process_status &p_status, abort_callback &p_abort, const artwork_request_settings& request, discogger_write_safety::artwork_journal* journal, discogger_write_safety::artwork_batch_plan* plan);
 
 	void fetch_image(MemoryBlock &buffer, Image_ptr &image, abort_callback &p_abort);
-	void write_image(MemoryBlock &buffer, const pfc::string8 &full_path, abort_callback &p_abort);
-	void embed_image(MemoryBlock &buffer, metadb_handle_ptr item, GUID embed_guid, abort_callback &p_abort);
+	void write_image(MemoryBlock &buffer, const pfc::string8 &full_path, abort_callback &p_abort, discogger_write_safety::artwork_journal* journal = nullptr);
+	void embed_image(MemoryBlock &buffer, metadb_handle_ptr item, GUID embed_guid, abort_callback &p_abort, discogger_write_safety::artwork_journal* journal = nullptr);
 
 	bool gave_oauth_warning = false;
 

@@ -643,7 +643,7 @@ assert ">(payload->infos_to_write, outptr)" in manager
 assert manager.index("payload->staged_infos.append_copy(wrapper->info)") < manager.index("api->update_info_async_simple(")
 assert "m_gate.finish(success" in manager
 assert "m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved)" in tasks
-assert "artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease]" in tasks
+assert "artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request]" in tasks
 assert tasks.index("artwork_after_tags = [release_id") < tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved)")
 assert "new service_impl_t<download_art_task>" in tasks[tasks.index("artwork_after_tags = [release_id"):tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved)")]
 print("PASS: dependent artwork is gated by asynchronous physical tag completion; positive/negative portable gate tests are separate.")
@@ -1331,12 +1331,12 @@ art_source = (root / "foo_discogs.cpp").read_text(encoding="utf-8-sig")
 album_write = art_source[art_source.index("void foo_discogs::save_album_art("):art_source.index("void foo_discogs::save_artist_art(")]
 artist_write = art_source[art_source.index("void foo_discogs::save_artist_art(pfc::array_t<Artist_ptr>&"):art_source.index("void foo_discogs::fetch_image(")]
 for artwork_branch in (album_write, artist_write):
-    assert artwork_branch.count("ensure_directory_exists(directory);") == 1
-    assert artwork_branch.index("if (ada.to_path_only)") < artwork_branch.index("ensure_directory_exists(directory);")
-    assert artwork_branch.index("ensure_directory_exists(directory);") < artwork_branch.index("g_discogs->write_image(buffer, path, p_abort);")
+    assert artwork_branch.count("stage_artwork_sidecar(plan, journal,") == 1
+    assert artwork_branch.index("if (ada.to_path_only)") < artwork_branch.index("stage_artwork_sidecar(plan, journal,")
+    assert "ensure_directory_exists(" not in artwork_branch
     assert "directory.get_length() != 0" in artwork_branch
     assert "bool write_this = vwrite_it[i] && ada.write_it;" in artwork_branch
-    assert "Cannot write empty artwork data." in artwork_branch
+    assert "stage_artwork_embedded(plan, journal," in artwork_branch
 chained_art = (root / "tasks.cpp").read_text(encoding="utf-8-sig")
 chained_art = chained_art[chained_art.index("void download_art_task::safe_run"):chained_art.index("download_art_paths_task::download_art_paths_task")]
 assert chained_art.index("discogger_require_physical_targets(items);") < chained_art.index("get_release(lkey")
@@ -3729,7 +3729,7 @@ print("PASS: incomplete preferences disabled, tab bounds checked and settings re
 
 # A completed artwork SDK commit must be verified by a freshly opened reader.
 assert 'commit_artwork_with_readback([&]()' in sidecar and 'commit_artwork_with_readback([&]()' in embedded
-assert '}, matches_on_disk);' in sidecar
+assert '}, matches_on_disk, receipt);' in sidecar
 assert sidecar.index('fs->rewrite_file(') < sidecar.index('artwork_commit_result::unverified')
 assert embedded.index('item->get_subsong_index() != 0') < embedded.index('api->acquire_write(')
 assert embedded.index('editor->commit(p_abort)') < embedded.index('album_art_editor_instance_ptr verifier') < embedded.index('verifier->query(embed_guid, p_abort)')
@@ -3737,3 +3737,49 @@ assert 'artwork_commit_result::unverified' in embedded
 assert 'invalid-target-denial' in (root / "tests/native-media-writer-qa.inc").read_text(encoding="utf-8-sig")
 assert "INVALID_TARGETS=DENIED" in (root / "scripts/host-discogger-gui.ps1").read_text(encoding="utf-8-sig")
 print("PASS: actual sidecar and embedded postcommit readback, physical-only low-level guard.")
+
+# Artwork requests must remain independent of mutable UI configuration.
+artwork_tasks = (root / "tasks.cpp").read_text(encoding="utf-8-sig")
+for begin, end in (("void download_art_task::safe_run(", "download_art_paths_task::download_art_paths_task"),
+                   ("void download_art_paths_task::safe_run(", "const char* download_art_paths_task::fatal_failure_context")):
+    worker = artwork_tasks[artwork_tasks.index(begin):artwork_tasks.index(end)]
+    assert "const auto& request = *m_artwork_request;" in worker
+    assert "CONF_MULTI_ARTWORK" not in worker and "CONF_ARTWORK_GUIDS" not in worker and "CONF." not in worker
+    assert worker.count("p_status, p_abort, request, &m_artwork_journal,") == 2
+assert artwork_tasks.index("const auto artwork_request = m_artwork_request;") < artwork_tasks.index("artwork_after_tags = [release_id")
+artwork_impl = (root / "foo_discogs.cpp").read_text(encoding="utf-8-sig")
+artwork_impl = artwork_impl[artwork_impl.index("void foo_discogs::save_album_art("):artwork_impl.index("void foo_discogs::fetch_image(")]
+assert "CONF_MULTI_ARTWORK" not in artwork_impl and "CONF." not in artwork_impl
+assert artwork_impl.count("request.selection.getflag_readonly(") == 6
+assert "REQUEST_SNAPSHOT=PASS" in (root / "scripts/host-discogger-gui.ps1").read_text(encoding="utf-8-sig")
+print("PASS: artwork workers retain captured UI settings and non-mutating selection reads.")
+
+# Verify receipt capture at the initiating tag operation, and each true writer.
+assert "m_artwork_request(capture_artwork_request())" in art_header
+assert "m_artwork_skip_flags(CONF.album_art_skip_default_cust)" in art_header
+assert "int lpskip = m_artwork_skip_flags;" in artwork_tasks
+assert "const auto artwork_request = capture_artwork_request();" not in artwork_tasks
+assert sidecar.index('artwork_mutation_started(receipt)') < sidecar.index('fs->rewrite_file(')
+assert embedded.index('artwork_mutation_started(receipt)') < embedded.index('editor->remove(embed_guid)')
+assert 'journal->begin("sidecar", full_path.get_ptr())' in sidecar
+assert 'journal->begin(slot, item ? item->get_path() : nullptr)' in embedded
+assert artwork_source.count('journal->skip_existing(path.get_ptr())') == 1
+assert artwork_tasks.count('artwork_failure_report(m_artwork_journal)') == 2
+assert artwork_tasks.count('add_error(fatal_failure_context(), true);') == 2
+assert (root / "scripts/host-discogger-gui.ps1").read_text(encoding="utf-8-sig").count("'RECEIPTS=PASS'") == 2
+assert artwork_impl.count('require_artwork_sidecar_claim(journal, path,') == 2
+assert 'if (!discogs_interface->img_artists_ndx_to_artist(release, i, artist, artist_img_ndx)' in artwork_impl
+assert 'DESTINATION_CONFLICT=DENIED' in (root / "scripts/host-discogger-gui.ps1").read_text(encoding="utf-8-sig")
+print("PASS: initiating artwork snapshot, native write receipts and cross-pass destination claim guards wired.")
+
+# Complete logical plan before dispatch, using the same frozen destination and
+# source values; no second titleformat evaluation or direct in-loop mutation.
+assert artwork_tasks.count("plan.execute([&]() { p_abort.check(); }") == 2
+assert artwork_tasks.count("plan.protect_physical(") == 2
+assert artwork_impl.count("stage_artwork_sidecar(plan, journal,") == 2
+assert artwork_impl.count("stage_artwork_embedded(plan, journal,") == 2
+assert "g_discogs->write_image(" not in artwork_impl and "g_discogs->embed_image(" not in artwork_impl
+assert "vembeded_guids" not in artwork_impl
+assert all(marker in (root / "scripts/host-discogger-gui.ps1").read_text(encoding="utf-8-sig")
+           for marker in ("BATCH_PLAN_ZERO_WRITES=PASS", "BATCH_PLAN_NOOP=PASS", "EMBEDDED_PLAN_ZERO_WRITES=PASS"))
+print("PASS: complete frozen artwork planning, cross-pass destination and slot claims, single dispatch.")

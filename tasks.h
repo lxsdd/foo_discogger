@@ -12,6 +12,7 @@
 #include "discogger_artist_load_ownership.h"
 
 #include "track_matching_dialog.h"
+#include "track_matching_utils.h"
 #include "preview_dialog.h"
 #include "preview_leading_tag_dialog.h"
 
@@ -110,6 +111,8 @@ class write_tags_task : public foo_discogs_threaded_process_callback
 {
 public:
 	write_tags_task(TagWriter_ptr tag_writer) : m_tag_writer(tag_writer),
+        m_artwork_request(capture_artwork_request()),
+        m_artwork_skip_flags(CONF.album_art_skip_default_cust),
         m_write_lease(discogger_write_safety::acquire_physical_write_lease()) {
         if (!m_write_lease) throw locked_task_exception("Another Discogger tag/artwork write is active");
     }
@@ -117,6 +120,8 @@ public:
 
 private:
 	TagWriter_ptr m_tag_writer;
+    const artwork_request_ptr m_artwork_request;
+    const int m_artwork_skip_flags;
     discogger_write_safety::async_write_gate::lease m_write_lease;
 
 	void safe_run(threaded_process_status &p_status, abort_callback &p_abort) override;
@@ -130,13 +135,16 @@ class download_art_task : public foo_discogs_threaded_process_callback
 {
 public:
 	download_art_task(pfc::string8 release_id, metadb_handle_list items, bool file_match,
-        discogger_write_safety::async_write_gate::lease write_lease = {});
+        discogger_write_safety::async_write_gate::lease write_lease = {}, artwork_request_ptr request = {});
 	void start();
 
 private:
 	pfc::string8 release_id;
 	metadb_handle_list items;
 	bool m_file_match;
+    const artwork_request_ptr m_artwork_request;
+    discogger_write_safety::artwork_journal m_artwork_journal;
+    mutable std::string m_artwork_report;
     discogger_write_safety::async_write_gate::lease m_write_lease;
 
 	void safe_run(threaded_process_status &p_status, abort_callback &p_abort) override;
@@ -160,6 +168,9 @@ private:
 	metadb_handle_list m_items;
 	bool m_to_path_only; // Preview mode must never mutate external/embedded artwork.
 	bool m_file_match;
+    const artwork_request_ptr m_artwork_request;
+    discogger_write_safety::artwork_journal m_artwork_journal;
+    mutable std::string m_artwork_report;
     discogger_write_safety::async_write_gate::lease m_write_lease;
 
 	std::vector<std::pair<pfc::string8, bit_array_bittable>> m_vres;

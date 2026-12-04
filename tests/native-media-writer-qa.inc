@@ -829,35 +829,85 @@ void run_disposable_sidecar_artwork_qa() {
         return buffer;
     };
     abort_callback_dummy abort;
+    discogger_write_safety::artwork_journal sidecar_journal;
     auto original_buffer = buffer_for(original);
     const auto original_time = std::filesystem::last_write_time(sidecar);
     qa_sidecar_artwork_stage = "first-noop";
-    g_discogs->write_image(original_buffer, host_path, abort);
+    g_discogs->write_image(original_buffer, host_path, abort, &sidecar_journal);
     if (bytes() != original || std::filesystem::last_write_time(sidecar) != original_time)
         throw std::runtime_error("Identical sidecar artwork was rewritten.");
     auto replacement_buffer = buffer_for(replacement);
     qa_sidecar_artwork_stage = "replacement";
-    g_discogs->write_image(replacement_buffer, host_path, abort);
+    g_discogs->write_image(replacement_buffer, host_path, abort, &sidecar_journal);
     if (bytes() != replacement)
         throw std::runtime_error("Sidecar artwork replacement did not commit.");
     const auto replacement_time = std::filesystem::last_write_time(sidecar);
     qa_sidecar_artwork_stage = "second-noop";
-    g_discogs->write_image(replacement_buffer, host_path, abort);
+    g_discogs->write_image(replacement_buffer, host_path, abort, &sidecar_journal);
     if (bytes() != replacement ||
         std::filesystem::last_write_time(sidecar) != replacement_time)
         throw std::runtime_error("Repeated sidecar artwork was rewritten.");
     qa_sidecar_artwork_stage = "empty-denial";
     MemoryBlock empty;
     bool denied = false;
-    try { g_discogs->write_image(empty, host_path, abort); }
+    try { g_discogs->write_image(empty, host_path, abort, &sidecar_journal); }
     catch (const foo_discogs_exception&) { denied = true; }
     if (!denied || bytes() != replacement ||
         std::filesystem::last_write_time(sidecar) != replacement_time)
         throw std::runtime_error("Empty sidecar artwork request changed existing file.");
+    qa_sidecar_artwork_stage = "receipts";
+    using receipt_state = discogger_write_safety::artwork_receipt_state;
+    const auto& receipts = sidecar_journal.entries();
+    if (receipts.size() != 4 || receipts[0].state != receipt_state::unchanged ||
+        receipts[1].state != receipt_state::verified || receipts[2].state != receipt_state::unchanged ||
+        receipts[3].state != receipt_state::preflight || receipts[1].target != host_path.get_ptr())
+        throw std::runtime_error("Native sidecar receipt classification mismatch.");
+    qa_sidecar_artwork_stage = "destination-conflict";
+    discogger_write_safety::artwork_journal claims;
+    require_artwork_sidecar_claim(&claims, host_path, pfc::string8("synthetic-A"), false);
+    require_artwork_sidecar_claim(&claims, host_path, pfc::string8("synthetic-A"), false);
+    bool collision_denied = false;
+    try { require_artwork_sidecar_claim(&claims, host_path, pfc::string8("synthetic-B"), false); }
+    catch (const foo_discogs_exception&) { collision_denied = true; }
+    if (!collision_denied || claims.entries().size() != 1 ||
+        claims.entries()[0].state != receipt_state::preflight || bytes() != replacement ||
+        std::filesystem::last_write_time(sidecar) != replacement_time)
+        throw std::runtime_error("Conflicting destination was not safely denied.");
+    qa_sidecar_artwork_stage = "batch-plan-conflict";
+    discogger_write_safety::artwork_journal planned_journal;
+    discogger_write_safety::artwork_batch_plan planned(planned_journal);
+    using admission = discogger_write_safety::artwork_plan_admission;
+    int dispatched = 0;
+    const auto alternate = host_path;
+    if (planned.stage(host_path.get_ptr(), {}, "synthetic-A", true, 0, [&]() {
+            ++dispatched; g_discogs->write_image(original_buffer, host_path, abort, &planned_journal); return true;
+        }) != admission::added ||
+        planned.stage(alternate.get_ptr(), {}, "synthetic-B", true, 1, [&]() { ++dispatched; return true; }) != admission::rejected)
+        throw std::runtime_error("Native conflicting plan did not reject.");
+    bool execution_denied = false;
+    try { planned.execute([&]() { abort.check(); }, [](size_t) {}); }
+    catch (const std::logic_error&) { execution_denied = true; }
+    if (!execution_denied || dispatched != 0 || !planned_journal.entries().empty() ||
+        bytes() != replacement || std::filesystem::last_write_time(sidecar) != replacement_time)
+        throw std::runtime_error("Native rejected artwork plan started a physical writer.");
+    qa_sidecar_artwork_stage = "batch-plan-noop";
+    discogger_write_safety::artwork_journal noop_journal;
+    discogger_write_safety::artwork_batch_plan noop_plan(noop_journal);
+    int noop_writers = 0;
+    auto noop_action = [&]() { ++noop_writers; g_discogs->write_image(replacement_buffer, host_path, abort, &noop_journal); return true; };
+    if (noop_plan.stage(host_path.get_ptr(), {}, "synthetic-B", true, 0, noop_action) != admission::added ||
+        noop_plan.stage(host_path.get_ptr(), {}, "synthetic-B", true, 1, noop_action) != admission::duplicate)
+        throw std::runtime_error("Native identical plan did not deduplicate.");
+    std::vector<size_t> refreshes;
+    noop_plan.execute([&]() { abort.check(); }, [&](size_t i) { refreshes.push_back(i); });
+    if (noop_writers != 1 || refreshes != std::vector<size_t>{0,1} || noop_journal.entries().size() != 1 ||
+        noop_journal.entries()[0].state != receipt_state::unchanged || bytes() != replacement ||
+        std::filesystem::last_write_time(sidecar) != replacement_time)
+        throw std::runtime_error("Native unique no-op plan evidence differs.");
     qa_sidecar_artwork_stage = "evidence";
     std::ofstream out(marker);
     if (!out) throw std::runtime_error("Cannot record sidecar artwork QA.");
-    out << "NOOP=PASS\nREPLACE=PASS\nEMPTY=DENIED\n";
+    out << "NOOP=PASS\nREPLACE=PASS\nEMPTY=DENIED\nRECEIPTS=PASS\nDESTINATION_CONFLICT=DENIED\nBATCH_PLAN_ZERO_WRITES=PASS\nBATCH_PLAN_NOOP=PASS\n";
     out.flush();
     if (!out) throw std::runtime_error("Cannot flush sidecar artwork QA.");
 }
@@ -894,6 +944,35 @@ void run_disposable_embedded_artwork_qa() {
         _wcsnicmp(folder.c_str(), prefix.c_str(), prefix.size()) != 0 ||
         !std::filesystem::is_directory(folder))
         throw std::runtime_error("Unsafe embedded artwork QA directory.");
+    qa_embedded_artwork_stage = "request-snapshot";
+    {
+        CConf config;
+        config.save_album_art = true;
+        config.embed_artist_art = false;
+        config.album_art_filename_string = "original-cover";
+        multi_uartwork selection;
+        selection.setflag(af::alb_sd, 30, true);
+        selection.setflag(af::art_emb, 31, true);
+        uartwork_guids guids;
+        guids.append_single_val(album_art_ids::cover_front);
+        const artwork_request_settings request(config, selection, guids);
+        const auto blocks = request.selection.vuart.size();
+        config.save_album_art = false;
+        config.embed_artist_art = true;
+        config.album_art_filename_string = "changed-cover";
+        selection.setflag(af::alb_sd, 30, false);
+        selection.setflag(af::art_emb, 31, false);
+        selection.setflag(af::alb_sd, 62, true);
+        guids[0] = album_art_ids::cover_back;
+        if (!request.config.save_album_art || request.config.embed_artist_art ||
+            std::strcmp(static_cast<const char*>(request.config.album_art_filename_string), "original-cover") != 0 ||
+            !request.selection.getflag_readonly(af::alb_sd, 30) ||
+            !request.selection.getflag_readonly(af::art_emb, 31) ||
+            request.selection.getflag_readonly(af::alb_sd, 62) ||
+            request.selection.vuart.size() != blocks || request.guids.get_count() != 1 ||
+            !pfc::guid_equal(request.guids[0], album_art_ids::cover_front))
+            throw std::runtime_error("Artwork request changed after capture.");
+    }
     qa_embedded_artwork_stage = "fixture";
     const auto flac = folder / "synthetic-embedded.flac";
     const auto marker = folder / "qa-embedded-artwork.txt";
@@ -937,12 +1016,13 @@ void run_disposable_embedded_artwork_qa() {
     std::memcpy(picture.get_ptr(), front.data(), front.size());
     const auto original_bytes = raw_file();
     const auto original_time = std::filesystem::last_write_time(flac);
+    discogger_write_safety::artwork_journal embedded_journal;
     qa_embedded_artwork_stage = "front-noop";
-    g_discogs->embed_image(picture, item, album_art_ids::cover_front, abort);
+    g_discogs->embed_image(picture, item, album_art_ids::cover_front, abort, &embedded_journal);
     if (raw_file() != original_bytes || std::filesystem::last_write_time(flac) != original_time)
         throw std::runtime_error("Identical embedded front cover was rewritten.");
     qa_embedded_artwork_stage = "back-add";
-    g_discogs->embed_image(picture, item, album_art_ids::cover_back, abort);
+    g_discogs->embed_image(picture, item, album_art_ids::cover_back, abort, &embedded_journal);
     const auto updated_bytes = raw_file();
     if (updated_bytes == original_bytes ||
         query_image(album_art_ids::cover_front) != front ||
@@ -961,13 +1041,13 @@ void run_disposable_embedded_artwork_qa() {
         throw std::runtime_error("Embedded artwork commit changed physical FLAC tags.");
     const auto updated_time = std::filesystem::last_write_time(flac);
     qa_embedded_artwork_stage = "back-noop";
-    g_discogs->embed_image(picture, item, album_art_ids::cover_back, abort);
+    g_discogs->embed_image(picture, item, album_art_ids::cover_back, abort, &embedded_journal);
     if (raw_file() != updated_bytes || std::filesystem::last_write_time(flac) != updated_time)
         throw std::runtime_error("Repeated embedded back cover was rewritten.");
     qa_embedded_artwork_stage = "empty-denial";
     MemoryBlock empty;
     bool denied = false;
-    try { g_discogs->embed_image(empty, item, album_art_ids::cover_back, abort); }
+    try { g_discogs->embed_image(empty, item, album_art_ids::cover_back, abort, &embedded_journal); }
     catch (const foo_discogs_exception&) { denied = true; }
     if (!denied || raw_file() != updated_bytes ||
         std::filesystem::last_write_time(flac) != updated_time)
@@ -978,16 +1058,43 @@ void run_disposable_embedded_artwork_qa() {
         throw std::runtime_error("Expected virtual fixture handle.");
     for (const auto& target : {metadb_handle_ptr{}, virtual_target}) {
         bool rejected = false;
-        try { g_discogs->embed_image(picture, target, album_art_ids::cover_back, abort); }
+        try { g_discogs->embed_image(picture, target, album_art_ids::cover_back, abort, &embedded_journal); }
         catch (const foo_discogs_exception&) { rejected = true; }
         if (!rejected || raw_file() != updated_bytes ||
             std::filesystem::last_write_time(flac) != updated_time)
             throw std::runtime_error("Invalid/virtual embedded artwork target was not denied safely.");
     }
+    qa_embedded_artwork_stage = "receipts";
+    using receipt_state = discogger_write_safety::artwork_receipt_state;
+    const auto& receipts = embedded_journal.entries();
+    if (receipts.size() != 6 || receipts[0].state != receipt_state::unchanged ||
+        receipts[1].state != receipt_state::verified || receipts[2].state != receipt_state::unchanged ||
+        receipts[3].state != receipt_state::preflight || receipts[4].state != receipt_state::preflight ||
+        receipts[5].state != receipt_state::preflight || receipts[0].kind == receipts[1].kind ||
+        receipts[1].target != item->get_path())
+        throw std::runtime_error("Native embedded receipt classification mismatch.");
+    qa_embedded_artwork_stage = "embedded-plan-conflict";
+    discogger_write_safety::artwork_journal slot_journal;
+    discogger_write_safety::artwork_batch_plan slot_plan(slot_journal);
+    using admission = discogger_write_safety::artwork_plan_admission;
+    const auto back_slot = artwork_plan_slot(album_art_ids::cover_back);
+    int slot_writers = 0;
+    if (!slot_plan.protect_physical(item->get_path()) ||
+        slot_plan.stage(item->get_path(), back_slot, "synthetic-A", true, 0, [&]() {
+            ++slot_writers; g_discogs->embed_image(picture, item, album_art_ids::cover_back, abort, &slot_journal); return true;
+        }) != admission::added ||
+        slot_plan.stage(item->get_path(), back_slot, "synthetic-B", true, 1, [&]() { ++slot_writers; return true; }) != admission::rejected)
+        throw std::runtime_error("Native conflicting embedded slot plan did not reject.");
+    bool slot_denied = false;
+    try { slot_plan.execute([&]() { abort.check(); }, [](size_t) {}); }
+    catch (const std::logic_error&) { slot_denied = true; }
+    if (!slot_denied || slot_writers != 0 || !slot_journal.entries().empty() || raw_file() != updated_bytes ||
+        std::filesystem::last_write_time(flac) != updated_time)
+        throw std::runtime_error("Native rejected slot plan started an embedded writer.");
     qa_embedded_artwork_stage = "evidence";
     std::ofstream out(marker);
     if (!out) throw std::runtime_error("Cannot record embedded artwork QA.");
-    out << "FRONT_NOOP=PASS\nBACK_ADDED=PASS\nBACK_NOOP=PASS\nEMPTY=DENIED\nMETA=UNCHANGED\nINVALID_TARGETS=DENIED\n";
+    out << "FRONT_NOOP=PASS\nBACK_ADDED=PASS\nBACK_NOOP=PASS\nEMPTY=DENIED\nMETA=UNCHANGED\nINVALID_TARGETS=DENIED\nREQUEST_SNAPSHOT=PASS\nRECEIPTS=PASS\nEMBEDDED_PLAN_ZERO_WRITES=PASS\n";
     out.flush();
     if (!out) throw std::runtime_error("Cannot flush embedded artwork QA.");
 }

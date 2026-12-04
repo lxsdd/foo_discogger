@@ -396,23 +396,26 @@ void write_tags_task::on_success(HWND p_wnd) {
 	std::function<void()> artwork_after_tags;
 	if (!m_tag_writer->tag_results_mask.size()) {
 
-		int lpskip = CONF.album_art_skip_default_cust;
+		int lpskip = m_artwork_skip_flags;
 		bool lo_skip_global_defs = (LOWORD(lpskip)) & ARTSAVE_SKIP_USER_FLAG;
 		bool user_wants_skip_write_artwork = (HIWORD(lpskip)) & ARTSAVE_SKIP_USER_FLAG;
 
 		bool bskip_art = user_wants_skip_write_artwork || lo_skip_global_defs;
 
-		bool bconf_art_save = (CONF.save_album_art || CONF.save_artist_art || CONF.embed_album_art || CONF.embed_artist_art);
-		bool bcustom_art_save = !(CONF_MULTI_ARTWORK == multi_uartwork(CONF, m_tag_writer->GetRelease()));
-		bool bfile_match = CONF_MULTI_ARTWORK.file_match;
+		const auto& config = m_artwork_request->config;
+        const auto& selection = m_artwork_request->selection;
+        bool bconf_art_save = (config.save_album_art || config.save_artist_art || config.embed_album_art || config.embed_artist_art);
+        bool bcustom_art_save = !(selection == multi_uartwork(config, m_tag_writer->GetRelease()));
+        bool bfile_match = selection.file_match;
 
 		if (!bskip_art && (bconf_art_save || bcustom_art_save)) {
             const pfc::string8 release_id = m_tag_writer->GetRelease()->id;
             const metadb_handle_list physical_items = m_tag_writer->m_finfo_manager->items;
             const auto artwork_lease = m_write_lease;
-            artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease]() {
+            const auto artwork_request = m_artwork_request;
+            artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request]() {
                 service_ptr_t<download_art_task> task =
-                    new service_impl_t<download_art_task>(release_id, physical_items, bfile_match, artwork_lease);
+                    new service_impl_t<download_art_task>(release_id, physical_items, bfile_match, artwork_lease, artwork_request);
                 task->start();
             };
 		}
@@ -484,22 +487,27 @@ public:
 };
 
 download_art_task::download_art_task(pfc::string8 release_id, metadb_handle_list items, bool file_match,
-    discogger_write_safety::async_write_gate::lease write_lease) :
+    discogger_write_safety::async_write_gate::lease write_lease, artwork_request_ptr request) :
     release_id(release_id), items(items), m_file_match(file_match),
+    m_artwork_request(request ? std::move(request) : capture_artwork_request()),
     m_write_lease(write_lease ? std::move(write_lease) : discogger_write_safety::acquire_physical_write_lease()) {
     if (!m_write_lease) throw locked_task_exception("Another Discogger tag/artwork write is active");
 }
 
 const char* download_art_task::fatal_failure_context() const {
-    return "Artwork did not complete. Earlier sidecar or embedded images may already have changed; "
+    static const char* warning = "Artwork did not complete. Earlier sidecar or embedded images may already have changed; "
            "any preceding tag commit is not rolled back. Inspect affected physical files before retrying.";
+    try {
+        m_artwork_report = std::string(warning) + discogger_write_safety::artwork_failure_report(m_artwork_journal);
+        return m_artwork_report.c_str();
+    } catch (...) { return warning; }
 }
 
 void download_art_task::on_abort(HWND) {
     // The host reports cancellation without a fatal error. Sequential artwork
     // operations may already have committed; never imply an all-or-nothing abort.
-    add_error("Artwork cancelled. Earlier sidecar or embedded images may already have changed; "
-              "any preceding tag commit is not rolled back. Inspect affected physical files before retrying.", true);
+    add_error("Artwork cancelled.", true);
+    add_error(fatal_failure_context(), true);
     display_errors();
 }
 
@@ -516,17 +524,26 @@ void download_art_task::start() {
 }
 
 void download_art_task::safe_run(threaded_process_status& p_status, abort_callback& p_abort) {
+    const auto& request = *m_artwork_request;
+    const auto& config = request.config;
+    const auto& selection = request.selection;
+    std::map<pfc::string8, MemoryBlock> done_fetches;
+    discogger_write_safety::artwork_batch_plan plan(m_artwork_journal);
     // The direct and chained artwork paths require the same physical target gate.
     discogger_require_physical_targets(items);
+        for (size_t index = 0; index < items.get_count(); ++index) {
+            if (!plan.protect_physical(items[index]->get_path()))
+                throw foo_discogs_exception("Artwork plan contains an ambiguous or duplicate physical path. No artwork writer started.");
+        }
 
 	size_t lkey = encode_mr(0, release_id);
 	Release_ptr release = discogs_interface->get_release(lkey, p_status, p_abort);
 
-	bool bfile_match = CONF_MULTI_ARTWORK.file_match;
-	multi_uartwork multi_uartconf = multi_uartwork(CONF, release);
+	bool bfile_match = selection.file_match;
+	multi_uartwork multi_uartconf = multi_uartwork(config, release);
 
-	bool bconf_album_save_or_embed = CONF.save_album_art || CONF.embed_album_art;
-	bool bconf_artist_save_or_embed = CONF.save_artist_art || CONF.embed_artist_art;
+	bool bconf_album_save_or_embed = config.save_album_art || config.embed_album_art;
+	bool bconf_artist_save_or_embed = config.save_artist_art || config.embed_artist_art;
 
 	att_vcmp cust_cmp(af::alb_sd);
 	bool bcust_album_save;
@@ -534,24 +551,24 @@ void download_art_task::safe_run(threaded_process_status& p_status, abort_callba
 	bool bcust_artist_save;
 	bool bcust_artist_embed;
 
-	if (CONF_MULTI_ARTWORK.vuart.size() != multi_uartconf.vuart.size()) {
+	if (selection.vuart.size() != multi_uartconf.vuart.size()) {
 		bcust_album_save = bcust_album_embed = true;
 		bcust_artist_save = bcust_artist_embed = true;
 	}
 	else {
-			bcust_album_save = bfile_match || !std::equal(CONF_MULTI_ARTWORK.vuart.begin(), CONF_MULTI_ARTWORK.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
+			bcust_album_save = bfile_match || !std::equal(selection.vuart.begin(), selection.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
 			cust_cmp.set(af::alb_ovr);
-			bcust_album_save |= !std::equal(CONF_MULTI_ARTWORK.vuart.begin(), CONF_MULTI_ARTWORK.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
+			bcust_album_save |= !std::equal(selection.vuart.begin(), selection.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
 			cust_cmp.set(af::alb_emb);
-			bcust_album_embed = !std::equal(CONF_MULTI_ARTWORK.vuart.begin(), CONF_MULTI_ARTWORK.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
+			bcust_album_embed = !std::equal(selection.vuart.begin(), selection.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
 
 
 			cust_cmp.set(af::art_sd);
-			bcust_artist_save = bfile_match || !std::equal(CONF_MULTI_ARTWORK.vuart.begin(), CONF_MULTI_ARTWORK.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
+			bcust_artist_save = bfile_match || !std::equal(selection.vuart.begin(), selection.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
 			cust_cmp.set(af::art_ovr);
-			bcust_artist_save |= !std::equal(CONF_MULTI_ARTWORK.vuart.begin(), CONF_MULTI_ARTWORK.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
+			bcust_artist_save |= !std::equal(selection.vuart.begin(), selection.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
 			cust_cmp.set(af::art_emb);
-			bcust_artist_embed = !std::equal(CONF_MULTI_ARTWORK.vuart.begin(), CONF_MULTI_ARTWORK.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
+			bcust_artist_embed = !std::equal(selection.vuart.begin(), selection.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
 	}
 	bool bcust_album_save_or_embed = bcust_album_save || bcust_album_embed;
 	bool bcust_artist_save_or_embed = bcust_artist_save || bcust_artist_embed;
@@ -560,7 +577,6 @@ void download_art_task::safe_run(threaded_process_status& p_status, abort_callba
 
 		art_download_attribs ada_mod;
 		pfc::array_t<pfc::string8> done_files;
-		std::map<pfc::string8, MemoryBlock> done_fetches;
 
 		size_t cartist_art = 0;
 
@@ -577,14 +593,14 @@ void download_art_task::safe_run(threaded_process_status& p_status, abort_callba
 
 			if (bconf_album_save_or_embed && !bcust_album_save_or_embed) {
 
-				ada_mod = art_download_attribs(CONF.save_album_art, CONF.embed_album_art, CONF.album_art_overwrite, CONF.album_art_fetch_all, false, {}, bfile_match, bcust_album_save_or_embed);
+				ada_mod = art_download_attribs(config.save_album_art, config.embed_album_art, config.album_art_overwrite, config.album_art_fetch_all, false, {}, bfile_match, bcust_album_save_or_embed);
 				bcall = true;
 			}
 			else {
 
-				bool bitem_write = CONF_MULTI_ARTWORK.save_to_dir(art_src::alb);
-				bool bitem_embed = CONF_MULTI_ARTWORK.embed_art(art_src::alb);
-				bool bitem_overwrite = CONF_MULTI_ARTWORK.ovr_art(art_src::alb);
+				bool bitem_write = selection.save_to_dir(art_src::alb);
+				bool bitem_embed = selection.embed_art(art_src::alb);
+				bool bitem_overwrite = selection.ovr_art(art_src::alb);
 				bool bitem_fetch_all = true;
 
 				if (bitem_write || bitem_embed) {
@@ -594,7 +610,7 @@ void download_art_task::safe_run(threaded_process_status& p_status, abort_callba
 			}
 
 			if (bcall) {
-				g_discogs->save_album_art(release, items[i], ada_mod, CONF_ARTWORK_GUIDS /*pfc::array_t<GUID>()*/, dummy_saved_mask, done_files, done_fetches, p_status, p_abort);
+				g_discogs->save_album_art(release, items[i], ada_mod, request.guids, dummy_saved_mask, done_files, done_fetches, p_status, p_abort, request, &m_artwork_journal, &plan);
 			}
 		}
 	}
@@ -603,7 +619,6 @@ void download_art_task::safe_run(threaded_process_status& p_status, abort_callba
 
 		art_download_attribs ada_mod;
 		pfc::array_t<pfc::string8> done_files;
-		std::map<pfc::string8, MemoryBlock> done_fetches;
 
 		size_t cartist_art = 0;
 
@@ -620,14 +635,14 @@ void download_art_task::safe_run(threaded_process_status& p_status, abort_callba
 
 			if (bconf_artist_save_or_embed && !bcust_artist_save_or_embed) {
 
-				ada_mod = art_download_attribs(CONF.save_artist_art, CONF.embed_artist_art, CONF.artist_art_overwrite, CONF.artist_art_fetch_all, false, {}, bfile_match, bcust_artist_save_or_embed);
+				ada_mod = art_download_attribs(config.save_artist_art, config.embed_artist_art, config.artist_art_overwrite, config.artist_art_fetch_all, false, {}, bfile_match, bcust_artist_save_or_embed);
 				bcall = true;
 			}
 			else {
 
-				bool bitem_write = CONF_MULTI_ARTWORK.save_to_dir(art_src::art);
-				bool bitem_embed = CONF_MULTI_ARTWORK.embed_art(art_src::art);
-				bool bitem_overwrite = CONF_MULTI_ARTWORK.ovr_art(art_src::art);
+				bool bitem_write = selection.save_to_dir(art_src::art);
+				bool bitem_embed = selection.embed_art(art_src::art);
+				bool bitem_overwrite = selection.ovr_art(art_src::art);
 				bool bitem_fetch_all = true;
 
 				if (bitem_write || bitem_embed) {
@@ -637,16 +652,18 @@ void download_art_task::safe_run(threaded_process_status& p_status, abort_callba
 			}
 
 			if (bcall) {
-				g_discogs->save_artist_art(release, items[i], ada_mod, CONF_ARTWORK_GUIDS /*pfc::array_t<GUID>()*/, dummy_saved_mask, done_files, done_fetches, p_status, p_abort);
+				g_discogs->save_artist_art(release, items[i], ada_mod, request.guids, dummy_saved_mask, done_files, done_fetches, p_status, p_abort, request, &m_artwork_journal, &plan);
 			}
 		}
 	}
+    plan.execute([&]() { p_abort.check(); }, [](size_t) {});
 }
 
 download_art_paths_task::download_art_paths_task(CTrackMatchingDialog* m_dialog, pfc::string8 release_id, 
 	metadb_handle_list items, pfc::array_t<GUID> album_art_ids, bool to_path_only, bool file_match) :
 	m_dialog(m_dialog), m_release_id(release_id), m_items(items),
 	m_album_art_ids(album_art_ids), m_to_path_only(to_path_only), m_file_match(file_match),
+    m_artwork_request(capture_artwork_request()),
     m_write_lease(to_path_only ? discogger_write_safety::async_write_gate::lease{}
                                : discogger_write_safety::acquire_physical_write_lease()) {
 
@@ -671,11 +688,20 @@ void download_art_paths_task::start() {
 }
 
 void download_art_paths_task::safe_run(threaded_process_status& p_status, abort_callback& p_abort) {
+    const auto& request = *m_artwork_request;
+    const auto& config = request.config;
+    const auto& selection = request.selection;
+    std::map<pfc::string8, MemoryBlock> done_fetches;
+    discogger_write_safety::artwork_batch_plan plan(m_artwork_journal);
     if (!m_to_path_only) {
         if (!m_write_lease) {
             throw locked_task_exception("Another Discogger physical tag/artwork write is still active.");
         }
         discogger_require_physical_targets(m_items);
+        for (size_t index = 0; index < m_items.get_count(); ++index) {
+            if (!plan.protect_physical(m_items[index]->get_path()))
+                throw foo_discogs_exception("Artwork plan contains an ambiguous or duplicate physical path. No artwork writer started.");
+        }
     } else if (discogger_inspect_file_targets(m_items, false) != discogger_write_safety::target_batch_decision::ready) {
         // Previews may include CUE subsongs and multiple tracks per file;
         // reject only unusable handles/paths, never perform a physical write.
@@ -686,17 +712,17 @@ void download_art_paths_task::safe_run(threaded_process_status& p_status, abort_
 	Release_ptr release = discogs_interface->get_release(lkey, p_status, p_abort);
 
 	bit_array_bittable saved_mask(m_album_art_ids.size());
-	bool bfile_match = CONF_MULTI_ARTWORK.file_match;
+	bool bfile_match = selection.file_match;
 
-	multi_uartwork multi_uartconf = multi_uartwork(CONF, release);
+	multi_uartwork multi_uartconf = multi_uartwork(config, release);
 
 	if (!multi_uartconf.vuart.size()) {
 		//do not save artwork configuration ?
 		return;
 	}
 
-	bool bconf_album_save_or_embed = CONF.save_album_art || CONF.embed_album_art;
-	bool bconf_artist_save_or_embed = CONF.save_artist_art || CONF.embed_artist_art;
+	bool bconf_album_save_or_embed = config.save_album_art || config.embed_album_art;
+	bool bconf_artist_save_or_embed = config.save_artist_art || config.embed_artist_art;
 
 	att_vcmp cust_cmp(af::alb_sd);
 	bool bcust_album_save;
@@ -704,24 +730,24 @@ void download_art_paths_task::safe_run(threaded_process_status& p_status, abort_
 	bool bcust_artist_save;
 	bool bcust_artist_embed;
 
-	if (CONF_MULTI_ARTWORK.vuart.size() != multi_uartconf.vuart.size()) {
+	if (selection.vuart.size() != multi_uartconf.vuart.size()) {
 		bcust_album_save = bcust_album_embed = true;
 		bcust_artist_save = bcust_artist_embed = true;
 	}
 	else {
-		bcust_album_save = bfile_match || !std::equal(CONF_MULTI_ARTWORK.vuart.begin(), CONF_MULTI_ARTWORK.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
+		bcust_album_save = bfile_match || !std::equal(selection.vuart.begin(), selection.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
 		cust_cmp.set(af::alb_ovr);
-		bcust_album_save |= !std::equal(CONF_MULTI_ARTWORK.vuart.begin(), CONF_MULTI_ARTWORK.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
+		bcust_album_save |= !std::equal(selection.vuart.begin(), selection.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
 		cust_cmp.set(af::alb_emb);
-		bcust_album_embed = !std::equal(CONF_MULTI_ARTWORK.vuart.begin(), CONF_MULTI_ARTWORK.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
+		bcust_album_embed = !std::equal(selection.vuart.begin(), selection.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
 
 
 		cust_cmp.set(af::art_sd);
-		bcust_artist_save = bfile_match || !std::equal(CONF_MULTI_ARTWORK.vuart.begin(), CONF_MULTI_ARTWORK.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
+		bcust_artist_save = bfile_match || !std::equal(selection.vuart.begin(), selection.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
 		cust_cmp.set(af::art_ovr);
-		bcust_artist_save |= !std::equal(CONF_MULTI_ARTWORK.vuart.begin(), CONF_MULTI_ARTWORK.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
+		bcust_artist_save |= !std::equal(selection.vuart.begin(), selection.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
 		cust_cmp.set(af::art_emb);
-		bcust_artist_embed = !std::equal(CONF_MULTI_ARTWORK.vuart.begin(), CONF_MULTI_ARTWORK.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
+		bcust_artist_embed = !std::equal(selection.vuart.begin(), selection.vuart.end(), multi_uartconf.vuart.begin(), cust_cmp.comp_uart_att);
 	}
 	bool bcust_album_save_or_embed = bcust_album_save || bcust_album_embed;
 	bool bcust_artist_save_or_embed = bcust_artist_save || bcust_artist_embed;
@@ -729,7 +755,6 @@ void download_art_paths_task::safe_run(threaded_process_status& p_status, abort_
 	if (bconf_album_save_or_embed || bcust_album_save_or_embed) {
 
 		pfc::array_t<pfc::string8> done_files;
-		std::map<pfc::string8, MemoryBlock> done_fetches;
 		art_download_attribs ada_mod;
 
 		for (size_t i = 0; i < m_items.get_count(); i++) {
@@ -739,14 +764,14 @@ void download_art_paths_task::safe_run(threaded_process_status& p_status, abort_
 
 			if (bconf_album_save_or_embed && !bcust_album_save_or_embed) {
 
-				ada_mod = art_download_attribs(CONF.save_album_art, CONF.embed_album_art, CONF.album_art_overwrite, CONF.album_art_fetch_all, m_to_path_only, {}, bfile_match, bcust_album_save_or_embed);
+				ada_mod = art_download_attribs(config.save_album_art, config.embed_album_art, config.album_art_overwrite, config.album_art_fetch_all, m_to_path_only, {}, bfile_match, bcust_album_save_or_embed);
 				becall = true;
 			}
 			else {
 
-				bool bitem_write = CONF_MULTI_ARTWORK.save_to_dir(art_src::alb);
-				bool bitem_embed = CONF_MULTI_ARTWORK.embed_art(art_src::alb);
-				bool bitem_overwrite = CONF_MULTI_ARTWORK.ovr_art(art_src::alb);
+				bool bitem_write = selection.save_to_dir(art_src::alb);
+				bool bitem_embed = selection.embed_art(art_src::alb);
+				bool bitem_overwrite = selection.ovr_art(art_src::alb);
 				bool bitem_fetch_all = true;
 
 				if (bitem_write || bitem_embed) {
@@ -757,9 +782,9 @@ void download_art_paths_task::safe_run(threaded_process_status& p_status, abort_
 
 			if (becall) {
 
-				g_discogs->save_album_art(release, m_items[i], ada_mod, m_album_art_ids, saved_mask, done_files, done_fetches, p_status, p_abort);
+				g_discogs->save_album_art(release, m_items[i], ada_mod, m_album_art_ids, saved_mask, done_files, done_fetches, p_status, p_abort, request, &m_artwork_journal, m_to_path_only ? nullptr : &plan);
 
-				for (size_t walk = 0; walk < done_files.size(); walk++) {
+				if (m_to_path_only) for (size_t walk = 0; walk < done_files.size(); walk++) {
 					m_vres.emplace_back(std::pair(done_files[walk].get_ptr(), saved_mask));
 				}
 			}
@@ -770,7 +795,6 @@ void download_art_paths_task::safe_run(threaded_process_status& p_status, abort_
 
 		art_download_attribs ada_mod;
 		pfc::array_t<pfc::string8> done_files;
-		std::map<pfc::string8, MemoryBlock> done_fetches;
 
 		for (size_t i = 0; i < m_items.get_count(); i++) {
 
@@ -779,14 +803,14 @@ void download_art_paths_task::safe_run(threaded_process_status& p_status, abort_
 
 			if (bconf_artist_save_or_embed && !bcust_artist_save_or_embed) {
 
-				ada_mod = art_download_attribs(CONF.save_artist_art, CONF.embed_artist_art, CONF.artist_art_overwrite, CONF.artist_art_fetch_all, m_to_path_only, {}, bfile_match, bcust_artist_save_or_embed);
+				ada_mod = art_download_attribs(config.save_artist_art, config.embed_artist_art, config.artist_art_overwrite, config.artist_art_fetch_all, m_to_path_only, {}, bfile_match, bcust_artist_save_or_embed);
 				bcall = true;
 			}
 			else {
 
-				bool bitem_write = CONF_MULTI_ARTWORK.save_to_dir(art_src::art);
-				bool bitem_embed = CONF_MULTI_ARTWORK.embed_art(art_src::art);
-				bool bitem_overwrite = CONF_MULTI_ARTWORK.ovr_art(art_src::art);
+				bool bitem_write = selection.save_to_dir(art_src::art);
+				bool bitem_embed = selection.embed_art(art_src::art);
+				bool bitem_overwrite = selection.ovr_art(art_src::art);
 				bool bitem_fetch_all = true;
 
 				if (bitem_write || bitem_embed) {
@@ -798,26 +822,34 @@ void download_art_paths_task::safe_run(threaded_process_status& p_status, abort_
 
 			if (bcall) {
 
-				g_discogs->save_artist_art(release, m_items[i], ada_mod, m_album_art_ids, saved_mask, done_files, done_fetches, p_status, p_abort);
+				g_discogs->save_artist_art(release, m_items[i], ada_mod, m_album_art_ids, saved_mask, done_files, done_fetches, p_status, p_abort, request, &m_artwork_journal, m_to_path_only ? nullptr : &plan);
 
-				for (size_t walk = 0; walk < done_files.size(); walk++) {
+				if (m_to_path_only) for (size_t walk = 0; walk < done_files.size(); walk++) {
 					m_vres.emplace_back(std::pair(done_files[walk].get_ptr(), saved_mask));
 				}
 			}
 		}
 	}
+    if (!m_to_path_only) {
+        plan.execute([&]() { p_abort.check(); }, [&](size_t index) { saved_mask.set(index, true); });
+        m_vres.emplace_back(pfc::string8(), saved_mask);
+    }
 }
 
 const char* download_art_paths_task::fatal_failure_context() const {
     if (m_to_path_only) return nullptr; // A preview cannot write physical art.
-    return "Artwork did not complete. Earlier sidecar or embedded images may already have changed. "
+    static const char* warning = "Artwork did not complete. Earlier sidecar or embedded images may already have changed. "
            "Inspect affected physical files before retrying.";
+    try {
+        m_artwork_report = std::string(warning) + discogger_write_safety::artwork_failure_report(m_artwork_journal);
+        return m_artwork_report.c_str();
+    } catch (...) { return warning; }
 }
 
 void download_art_paths_task::on_abort(HWND) {
     if (m_to_path_only) return;
-    add_error("Artwork cancelled. Earlier sidecar or embedded images may already have changed. "
-              "Inspect affected physical files before retrying.", true);
+    add_error("Artwork cancelled.", true);
+    add_error(fatal_failure_context(), true);
     display_errors();
 }
 

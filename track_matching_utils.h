@@ -1,6 +1,8 @@
 ﻿#pragma once
 #include "discogs.h"
 #include "conf.h"
+#include <memory>
+#include "discogger_artwork_noop.h"
 #include "utils.h"
 #include "libPPUI/CListControlOwnerData.h"
 
@@ -311,19 +313,19 @@ const struct multi_uartwork {
 		return vuart.at(pbp.first).getbitflag(an_af, pbp.second);
 	}
 
-	bool save_to_dir(const art_src src) {
+	bool save_to_dir(const art_src src) const {
 		return std::find_if(vuart.begin(), vuart.end(),	[=](const auto & uart) {
 			return src == art_src::alb? uart.ucfg_album_save_to_dir != 0 : uart.ucfg_art_save_to_dir != 0;
 			}) != vuart.end();
 	}
 
-	bool embed_art(const art_src src) {
+	bool embed_art(const art_src src) const {
 		return std::find_if(vuart.begin(), vuart.end(),	[=](const auto & uart) {
 			return src == art_src::alb ? uart.ucfg_album_embed != 0 : uart.ucfg_art_embed != 0;
 			}) != vuart.end();
 	}
 
-	bool ovr_art(const art_src src) {
+	bool ovr_art(const art_src src) const {
 		return std::find_if(vuart.begin(), vuart.end(), [=](const auto & uart) {
 			return src == art_src::alb ? uart.ucfg_album_ovr != 0 : uart.ucfg_art_ovr != 0;
 			}) != vuart.end();
@@ -333,6 +335,19 @@ const struct multi_uartwork {
 		auto pbp = get_block(pos);
 		return vuart.at(pbp.first).getflag(fl, pbp.second);
 	}
+
+    bool getflag_readonly(af flag, size_t pos) const {
+        using discogger_write_safety::artwork_flag_at;
+        switch (flag) {
+        case af::alb_emb: return artwork_flag_at(vuart, pos, kBlockSize, &uartwork::ucfg_album_embed);
+        case af::alb_sd: return artwork_flag_at(vuart, pos, kBlockSize, &uartwork::ucfg_album_save_to_dir);
+        case af::alb_ovr: return artwork_flag_at(vuart, pos, kBlockSize, &uartwork::ucfg_album_ovr);
+        case af::art_emb: return artwork_flag_at(vuart, pos, kBlockSize, &uartwork::ucfg_art_embed);
+        case af::art_sd: return artwork_flag_at(vuart, pos, kBlockSize, &uartwork::ucfg_art_save_to_dir);
+        case af::art_ovr: return artwork_flag_at(vuart, pos, kBlockSize, &uartwork::ucfg_art_ovr);
+        }
+        return false;
+    }
 
 	multi_uartwork(
 		bool cfg_album_embed,
@@ -398,6 +413,34 @@ const struct multi_uartwork {
 
 inline uartwork_guids CONF_ARTWORK_GUIDS;
 inline multi_uartwork CONF_MULTI_ARTWORK;
+
+// Capture on the initiating UI thread, not during the background operation.
+struct artwork_request_settings {
+    CConf config;
+    multi_uartwork selection;
+    uartwork_guids guids;
+
+    artwork_request_settings(const CConf& source, const multi_uartwork& chosen,
+                             const uartwork_guids& ids)
+        : selection(chosen), guids(ids) {
+        config.save_album_art = source.save_album_art;
+        config.embed_album_art = source.embed_album_art;
+        config.album_art_overwrite = source.album_art_overwrite;
+        config.album_art_fetch_all = source.album_art_fetch_all;
+        config.save_artist_art = source.save_artist_art;
+        config.embed_artist_art = source.embed_artist_art;
+        config.artist_art_overwrite = source.artist_art_overwrite;
+        config.artist_art_fetch_all = source.artist_art_fetch_all;
+        config.album_art_directory_string = static_cast<const pfc::string8&>(source.album_art_directory_string);
+        config.album_art_filename_string = static_cast<const pfc::string8&>(source.album_art_filename_string);
+        config.artist_art_directory_string = static_cast<const pfc::string8&>(source.artist_art_directory_string);
+        config.artist_art_filename_string = static_cast<const pfc::string8&>(source.artist_art_filename_string);
+    }
+};
+using artwork_request_ptr = std::shared_ptr<const artwork_request_settings>;
+inline artwork_request_ptr capture_artwork_request() {
+    return std::make_shared<const artwork_request_settings>(CONF, CONF_MULTI_ARTWORK, CONF_ARTWORK_GUIDS);
+}
 
 const pfc::string8 THUMB_EXTENSION = ".png";
 const size_t FLAG_FIRST_COL = 3;

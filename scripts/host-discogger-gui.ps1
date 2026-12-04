@@ -975,10 +975,14 @@ FILE "synthetic-side-b.wav" WAVE
             # C++ text-mode output is CRLF on Windows; compare logical lines,
             # not a hard-coded LF byte sequence.
             $proof=@(Get-Content -LiteralPath $sidecarMarker)
-            if($proof.Count -eq 3 -and
+            if($proof.Count -eq 7 -and
                $proof[0] -ceq 'NOOP=PASS' -and
                $proof[1] -ceq 'REPLACE=PASS' -and
-               $proof[2] -ceq 'EMPTY=DENIED'){
+               $proof[2] -ceq 'EMPTY=DENIED' -and
+               $proof[3] -ceq 'RECEIPTS=PASS' -and
+               $proof[4] -ceq 'DESTINATION_CONFLICT=DENIED' -and
+               $proof[5] -ceq 'BATCH_PLAN_ZERO_WRITES=PASS' -and
+               $proof[6] -ceq 'BATCH_PLAN_NOOP=PASS'){
                 $sidecarPassed=$true;break
             }
             throw 'Malformed runner-local sidecar success marker.'
@@ -1009,13 +1013,16 @@ FILE "synthetic-side-b.wav" WAVE
         }
         if(Test-Path -LiteralPath $embeddedMarker -PathType Leaf){
             $proof=@(Get-Content -LiteralPath $embeddedMarker)
-            if($proof.Count -eq 6 -and
+            if($proof.Count -eq 9 -and
                $proof[0] -ceq 'FRONT_NOOP=PASS' -and
                $proof[1] -ceq 'BACK_ADDED=PASS' -and
                $proof[2] -ceq 'BACK_NOOP=PASS' -and
                $proof[3] -ceq 'EMPTY=DENIED' -and
                $proof[4] -ceq 'META=UNCHANGED' -and
-               $proof[5] -ceq 'INVALID_TARGETS=DENIED'){
+               $proof[5] -ceq 'INVALID_TARGETS=DENIED' -and
+               $proof[6] -ceq 'REQUEST_SNAPSHOT=PASS' -and
+               $proof[7] -ceq 'RECEIPTS=PASS' -and
+               $proof[8] -ceq 'EMBEDDED_PLAN_ZERO_WRITES=PASS'){
                 $embeddedPassed=$true;break
             }
             throw 'Malformed runner-local embedded success marker.'
