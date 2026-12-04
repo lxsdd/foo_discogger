@@ -142,6 +142,11 @@ inline std::string artwork_plan_path_key(const char* path) {
     return key;
 }
 
+class artwork_identity_error : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 enum class artwork_plan_admission { added, duplicate, rejected };
 enum class artwork_plan_phase { building, rejected, executing, finished, failed };
 // One ephemeral plan spans every physical target and album/artist pass. Actions
@@ -167,7 +172,7 @@ class artwork_batch_plan {
         auto id = identity_(path);
         const auto previous = identity_snapshots_.find(path);
         if (previous != identity_snapshots_.end() && previous->second != id)
-            throw std::runtime_error("Artwork file identity changed while planning; no writer authorized.");
+            throw artwork_identity_error("Artwork file identity changed while planning; no writer authorized.");
         identity_snapshots_.emplace(path, id);
         return id;
     }
@@ -247,7 +252,7 @@ public:
             if (identity_) for (const auto& snapshot : identity_snapshots_) {
                 check_abort();
                 if (identity_(snapshot.first.c_str()) != snapshot.second)
-                    throw std::runtime_error("Artwork file identity changed after planning. No artwork writer started.");
+                    throw artwork_identity_error("Artwork file identity changed after planning. No artwork writer started.");
             }
             for (auto& op : operations_) {
                 check_abort();

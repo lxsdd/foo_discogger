@@ -3799,3 +3799,6 @@ assert 'discogger_native_identity_qa::run(' in (root / 'tests/native-media-write
 assert "'artwork_identity_native_test.cpp'" in (root / 'scripts/run-msvc-unit-tests.ps1').read_text(encoding='utf-8-sig')
 assert 'DISCOGGER_NATIVE_ARTWORK_IDENTITIES_${Architecture}=PASS' in (root / 'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
 print('PASS: native existing-file identities, pre-dispatch validation and shared real Windows/original-host regression fixtures wired.')
+
+assert "catch (const discogger_write_safety::artwork_identity_error& e)" in artwork_tasks
+assert "class artwork_identity_error : public std::runtime_error" in (root / "discogger_artwork_noop.h").read_text(encoding="utf-8-sig")

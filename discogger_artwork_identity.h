@@ -21,7 +21,7 @@ class artwork_native_identity_reader {
 public:
     std::string operator()(const char* path) {
         if (artwork_plan_path_key(path).empty())
-            throw std::runtime_error("Artwork native identity requires an unambiguous absolute Windows path.");
+            throw artwork_identity_error("Artwork native identity requires an unambiguous absolute Windows path.");
         std::string native(path);
         auto prefix = native.substr(0, 7);
         for (auto& ch : prefix) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
@@ -29,12 +29,12 @@ public:
         // Preserve the actual Unicode/ASCII case for the OS lookup. A lexical
         // key is not a filename on a case-sensitive directory.
         if (native.size() > static_cast<std::size_t>((std::numeric_limits<int>::max)()))
-            throw std::runtime_error("Artwork native path is too long.");
+            throw artwork_identity_error("Artwork native path is too long.");
         const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, native.c_str(), -1, nullptr, 0);
-        if (!length) throw std::runtime_error("Artwork native path is not valid UTF-8.");
+        if (!length) throw artwork_identity_error("Artwork native path is not valid UTF-8.");
         std::vector<wchar_t> wide(static_cast<std::size_t>(length));
         if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, native.c_str(), -1, wide.data(), length))
-            throw std::runtime_error("Cannot convert artwork native path.");
+            throw artwork_identity_error("Cannot convert artwork native path.");
         auto handle = std::make_shared<held_file>(INVALID_HANDLE_VALUE);
         handle->value = CreateFileW(wide.data(), FILE_READ_ATTRIBUTES,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
@@ -43,12 +43,12 @@ public:
         if (raw == INVALID_HANDLE_VALUE) {
             const auto error = GetLastError();
             if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return {};
-            throw std::runtime_error("Cannot inspect artwork file identity; no writer authorized.");
+            throw artwork_identity_error("Cannot inspect artwork file identity; no writer authorized.");
         }
         BY_HANDLE_FILE_INFORMATION basic{};
         if (GetFileType(raw) != FILE_TYPE_DISK || !GetFileInformationByHandle(raw, &basic) ||
             (basic.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-            throw std::runtime_error("Artwork identity target is not an inspectable regular file.");
+            throw artwork_identity_error("Artwork identity target is not an inspectable regular file.");
         // FILE_ID_INFO ABI (FileIdInfo = 18). The local layout also compiles
         // with the product's Windows 7 SDK target; no global WINVER change.
         struct file_id_info { ULONGLONG volume; unsigned char id[16]; } info{};
@@ -57,7 +57,7 @@ public:
         if (GetFileInformationByHandleEx(raw, static_cast<FILE_INFO_BY_HANDLE_CLASS>(18), &info, sizeof(info))) {
             bool nonzero = false;
             for (const auto byte : info.id) nonzero = nonzero || byte != 0;
-            if (!nonzero) throw std::runtime_error("Artwork filesystem returned an unusable file identifier.");
+            if (!nonzero) throw artwork_identity_error("Artwork filesystem returned an unusable file identifier.");
             key = "id128:";
             key.append(reinterpret_cast<const char*>(&info.volume), sizeof(info.volume));
             key.append(reinterpret_cast<const char*>(info.id), sizeof(info.id));
@@ -69,7 +69,7 @@ public:
                                              filesystem, MAX_PATH + 1) ||
                 _wcsicmp(filesystem, L"NTFS") != 0 ||
                 (basic.nFileIndexHigh == 0 && basic.nFileIndexLow == 0))
-                throw std::runtime_error("Artwork filesystem does not supply a supported stable file identity.");
+                throw artwork_identity_error("Artwork filesystem does not supply a supported stable file identity.");
             key = "ntfs64:";
             key.append(reinterpret_cast<const char*>(&basic.dwVolumeSerialNumber), sizeof(DWORD));
             key.append(reinterpret_cast<const char*>(&basic.nFileIndexHigh), sizeof(DWORD));

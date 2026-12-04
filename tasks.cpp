@@ -34,6 +34,11 @@ void foo_discogs_threaded_process_callback::run(threaded_process_status &p_statu
 	catch (foo_discogs_exception &e) {
 		add_error(e, true);
 	}
+    catch (const discogger_write_safety::artwork_identity_error& e) {
+        // Static identity/preflight diagnostics only; never hide a safe refusal
+        // behind the generic unknown-task error or expose provider URLs.
+        add_error(e.what(), true);
+    }
 	catch (...) {
 		foo_discogs_exception ex;
 		ex << "Unknown error running task.";
