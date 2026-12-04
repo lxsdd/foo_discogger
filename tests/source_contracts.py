@@ -3709,3 +3709,20 @@ for label in ('process_release_callback', 'search_artist_process_callback', 'sea
     assert '"' + label + '"' in history_header and "'" + label + "'" in upgrade_host
 assert 'db.executemany(' in upgrade_host
 print("PASS: integrated profile migration QA, real history categories, shared installer pins and non-QA marker boundary.")
+
+# Preferences can still be instantiated by the host after initquit refused a profile.
+pref_source = (root / "configuration_dialog.cpp").read_text(encoding="utf-8-sig")
+pref_header = (root / "configuration_dialog.h").read_text(encoding="utf-8-sig")
+assert "bool m_tabs_ready = false;" in pref_header
+for method in ("build_current_cfg", "pushcfg", "OnDefaults", "HasChanged", "get_state", "show_oauth_msg", "on_delete_history"):
+    body = pref_source.split("CConfigurationDialog::" + method + "(", 1)[1].split("{", 1)[1]
+    assert body.lstrip().startswith("if (!preferences_ready()) return"), method
+assert "if (preferences_ready() && conf.last_conf_tab != static_cast<int>(g_current_tab))" in pref_source
+assert "discogger_cfg::valid_tab(conf.last_conf_tab, NUM_TABS)" in pref_source
+assert "TCM_GETCURSEL, itab, 0" not in pref_source
+assert "TCM_SETCURSEL, itab, 0" in pref_source
+defaults_body = pref_source.split("CConfigurationDialog::OnDefaults(", 1)[1].split("CConfigurationDialog::OnCustomAnvChanged(", 1)[0]
+assert "on_delete_history(" not in defaults_body
+assert "case IDC_BTN_UI_CLEAR_HISTORY:" in pref_source
+assert pref_source.count("if (!preferences_ready()) return FALSE;") >= 10
+print("PASS: incomplete preferences disabled, tab bounds checked and settings reset separated from history deletion.")

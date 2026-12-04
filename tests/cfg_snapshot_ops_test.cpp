@@ -212,6 +212,14 @@ static void recent_profile_layout_cases() {
 }
 
 int main() {
+    static_assert(discogger_cfg::valid_tab(0, 8));
+    static_assert(discogger_cfg::valid_tab(7, 8));
+    static_assert(!discogger_cfg::valid_tab(-1, 8));
+    static_assert(!discogger_cfg::valid_tab(8, 8));
+    static_assert(!discogger_cfg::valid_tab(0, 0));
+    assert(!discogger_cfg::valid_tab(0xFFFFFFFFLL, 8));
+    assert(!discogger_cfg::valid_tab(-2147483648LL, 8));
+    for (int i = -10; i <= 20; ++i) assert(discogger_cfg::valid_tab(i, 8) == (i >= 0 && i < 8));
     recent_profile_layout_cases();
     profile_seed_cases();
     profile_byte_compare_cases();

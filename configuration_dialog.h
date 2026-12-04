@@ -104,6 +104,8 @@ private:
 	void init_oauth_dialog(HWND wnd, bool subclass);
 	void init_current_tab();
 
+	bool m_tabs_ready = false;
+	bool preferences_ready() const;
 	bool build_current_cfg(bool reset);
 	void pushcfg(bool reset);
 

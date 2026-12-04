@@ -9,6 +9,7 @@
 
 #include "configuration_dialog.h"
 #include "discogger_cache_expiry.h"
+#include "cfg_snapshot_ops.h"
 
 static HWND g_hWndTabDialog[NUM_TABS] = {nullptr};
 static HWND g_hWndCurrentTab = nullptr;
@@ -59,11 +60,16 @@ void CConfigurationDialog::InitTabs() {
 	tab_table.append_single(tab_entry("OAuth", oauth_dialog_proc, IDD_DIALOG_CONF_OAUTH));
 }
 
+bool CConfigurationDialog::preferences_ready() const {
+	if (!m_tabs_ready || !g_discogs || !discogs_interface || !discogs_interface->fetcher ||
+		g_discogs->configuration_dialog != this || !discogger_cfg::valid_tab(g_current_tab, NUM_TABS)) return false;
+	for (const auto hwnd : g_hWndTabDialog) if (!hwnd || !::IsWindow(hwnd)) return false;
+	return g_hWndCurrentTab == g_hWndTabDialog[g_current_tab];
+}
+
 CConfigurationDialog::~CConfigurationDialog() {
-
-	if (g_discogs) {
+	if (g_discogs && g_discogs->configuration_dialog == this) {
 		g_discogs->configuration_dialog = nullptr;
-
 	}
 }
 
@@ -80,15 +86,23 @@ static BOOL GetChildWindowRect(HWND wnd, UINT id, RECT* child)
 }
 
 LRESULT CConfigurationDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
-
-	if (!g_discogs) {
-		//installation is not reliable
+	m_tabs_ready = false;
+	if (!g_discogs || !discogs_interface || !discogs_interface->fetcher ||
+		g_discogs->configuration_dialog != this) {
+		::EnableWindow(m_hWnd, FALSE);
 		return FALSE;
 	}
+	for (auto& hwnd : g_hWndTabDialog) hwnd = nullptr;
+	g_hWndCurrentTab = nullptr;
+	g_current_tab = 0;
 
 	InitTabs();
 
 	HWND hWndTab = uGetDlgItem(IDC_TAB_CFG);
+	if (!hWndTab) {
+		::EnableWindow(m_hWnd, FALSE);
+		return FALSE;
+	}
 
 	//darkmode
 	m_dark.AddDialog(m_hWnd);
@@ -106,6 +120,11 @@ LRESULT CConfigurationDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPA
 		uTabCtrl_InsertItem(hWndTab, n, &item);
 
 		g_hWndTabDialog[n] = tab_table[n].CreateTabDialog(m_hWnd, (LPARAM)this);
+		if (!g_hWndTabDialog[n]) {
+			console::print("Discogger preferences initialization failed; settings unchanged");
+			::EnableWindow(m_hWnd, FALSE);
+			return FALSE;
+		}
 
 		//darkmode
 		m_dark.AddDialog(g_hWndTabDialog[n]);
@@ -149,13 +168,18 @@ LRESULT CConfigurationDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPA
 		}
 	}
 
-	g_current_tab = conf.last_conf_tab;
+	g_current_tab = discogger_cfg::valid_tab(conf.last_conf_tab, NUM_TABS) ? static_cast<t_uint32>(conf.last_conf_tab) : 0;
 	uSendMessage(hWndTab, TCM_SETCURSEL, g_current_tab, 0);
+	if (uSendMessage(hWndTab, TCM_GETCURSEL, 0, 0) != static_cast<LRESULT>(g_current_tab)) {
+		::EnableWindow(m_hWnd, FALSE);
+		return FALSE;
+	}
 
 	g_hWndCurrentTab = g_hWndTabDialog[g_current_tab];
 	if (g_hWndCurrentTab) {
 		::ShowWindow(g_hWndCurrentTab, SW_SHOW);
 	}
+	m_tabs_ready = true;
 
 	return TRUE;
 }
@@ -188,21 +212,14 @@ LRESULT CConfigurationDialog::OnChangingTab(WORD /*wNotifyCode*/, LPNMHDR /*lPar
 }
 
 LRESULT CConfigurationDialog::OnChangeTab(WORD /*wNotifyCode*/, LPNMHDR /*lParam*/, BOOL& /*bHandled*/) {
-	if (g_hWndCurrentTab != nullptr) {
-		::ShowWindow(g_hWndCurrentTab, SW_HIDE);
-	}
-	g_hWndCurrentTab = nullptr;
-
-	g_current_tab = (t_uint32)::SendDlgItemMessage(m_hWnd, IDC_TAB_CFG, TCM_GETCURSEL, 0, 0);
-
-	if (g_current_tab < tabsize(g_hWndTabDialog)) {
-		g_hWndCurrentTab = g_hWndTabDialog[g_current_tab];
-		::ShowWindow(g_hWndCurrentTab, SW_SHOW);
-	}
+	if (!preferences_ready()) return FALSE;
+	const auto selected = ::SendDlgItemMessage(m_hWnd, IDC_TAB_CFG, TCM_GETCURSEL, 0, 0);
+	if (discogger_cfg::valid_tab(selected, NUM_TABS)) show_tab(static_cast<unsigned int>(selected));
 	return FALSE;
 }
 
 bool CConfigurationDialog::build_current_cfg(bool reset) {
+	if (!preferences_ready()) return false;
 
 	bool bres = false;
 
@@ -236,6 +253,7 @@ bool CConfigurationDialog::build_current_cfg(bool reset) {
 }
 
 void CConfigurationDialog::pushcfg(bool reset) {
+	if (!preferences_ready()) return;
 
 	if (build_current_cfg(reset)) {
 		std::pair<pfc::string8, pfc::string8> poa;
@@ -275,6 +293,7 @@ void CConfigurationDialog::reset() {
 }
 
 LRESULT CConfigurationDialog::OnDefaults(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
+	if (!preferences_ready()) return FALSE;
 
 	CYesNoApiDialog yndlg;
 	if (!yndlg.query(m_hWnd, { "Reset", "Reset Discogger settings?" })) {
@@ -301,8 +320,7 @@ LRESULT CConfigurationDialog::OnDefaults(WORD /*wNotifyCode*/, WORD wID, HWND /*
 
 	OnChanged();
 
-	on_delete_history(m_hWnd, 0, true);
-
+	// Reset settings only. Search history has its own explicit clear action.
 	return FALSE;
 }
 
@@ -327,23 +345,26 @@ LRESULT CConfigurationDialog::OnCustomMsg_VA_as_MA_Reset(UINT /*uMsg*/, WPARAM /
 #endif
 
 LRESULT CConfigurationDialog::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled) {
-
-	if (conf.last_conf_tab != g_current_tab) {
-		CONF.save_active_config_tab(g_current_tab);
+	if (preferences_ready() && conf.last_conf_tab != static_cast<int>(g_current_tab)) {
+		CONF.save_active_config_tab(static_cast<int>(g_current_tab));
+	}
+	m_tabs_ready = false;
+	if (g_discogs && g_discogs->configuration_dialog == this) {
+		g_hWndCurrentTab = nullptr;
+		for (auto& hwnd : g_hWndTabDialog) hwnd = nullptr;
+		g_current_tab = 0;
 	}
 	return FALSE;
 }
 
 void CConfigurationDialog::show_tab(unsigned int itab) {
-	if (itab >= 0 && itab < NUM_TABS) {
-		if (g_hWndCurrentTab != nullptr) {
-			::ShowWindow(g_hWndCurrentTab, SW_HIDE);
-		}
-
-		g_current_tab = (t_uint32)::SendDlgItemMessage(m_hWnd, IDC_TAB_CFG, TCM_GETCURSEL, itab, 0);
-		g_hWndCurrentTab = g_hWndTabDialog[itab];
-		::ShowWindow(g_hWndCurrentTab, SW_SHOW);
-	}
+	if (!preferences_ready() || !discogger_cfg::valid_tab(itab, NUM_TABS)) return;
+	::SendDlgItemMessage(m_hWnd, IDC_TAB_CFG, TCM_SETCURSEL, itab, 0);
+	if (::SendDlgItemMessage(m_hWnd, IDC_TAB_CFG, TCM_GETCURSEL, 0, 0) != static_cast<LRESULT>(itab)) return;
+	if (g_current_tab != itab) ::ShowWindow(g_hWndCurrentTab, SW_HIDE);
+	g_current_tab = itab;
+	g_hWndCurrentTab = g_hWndTabDialog[itab];
+	::ShowWindow(g_hWndCurrentTab, SW_SHOW);
 }
 
 inline void set_window_text(HWND wnd, int IDC, const pfc::string8 &text) {
@@ -836,12 +857,10 @@ void CConfigurationDialog::init_oauth_dialog(HWND wnd, bool subclass) {
 }
 
 void CConfigurationDialog::show_oauth_msg(pfc::string8 msg, bool iserror) {
+	if (!preferences_ready()) return;
 
-	if (g_current_tab != CONF_OATH_TAB) {
-		HWND hWndTab = uGetDlgItem(IDC_TAB_CFG);
-		uSendMessage(hWndTab, TCM_SETCURSEL, CONF_OATH_TAB, 0);
-		show_tab(CONF_OATH_TAB);
-	}
+	if (g_current_tab != CONF_OATH_TAB) show_tab(CONF_OATH_TAB);
+	if (g_current_tab != CONF_OATH_TAB) return;
 
 	uSetDlgItemText(g_hWndCurrentTab, IDC_STATIC_CFG_OAUTH_MSG, msg);
 }
@@ -1345,6 +1364,7 @@ INT_PTR WINAPI CConfigurationDialog::on_tagging_dialog_message(HWND wnd, UINT ms
 		setting_dlg = false;
 		return TRUE;
 	case WM_COMMAND:
+		if (!preferences_ready()) return FALSE;
 		if (LOWORD(wp) == IDC_BTN_TAG_MAPPINGS) {
 			if (!g_discogs->tag_mappings_dialog) {
 				g_discogs->tag_mappings_dialog = fb2k::newDialog<CTagMappingDialog>(core_api::get_main_window());
@@ -1406,6 +1426,7 @@ INT_PTR WINAPI CConfigurationDialog::on_caching_dialog_message(HWND wnd, UINT ms
 			setting_dlg = false;
 			return TRUE;
 		case WM_COMMAND:
+			if (!preferences_ready()) return FALSE;
 			bool brefresh_mem_cache_buttons = false;
 			if (LOWORD(wp) == IDC_BTN_CLEAR_CACHE_RELEASES) {
 				discogs_interface->reset_release_cache();
@@ -1464,6 +1485,7 @@ INT_PTR WINAPI CConfigurationDialog::on_searching_dialog_message(HWND wnd, UINT 
 			setting_dlg = false;
 			return TRUE;
 		case WM_COMMAND: {
+			if (!preferences_ready()) return FALSE;
 
 			int idFrom = LOWORD(wp);
 			int cmd = HIWORD(wp);
@@ -1522,6 +1544,7 @@ INT_PTR WINAPI CConfigurationDialog::on_searching_adv_dialog_message(HWND wnd, U
 		setting_dlg = false;
 		return TRUE;
 	case WM_COMMAND: {
+		if (!preferences_ready()) return FALSE;
 
 		int idFrom = LOWORD(wp);
 		int cmd = HIWORD(wp);
@@ -1581,6 +1604,7 @@ INT_PTR WINAPI CConfigurationDialog::on_matching_dialog_message(HWND wnd, UINT m
 			setting_dlg = false;
 			return TRUE;
 		case WM_COMMAND: {
+			if (!preferences_ready()) return FALSE;
 
 			int idFrom = LOWORD(wp);
 			int cmd = HIWORD(wp);
@@ -1627,6 +1651,7 @@ INT_PTR WINAPI CConfigurationDialog::on_art_dialog_message(HWND wnd, UINT msg, W
 			setting_dlg = false;
 			return TRUE;
 		case WM_COMMAND: {
+			if (!preferences_ready()) return FALSE;
 			if ((HIWORD(wp) == BN_CLICKED)|| (HIWORD(wp) == EN_UPDATE)) {
 				if (!setting_dlg) {
 				  save_art_dialog(wnd, true);
@@ -1661,6 +1686,7 @@ INT_PTR WINAPI CConfigurationDialog::on_ui_dialog_message(HWND wnd, UINT msg, WP
 			setting_dlg = false;
 			return TRUE;
 		case WM_COMMAND: {
+			if (!preferences_ready()) return FALSE;
 
 			int idFrom = LOWORD(wp);
 			int cmd = HIWORD(wp);
@@ -1737,6 +1763,7 @@ INT_PTR WINAPI CConfigurationDialog::on_oauth_dialog_message(HWND wnd, UINT msg,
 			return TRUE;
 
 		case WM_COMMAND:
+			if (!preferences_ready()) return FALSE;
 			switch (wp) {
 				case IDC_BTN_OAUTH_TEST:
 					on_test_oauth(g_hWndTabDialog[CONF_OATH_TAB]);
@@ -1961,6 +1988,7 @@ void CConfigurationDialog::on_load_match_formatting(HWND wnd) {
 }
 
 void CConfigurationDialog::on_delete_history(HWND wnd, size_t max, bool zap) {
+	if (!preferences_ready()) return;
 
 	if (g_discogs->find_release_dialog) {
 		g_discogs->find_release_dialog->get_oplogger()->zap_vhistory();
@@ -2010,6 +2038,7 @@ void CConfigurationDialog::on_generate_oauth(HWND wnd) {
 }
 
 t_uint32 CConfigurationDialog::get_state() {
+	if (!preferences_ready()) return preferences_state::dark_mode_supported;
 
 	t_uint32 state = preferences_state::resettable;
 	if (HasChanged()) state |= preferences_state::changed;
@@ -2022,6 +2051,7 @@ void CConfigurationDialog::apply() {
 }
 
 bool CConfigurationDialog::HasChanged() {
+	if (!preferences_ready()) return false;
 
 	bool bchanged = false;
 

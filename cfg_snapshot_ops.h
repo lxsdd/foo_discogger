@@ -3,10 +3,15 @@
 // Preserve historical GUIDs, ordering, and untouched IDs; persist only changed data.
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <iterator>
 #include <utility>
 namespace discogger_cfg {
+// Reject negative/no-selection and out-of-range tab indices before array access.
+constexpr bool valid_tab(std::int64_t index, std::size_t count) noexcept {
+    return index >= 0 && static_cast<std::uint64_t>(index) < count;
+}
 // A recognized recent layout is a set of stable IDs, not a row count or order.
 template<class Entries> bool contains_id(const Entries& entries, int id) {
     return std::any_of(entries.begin(), entries.end(), [id](const auto& entry) { return entry.id == id; });
