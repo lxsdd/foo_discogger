@@ -37,6 +37,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Source contract regression checks
         run: python3 tests/source_contracts.py
+      - name: Synthetic install-package validation and rejection tests
+        run: python3 scripts/qualify-component-package.py --selftest
       - name: Validate 252 named HTML entities and malformed numeric guard
         run: python3 tests/html_entities_test.py
       - name: Compile and run portable Unicode numeric entity guard
@@ -240,6 +242,10 @@ jobs:
         with:
           architecture: x64
           component-dll: ${{ runner.temp }}/discogger-sdk-probe/foobar2000/foo_discogger/x64/Release/foo_discogger.dll
+
+      - name: HARD GATE - local clean non-QA install-package readback (no artifacts)
+        shell: pwsh
+        run: python scripts/qualify-component-package.py
 
   # Explicit manual dispatch only; no secrets for public PR/push builds.
   authorized-discogs-live:

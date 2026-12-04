@@ -187,7 +187,7 @@ foreach ($platform in $Platforms) {
             }
             Write-Host "CLEAN_NONQA_DLL_$platform=PASS SHA256=$hash (runner-local, not published)"
         }
-        $manifest.Add([pscustomobject]@{ commit=$env:GITHUB_SHA; architecture=$platform; file='foo_discogger.dll'; sha256=$hash; bytes=(Get-Item -LiteralPath $dll).Length })
+        $manifest.Add([pscustomobject]@{ commit=$env:GITHUB_SHA; architecture=$platform; clean_nonqa=[bool]$CleanNonQa; file='foo_discogger.dll'; sha256=$hash; bytes=(Get-Item -LiteralPath $dll).Length })
         Write-Host "NATIVE_DLL_$platform=PASS SHA256=$hash (build-only, not host-qualified, NOT published)"
     } catch {
         $message = "NATIVE_DLL_$platform=FAIL: $($_.Exception.Message)"

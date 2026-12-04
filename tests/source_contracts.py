@@ -3578,3 +3578,12 @@ for group in ('labels', 'companies', 'series'):
 for case in ('update("null", 0)', 'update("", 0)', 'previous row identity', 'Original series metadata lost', 'Original company metadata lost', 'Original label catalog lost'):
     assert case in format_qa
 print("PASS: original label/company/series refreshes cover retries, replacement, clearing, malformed suffixes, UTF-8, metadata and recovery.")
+
+# Verify the package gate only consumes the final clean build, after both host loads.
+package_gate = validation.index("name: HARD GATE - local clean non-QA install-package readback")
+assert clean_x64 < package_gate
+assert "python3 scripts/qualify-component-package.py --selftest" in validation
+assert "run: python scripts/qualify-component-package.py" in validation
+assert "clean_nonqa=[bool]$CleanNonQa" in clean_build
+assert "upload-artifact" not in validation
+print("PASS: local package qualification follows both clean host gates; no uploads.")
