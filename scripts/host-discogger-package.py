@@ -162,12 +162,38 @@ def responsive(hwnd):
     return bool(user32.SendMessageTimeoutW(hwnd, 0, 0, 0, 2, 3000, ctypes.byref(result)))
 
 
+def verified_loaded_module(modules, folders, expected_dll):
+    require(len(modules) == 1, "missing or duplicate loaded Discogger DLL")
+    module = Path(modules[0]).resolve(strict=True)
+    allowed_modules = [(p / MEMBERS[0]).resolve(strict=True) for p in folders]
+    require(module in allowed_modules, "host loaded DLL outside extracted package")
+    require(module.is_file() and digest(module.read_bytes()) == expected_dll,
+            "loaded package DLL hash mismatch")
+    return allowed_modules.index(module)
+
+
+def observed_database(databases):
+    present = []
+    for path in databases:
+        require(not path.is_symlink(), "linked portable profile database")
+        if path.exists():
+            require(path.is_file() and path.resolve(strict=True) == path.absolute(),
+                    "invalid portable profile database location")
+            present.append(path)
+    require(len(present) <= 1, "ambiguous portable profile database")
+    return present[0] if present else None
+
+
 def start_and_check(exe, folders, databases, expected_dll, expect_error=False):
     no_host()
+    prior_database = observed_database(databases)
+    if expect_error:
+        require(prior_database is not None, "missing damaged database fixture")
     proc = subprocess.Popen([str(exe)], cwd=exe.parent)
     try:
         deadline = time.monotonic() + 50
-        installed = []
+        installed = None
+        saw_error = False
         while time.monotonic() < deadline:
             require(proc.poll() is None, "native host exited during startup")
             visible = windows(proc.pid)
@@ -176,38 +202,41 @@ def start_and_check(exe, folders, databases, expected_dll, expect_error=False):
             require(len(errors) <= 1, "ambiguous initialization dialog")
             if errors:
                 require(expect_error, "unexpected Discogger initialization error")
-                close_window(errors[0])
+                if not saw_error:
+                    close_window(errors[0])
+                    saw_error = True
+                time.sleep(0.25)
+                continue
+            for h, title in visible:
+                if title == "Quick Appearance Setup":
+                    close_window(h)
+            installed = observed_database(databases)
+            main = [h for h, title in visible if "foobar2000" in title.lower() and "has crashed" not in title.lower()]
+            if installed is not None and saw_error == expect_error and any(responsive(h) for h in main):
+                # Wait for the initquit callback and modal dismissal to settle.
+                time.sleep(2)
+                titles = [t for _, t in windows(proc.pid)]
+                require(proc.poll() is None and not any(t == "foo_discogger initialization" or "foobar2000 has crashed" in t.lower() for t in titles),
+                        "host initialization did not settle")
+                require("Quick Appearance Setup" not in titles, "appearance setup still blocks native host")
+                require(observed_database(databases) == installed, "profile database location changed during startup")
                 break
-            if not expect_error:
-                for h, title in visible:
-                    if title == "Quick Appearance Setup":
-                        close_window(h)
-                installed = [p for p in databases if p.is_file()]
-                main = [h for h, title in visible if "foobar2000" in title.lower() and "has crashed" not in title.lower()]
-                if len(installed) == 1 and any(responsive(h) for h in main):
-                    # Wait for the initquit callback and any modal error to settle.
-                    time.sleep(2)
-                    titles = [t for _, t in windows(proc.pid)]
-                    require(proc.poll() is None and not any(t == "foo_discogger initialization" or "foobar2000 has crashed" in t.lower() for t in titles),
-                            "host initialization failed after database creation")
-                    require("Quick Appearance Setup" not in titles, "appearance setup still blocks native host")
-                    break
             time.sleep(0.25)
         else:
             raise RuntimeError("expected native startup state not observed")
         modules = ps(f"(Get-Process -Id {proc.pid}).Modules | Where-Object {{$_.ModuleName -ieq 'foo_discogger.dll'}} | ForEach-Object {{$_.FileName}}")
-        require(len(modules) == 1, "missing or duplicate loaded Discogger DLL")
-        module = Path(modules[0]).resolve()
-        allowed_modules = [(p / MEMBERS[0]).resolve() for p in folders]
-        require(module in allowed_modules, "host loaded DLL outside extracted package")
-        require(digest(module.read_bytes()) == expected_dll, "loaded package DLL hash mismatch")
-        if not expect_error:
-            require(len(installed) == 1, "ambiguous portable profile database")
-            require(installed[0] == databases[allowed_modules.index(module)], "DLL and profile database layouts differ")
+        # foobar2000 may load a module from the installation root while its
+        # SDK profile API resolves configuration into the profile subdirectory.
+        # Verify the two independently, then keep the observed DB identity stable.
+        module_index = verified_loaded_module(modules, folders, expected_dll)
+        require(installed is not None, "missing portable profile database")
+        require(prior_database is None or installed == prior_database, "profile database relocated")
+        print(f"DISCOGGER_PACKAGE_LAYOUT module_root={module_index} database_root={databases.index(installed)} expected_error={expect_error}", flush=True)
         subprocess.run([str(exe), "/exit"], cwd=exe.parent, check=True, timeout=20)
         require(proc.wait(timeout=25) == 0, "native host did not shut down cleanly")
         no_host()
-        return installed[0] if installed else None
+        require(observed_database(databases) == installed, "profile database location changed during shutdown")
+        return installed
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -219,12 +248,14 @@ def exercise_profile(exe, folders, databases, data, dll_hash, start=start_and_ch
         source = Path(fixture) / DB
         source.write_bytes(data[DB])
         original_rows = credit_rows(source)
+    print("DISCOGGER_PACKAGE_STAGE=first_start", flush=True)
     profile = start(exe, folders, databases, dll_hash)
     require(credit_rows(profile) == original_rows, "first-start credit definitions differ from package")
     custom_rows = add_credit(profile)
     # A reinstall/restart must not need the bundled seed when a valid profile exists.
     for folder in folders:
         (folder / DB).unlink()
+    print("DISCOGGER_PACKAGE_STAGE=restart_without_seed", flush=True)
     require(start(exe, folders, databases, dll_hash) == profile, "profile location changed")
     require(credit_rows(profile) == custom_rows, "existing credit definitions lost on restart")
     for folder in folders:
@@ -232,12 +263,15 @@ def exercise_profile(exe, folders, databases, data, dll_hash, start=start_and_ch
     # Simulate a missing database after a previous successful config initialization.
     # Only the disposable fixture is removed; this does not restore lost user data.
     profile.unlink()
+    print("DISCOGGER_PACKAGE_STAGE=missing_database_recovery", flush=True)
     require(start(exe, folders, databases, dll_hash) == profile, "database recovery failed")
     require(credit_rows(profile) == original_rows, "recovered database differs from package seed")
     # Corrupt profile must be refused and left untouched, not silently replaced.
     damaged = b"synthetic invalid database"
     profile.write_bytes(damaged)
-    start(exe, folders, databases, dll_hash, expect_error=True)
+    print("DISCOGGER_PACKAGE_STAGE=damaged_database_refusal", flush=True)
+    require(start(exe, folders, databases, dll_hash, expect_error=True) == profile,
+            "damaged database location changed")
     require(profile.read_bytes() == damaged, "damaged existing database overwritten")
     for folder in folders:
         require(all((folder / n).read_bytes() == data[n] for n in MEMBERS), "extracted package member changed")
@@ -353,6 +387,40 @@ def selftest():
         custom = add_credit(db)
         assert custom != original and credit_rows(db) == custom
         assert credit_rows(root / "extracted" / DB) == original
+        # Module and profile roots are independent, including crossed layouts.
+        layout = root / "layout"
+        roots = (layout, layout / "profile")
+        folders = [p / "user-components" / "foo_discogger" for p in roots]
+        databases = [p / "configuration" / DB for p in roots]
+        for folder in folders:
+            materialize(folder, data)
+        for path in databases:
+            path.parent.mkdir(parents=True)
+        def rejects_layout(action):
+            try:
+                action()
+            except RuntimeError:
+                return
+            raise AssertionError("unsafe module or database evidence accepted")
+        assert observed_database(databases) is None
+        for i in range(2):
+            databases[i].write_bytes(data[DB])
+            for j in range(2):
+                assert verified_loaded_module([str(folders[j] / MEMBERS[0])], folders, expected[1]) == j
+                assert observed_database(databases) == databases[i]
+            databases[1-i].write_bytes(data[DB])
+            rejects_layout(lambda: observed_database(databases))
+            for path in databases:
+                path.unlink()
+        outside = root / MEMBERS[0]
+        outside.write_bytes(data[MEMBERS[0]])
+        rejects_layout(lambda: verified_loaded_module([str(outside)], folders, expected[1]))
+        rejects_layout(lambda: verified_loaded_module([], folders, expected[1]))
+        rejects_layout(lambda: verified_loaded_module([str(folders[0] / MEMBERS[0])] * 2, folders, expected[1]))
+        rejects_layout(lambda: verified_loaded_module([str(folders[0] / MEMBERS[0])], folders, "0" * 64))
+        databases[0].mkdir()
+        rejects_layout(lambda: observed_database(databases))
+        databases[0].rmdir()
         # Exercise the actual sequence on SQLite files with a fake host boundary.
         # This is not a Windows or foobar2000 execution.
         def fixture_cycle(label, overwrite=False, repair_corrupt=False):
@@ -373,7 +441,7 @@ def selftest():
                     assert destination.read_bytes() == b"synthetic invalid database"
                     if repair_corrupt:
                         destination.write_bytes(source.read_bytes())
-                    return None
+                    return destination
                 if not destination.exists():
                     destination.write_bytes(source.read_bytes())
                 elif overwrite:

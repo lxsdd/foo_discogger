@@ -3638,3 +3638,12 @@ assert 'require_process_absent("foobar2000")' in process_guard
 assert 'except subprocess.CalledProcessError:' in process_guard
 assert "python scripts/host-discogger-package.py --process-selftest" in validation.split("  windows-baseline:", 1)[1].split("  windows-native-unit:", 1)[0]
 print("PASS: native package process-isolation guard distinguishes zero matches and real command failure before DLL build.")
+
+# foobar2000 module placement and core_api profile roots are independent.
+assert 'module_index = verified_loaded_module(modules, folders, expected_dll)' in package_host
+assert 'installed == prior_database' in package_host
+assert 'observed_database(databases) == installed' in package_host
+assert 'databases[allowed_modules.index(module)]' not in package_host
+assert 'DISCOGGER_PACKAGE_LAYOUT' in package_host
+assert 'ambiguous portable profile database' in package_host
+print("PASS: archive DLL identity and unique stable profile DB independently checked, including shutdown.")
