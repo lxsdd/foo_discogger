@@ -585,7 +585,93 @@ void artwork_recovery_review_cases() {
     assert(confirmations==3);
 }
 
+// Exercise the real plan's durable boundary, not a second implementation.
+void artwork_restart_boundary_cases() {
+    using namespace discogger_write_safety;
+    using admission = artwork_plan_admission;
+    using phase = artwork_plan_phase;
+    for (int mode = 0; mode < 12; ++mode) {
+        artwork_journal journal;
+        int prepares = 0, versions = 0, arms = 0, retires = 0, writers = 0, refreshes = 0;
+        bool marked = false;
+        artwork_batch_plan plan(journal, {}, {}, [&](const char*) {
+            ++versions;
+            return mode == 2 && prepares == 2 ? std::string("changed") : std::string("original");
+        });
+        if (mode != 0) {
+            for (const char* path : {"C:/one.jpg", "C:/two.jpg"}) {
+                assert(plan.stage(path, {}, "synthetic", true, 0, [&] {
+                    assert(marked && prepares == 2 && versions == 4 && arms == 1 && retires == 0);
+                    ++writers;
+                    if (mode == 5 && writers == 2) throw std::runtime_error("writer failed");
+                    return mode != 10;
+                }, [&] {
+                    ++prepares;
+                    if (mode == 1 && prepares == 2) throw std::runtime_error("prepare failed");
+                }) == admission::added);
+            }
+        }
+        auto arm = [&] {
+            assert(prepares == 2 && versions == 4 && writers == 0 && !marked && journal.plan_dispatched() == 0);
+            ++arms;
+            if (mode == 3) throw artwork_identity_error("reserve failed");
+            marked = true;
+            if (mode == 4) throw artwork_identity_error("flush failed");
+        };
+        auto retire = [&] {
+            assert(marked && writers == 2 && journal.plan_dispatched() == 2 && (refreshes == 2 || mode == 10));
+            ++retires;
+            if (mode == 8) throw artwork_identity_error("retire failed");
+            marked = false;
+        };
+        auto abort = [&] {
+            if (mode == 6 && writers == 1) throw std::runtime_error("cancelled");
+        };
+        auto refresh = [&](std::size_t) {
+            ++refreshes;
+            if (mode == 7) throw std::runtime_error("refresh failed");
+        };
+        bool failed = false;
+        try {
+            if (mode == 9) plan.execute(abort, refresh, arm, {});
+            else plan.execute(abort, refresh, arm, retire);
+        } catch (const std::exception&) { failed = true; }
+        assert(failed == (mode >= 1 && mode <= 9));
+        assert(plan.phase() == (failed ? phase::failed : phase::finished));
+        if (mode == 0 || mode == 1 || mode == 2 || mode == 9) {
+            assert(arms == 0 && writers == 0 && retires == 0 && !marked);
+        } else if (mode == 3 || mode == 4) {
+            assert(arms == 1 && writers == 0 && retires == 0 && marked == (mode == 4));
+        } else if (mode == 5 || mode == 6 || mode == 7) {
+            assert(arms == 1 && writers == (mode == 5 ? 2 : 1) && retires == 0 && marked);
+        } else if (mode == 8) {
+            assert(arms == 1 && writers == 2 && retires == 1 && marked);
+        } else {
+            assert(arms == 1 && writers == 2 && retires == 1 && !marked && refreshes == (mode == 10 ? 0 : 2));
+        }
+        bool replay_denied = false;
+        try { plan.execute(abort, refresh, arm, retire); }
+        catch (const std::logic_error&) { replay_denied = true; }
+        assert(replay_denied);
+    }
+    // Restart: no session ledger, but a durable marker still forces review.
+    artwork_recovery_review restarted;
+    int calls = 0;
+    auto decline = [&](const char* evidence) {
+        ++calls;
+        assert(std::string(evidence).find("interrupted") != std::string::npos);
+        return false;
+    };
+    assert(restarted.approve_new_request(decline) && calls == 0);
+    assert(!restarted.approve_new_request(decline, true) && calls == 1);
+    assert(!restarted.approve_new_request([&](const char*) -> bool {
+        ++calls; throw std::runtime_error("marker retirement failed");
+    }, true) && calls == 2);
+    assert(restarted.approve_new_request([&](const char*) { ++calls; return true; }, true) && calls == 3);
+}
+
 int main() {
+    artwork_restart_boundary_cases();
     artwork_recovery_review_cases();
     artwork_terminal_provider_lifetime_cases();
     artwork_preparation_cases();

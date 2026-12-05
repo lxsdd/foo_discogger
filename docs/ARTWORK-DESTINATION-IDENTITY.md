@@ -95,3 +95,34 @@ This reduces preparation-related partial failures and the network/conversion gap
 between validation and writes. It does not roll back actual writer failures,
 make a batch atomic or authorize automatic retry/resumption. Directory creation
 and races after final validation remain outside the transaction guarantee.
+
+
+## Review after host restart
+
+A profile-local, empty `configuration/foo_discogger.artwork-incomplete-v1.pending`
+marker supplements the in-memory operation/receipt ledger. It is reserved with
+exclusive CREATE_NEW after preparation and final identity checks, and flushed
+before the first dispatch. An empty plan creates no marker. No destination
+paths, image bytes, release identifiers, URLs or credentials are persisted.
+A failed reservation or flush authorizes zero writers. Cancellation, writer
+failure and refresh failure retain the marker; only complete dispatch (including
+readback and refresh bookkeeping) retires it. An interruption after marker
+creation but before mutation may conservatively require review.
+
+Every new direct or chained artwork request checks for the marker before its
+physical work. An existing empty marker requires explicit review with default
+No, even when the previous session ledger is gone. Retire only the exclusively
+opened file, on affirmative review. Unknown, inaccessible, nonempty, reparse,
+hard-linked or directory objects are not cleared; no write is authorized.
+Artwork path-only previews remain read-only and do not inspect or create the
+marker. Tag-only work and the earlier tag portion of a combined request do not
+become a durable artwork transaction.
+
+Native synthetic tests cover exclusive reservation, successful retirement,
+partial original writer dispatch and fresh-request review, invalid objects,
+missing parent and a separate process exiting without C++ destructors.
+Portable plan tests exercise reservation/flush failure, preparation/stale
+state, cancellation, writer/refresh/retirement failure, empty and successful
+plans. These are conservative interruption detection, not a persisted list of
+affected media, crash-proof filesystem transaction, power-loss guarantee,
+automatic retry, rollback or protection against unrelated external writers.

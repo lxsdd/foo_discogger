@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include "sqlite3.h"
 #include "db_fetcher.h"
 
@@ -143,6 +144,7 @@ private:
 	metadb_handle_list items;
 	bool m_file_match;
     const artwork_request_ptr m_artwork_request;
+    std::filesystem::path m_artwork_marker_path;
     discogger_write_safety::artwork_journal m_artwork_journal;
     mutable std::string m_artwork_report;
     discogger_write_safety::async_write_gate::lease m_write_lease;
@@ -170,6 +172,7 @@ private:
 	bool m_to_path_only; // Preview mode must never mutate external/embedded artwork.
 	bool m_file_match;
     const artwork_request_ptr m_artwork_request;
+    std::filesystem::path m_artwork_marker_path;
     discogger_write_safety::artwork_journal m_artwork_journal;
     mutable std::string m_artwork_report;
     discogger_write_safety::async_write_gate::lease m_write_lease;

@@ -3872,7 +3872,7 @@ for provider in ('identity_', 'destination_identity_', 'version_'):
     assert provider+' = {};' in provider_release
 assert 'artwork_terminal_provider_lifetime_cases();' in (root / 'tests/artwork_noop_test.cpp').read_text(encoding='utf-8-sig')
 
-# Recovery review is a session-only UI gate for both native write routes.
+# Detailed recovery review is session-only; restart marker extends both write routes.
 assert 'journal_.admit_operation(path, slot)' in identity_plan_source
 assert identity_plan_source.index('artwork_operation_state::dispatching', identity_plan_source.index('void execute(')) < identity_plan_source.index('const bool changed_or_identical = op.action()')
 assert 'if (!journal.plan_dispatched()) return;' in identity_plan_source
@@ -3884,3 +3884,23 @@ assert 'MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_APPLMODAL' in artwork_tas
 assert 'PARTIAL_REVIEW_FRESH_PLAN=PASS' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
 assert 'PARTIAL_REVIEW_FRESH_PLAN=PASS' in (root / 'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
 print('PASS: complete plan recovery ledger, explicit review and original native fresh-request regression.')
+
+# Restart marker carries no payload and only protects actual artwork dispatch.
+restart_marker = (root / 'discogger_artwork_restart_marker.h').read_text(encoding='utf-8-sig')
+assert 'CREATE_NEW' in restart_marker and 'FlushFileBuffers(handle_)' in restart_marker
+assert 'FILE_FLAG_OPEN_REPARSE_POINT' in restart_marker and 'info.nNumberOfLinks != 1' in restart_marker
+assert 'GetLastError() == ERROR_FILE_NOT_FOUND' in restart_marker
+assert 'SetFileInformationByHandle(handle_, FileDispositionInfo' in restart_marker
+assert 'FILE_FLAG_DELETE_ON_CLOSE' not in restart_marker and 'WriteFile(' not in restart_marker
+assert 'DeleteFileW(' not in restart_marker
+assert 'if (!pending_ && !persisted_pending) return true;' in identity_plan_source
+assert identity_plan_source.index('release_identity_providers();', identity_plan_source.index('void execute(')) < identity_plan_source.index('if (index == 0 && arm_restart_marker) arm_restart_marker();') < identity_plan_source.index('journal_.note_plan_dispatched();')
+assert identity_plan_source.index('const bool changed_or_identical = op.action()') < identity_plan_source.index('if (index != 0 && retire_restart_marker) retire_restart_marker();') < identity_plan_source.index('phase_ = artwork_plan_phase::finished;')
+assert artwork_tasks.count('artwork_restart_marker marker(m_artwork_marker_path);') == 2
+assert artwork_tasks.count('[&] { marker.arm(); }, [&] { marker.clear(); }') == 2
+assert 'const bool persisted_pending = marker.open_pending();' in artwork_tasks
+assert '}, persisted_pending);' in artwork_tasks
+assert 'artwork_restart_boundary_cases();' in (root / 'tests/artwork_noop_test.cpp').read_text(encoding='utf-8-sig')
+assert 'phase = "restart-marker";' in identity_fixture
+assert 'DISCOGGER_ARTWORK_RESTART_PROCESS=PASS' in (root / 'tests/artwork_identity_native_test.cpp').read_text(encoding='utf-8-sig')
+print('PASS: durable empty restart marker, exclusive ownership, first-dispatch boundary, review and native process test wired.')

@@ -295,12 +295,16 @@ public:
         } catch (...) { reject(); throw; }
     }
     template<class CheckAbort, class Refresh>
-    void execute(CheckAbort&& check_abort, Refresh&& refresh) {
+    void execute(CheckAbort&& check_abort, Refresh&& refresh,
+                 const std::function<void()>& arm_restart_marker = {},
+                 const std::function<void()>& retire_restart_marker = {}) {
         if (phase_ != artwork_plan_phase::building)
             throw std::logic_error("Artwork plan cannot execute twice or after rejection");
         phase_ = artwork_plan_phase::executing;
         journal_.note_plan_sealed();
         try {
+            if (static_cast<bool>(arm_restart_marker) != static_cast<bool>(retire_restart_marker))
+                throw std::invalid_argument("Artwork restart marker callbacks must be paired");
             check_abort();
             // Finish every download/conversion before final filesystem checks
             // or any writer. A failed/aborted preparation never becomes a
@@ -344,6 +348,9 @@ public:
             index = 0;
             for (auto& op : operations_) {
                 check_abort();
+                // Arm only once, after all preparation/identity checks and before
+                // dispatch evidence. A failed reservation authorizes zero writers.
+                if (index == 0 && arm_restart_marker) arm_restart_marker();
                 journal_.operation_state(index, artwork_operation_state::dispatching);
                 journal_.note_plan_dispatched();
                 const bool changed_or_identical = op.action();
@@ -351,6 +358,9 @@ public:
                     ? artwork_operation_state::action_returned : artwork_operation_state::skipped);
                 if (changed_or_identical) for (const auto i : op.refresh_indices) refresh(i);
             }
+            // Keep the marker on every exceptional exit, including refresh or
+            // retirement failure. Empty plans never create a marker.
+            if (index != 0 && retire_restart_marker) retire_restart_marker();
             phase_ = artwork_plan_phase::finished;
         } catch (...) {
             phase_ = artwork_plan_phase::failed;
@@ -469,8 +479,9 @@ inline std::string artwork_failure_report(const artwork_journal& journal) {
     return report;
 }
 
-// UI-thread, session-only review gate. It never keeps executable actions,
-// image bytes, credentials, or persistent recovery records. A fresh request
+// UI-thread, session-only detailed review plus optional persisted interruption
+// indication. The gate never stores executable actions, bytes, or credentials.
+// A fresh request
 // must build and validate its own plan even after explicit acknowledgement.
 // If formatting or the confirmation callback fails, retain the review latch.
 class artwork_recovery_review {
@@ -485,8 +496,8 @@ public:
         catch (...) { report_.clear(); }
     }
     template<class Confirm>
-    bool approve_new_request(Confirm&& confirm) noexcept {
-        if (!pending_) return true;
+    bool approve_new_request(Confirm&& confirm, bool persisted_pending = false) noexcept {
+        if (!pending_ && !persisted_pending) return true;
         try {
             const char* evidence = report_.empty()
                 ? "Previous artwork dispatch was interrupted; details unavailable. Inspect affected files."

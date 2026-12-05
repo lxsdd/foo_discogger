@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "discogger_artwork_identity.h"
+#include "discogger_artwork_restart_marker.h"
 #include <unordered_set>
 #include <functional>
 #include <set>
@@ -319,20 +320,46 @@ void generate_tags_task::on_error(HWND p_wnd) {
 }
 
 // Only called on the UI thread, while the physical-write lease excludes
-// another Discogger writer. Review is deliberately session-wide and does not
-// authorize replay or overwrite of a previous plan.
+// another Discogger writer. Detailed receipts remain session-only; the empty
+// profile marker survives process exit. Neither authorizes automatic replay.
 static discogger_write_safety::artwork_recovery_review artwork_review;
-static bool approve_new_artwork_request(HWND owner) {
-    return artwork_review.approve_new_request([&](const char* evidence) {
-        pfc::string8 warning;
-        warning << "An earlier artwork request stopped after dispatch began. "
-                << "Inspect the affected files and review the current artwork selection before continuing. "
-                << "A new request is not a rollback or a resume of the old plan.\n"
-                << evidence << "\n\nHave you reviewed the earlier result, and do you want to start a NEW request?";
-        return uMessageBox(owner ? owner : core_api::get_main_window(), warning.get_ptr(),
-            "Discogger: review incomplete artwork request",
-            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_APPLMODAL) == IDYES;
-    });
+static bool approve_new_artwork_request(HWND owner, std::filesystem::path* accepted_path = nullptr) {
+    const HWND parent = owner ? owner : core_api::get_main_window();
+    const auto report_marker_error = [&](const char* reason) {
+        uMessageBox(parent, reason, "Discogger: artwork safety check", MB_OK | MB_ICONERROR);
+    };
+    try {
+        pfc::string8 profile = core_api::pathInProfile("configuration\\foo_discogger.artwork-incomplete-v1.pending");
+        extract_native_path(profile, profile);
+        const auto path = std::filesystem::u8path(profile.get_ptr());
+        if (accepted_path) *accepted_path = path;
+        discogger_write_safety::artwork_restart_marker marker(path);
+        const bool persisted_pending = marker.open_pending();
+        return artwork_review.approve_new_request([&](const char* evidence) {
+            pfc::string8 warning;
+            warning << "An earlier artwork dispatch may have been interrupted. "
+                    << "Inspect the affected files and review the current artwork selection before continuing. "
+                    << "A new request is not a rollback or a resume of the old plan.\n";
+            if (persisted_pending && !artwork_review.pending())
+                warning << "Only an empty interruption marker survived the restart. No destination list was saved.\n";
+            warning << evidence << "\n\nHave you reviewed the earlier result, and do you want to start a NEW request?";
+            if (uMessageBox(parent, warning.get_ptr(), "Discogger: review incomplete artwork request",
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_APPLMODAL) != IDYES) return false;
+            if (persisted_pending) {
+                try { marker.clear(); }
+                catch (const discogger_write_safety::artwork_identity_error& e) {
+                    report_marker_error(e.what());
+                    return false;
+                }
+            }
+            return true;
+        }, persisted_pending);
+    } catch (const discogger_write_safety::artwork_identity_error& e) {
+        report_marker_error(e.what());
+    } catch (...) {
+        report_marker_error("Cannot inspect artwork interruption evidence. No new writer authorized.");
+    }
+    return false;
 }
 
 void write_tags_task::start() {
@@ -545,7 +572,7 @@ void download_art_task::on_abort(HWND) {
 }
 
 void download_art_task::start() {
-    if (!approve_new_artwork_request(core_api::get_main_window())) return;
+    if (!approve_new_artwork_request(core_api::get_main_window(), &m_artwork_marker_path)) return;
 	threaded_process::g_run_modeless(
 		this,
 		threaded_process::flag_show_abort |
@@ -693,7 +720,9 @@ void download_art_task::safe_run(threaded_process_status& p_status, abort_callba
 			}
 		}
 	}
-    plan.execute([&]() { p_abort.check(); }, [](size_t) {});
+    discogger_write_safety::artwork_restart_marker marker(m_artwork_marker_path);
+    plan.execute([&]() { p_abort.check(); }, [](size_t) {},
+        [&] { marker.arm(); }, [&] { marker.clear(); });
 }
 
 download_art_paths_task::download_art_paths_task(CTrackMatchingDialog* m_dialog, pfc::string8 release_id, 
@@ -707,7 +736,7 @@ download_art_paths_task::download_art_paths_task(CTrackMatchingDialog* m_dialog,
 }
 
 void download_art_paths_task::start() {
-    if (!m_to_path_only && m_write_lease && !approve_new_artwork_request(core_api::get_main_window())) return;
+    if (!m_to_path_only && m_write_lease && !approve_new_artwork_request(core_api::get_main_window(), &m_artwork_marker_path)) return;
     // Record the live initiating window on the UI thread, before modeless IO.
     if (m_dialog && g_discogs && g_discogs->track_matching_dialog == m_dialog &&
         ::IsWindow(m_dialog->m_hWnd))
@@ -872,7 +901,9 @@ void download_art_paths_task::safe_run(threaded_process_status& p_status, abort_
 		}
 	}
     if (!m_to_path_only) {
-        plan.execute([&]() { p_abort.check(); }, [&](size_t index) { saved_mask.set(index, true); });
+        discogger_write_safety::artwork_restart_marker marker(m_artwork_marker_path);
+        plan.execute([&]() { p_abort.check(); }, [&](size_t index) { saved_mask.set(index, true); },
+            [&] { marker.arm(); }, [&] { marker.clear(); });
         m_vres.emplace_back(pfc::string8(), saved_mask);
     }
 }

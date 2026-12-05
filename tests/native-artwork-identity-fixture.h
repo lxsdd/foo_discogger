@@ -2,6 +2,7 @@
 // Shared by the native MSVC test and the original foobar runner-only QA.
 // Every file/junction is created beneath the caller's fresh synthetic root.
 #include "../discogger_artwork_identity.h"
+#include "../discogger_artwork_restart_marker.h"
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -437,6 +438,104 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
         plan.execute([](){},[](std::size_t){});
         check(prepared==2&&writers==2&&read(positive)=="prepared artwork"&&read(second)=="prepared artwork",
               "Prepared native batch did not reach actual writers");
+    }
+    phase = "restart-marker";
+    {
+        const auto marker_path = directory / "artwork-interrupted-v1.pending";
+        using marker_type = artwork_restart_marker;
+        auto expect_denied = [&](auto&& action) {
+            bool denied = false;
+            try { action(); } catch (const artwork_identity_error&) { denied = true; }
+            return denied;
+        };
+        {
+            marker_type marker(marker_path);
+            check(!marker.open_pending(), "Fresh profile falsely requires restart review");
+            marker.arm();
+            check(GetFileAttributesW(marker_path.c_str()) != INVALID_FILE_ATTRIBUTES,
+                  "Restart marker was not visible before dispatch");
+            check(expect_denied([&] { marker_type competing(marker_path); competing.arm(); }),
+                  "Competing marker reservation was admitted");
+            check(expect_denied([&] { marker_type competing(marker_path); competing.open_pending(); }),
+                  "Live marker allowed concurrent acknowledgement");
+            marker.clear();
+        }
+        check(!std::filesystem::exists(marker_path), "Successful dispatch did not retire marker");
+        const auto target = directory / "restart-writer.jpg";
+        const auto second = directory / "restart-writer-second.jpg";
+        write(target, "before-interruption");
+        {
+            marker_type marker(marker_path);
+            artwork_journal journal;
+            artwork_batch_plan plan(journal);
+            check(plan.stage(p(target).c_str(), {}, "A", true, 0, [&] {
+                require(GetFileAttributesW(marker_path.c_str()) != INVALID_FILE_ATTRIBUTES, "Original writer began before marker existed");
+                writer(target, "first-verified"); return true;
+            }) == admission::added, "Cannot stage interrupted native writer");
+            check(plan.stage(p(second).c_str(), {}, "B", true, 1, []() -> bool {
+                throw std::runtime_error("synthetic second dispatch failure");
+            }) == admission::added, "Cannot stage native interruption");
+            bool failed = false;
+            try { plan.execute([] {}, [](std::size_t) {}, [&] { marker.arm(); }, [&] { marker.clear(); }); }
+            catch (const std::runtime_error&) { failed = true; }
+            check(failed && read(target) == "first-verified" && !std::filesystem::exists(second) &&
+                  GetFileAttributesW(marker_path.c_str()) != INVALID_FILE_ATTRIBUTES, "Partial native dispatch did not preserve interruption evidence");
+        }
+        check(std::filesystem::file_size(marker_path) == 0, "Restart marker persisted private data");
+        // A new instance has no in-memory receipts. A negative acknowledgement
+        // must preserve the marker and a fresh writer cannot reserve it.
+        {
+            marker_type marker(marker_path);
+            const bool pending = marker.open_pending();
+            artwork_recovery_review restarted;
+            int prompts = 0;
+            check(pending && !restarted.approve_new_request([&](const char*) { ++prompts; return false; }, pending) &&
+                  prompts == 1, "Restart review bypassed explicit denial");
+        }
+        check(expect_denied([&] { marker_type new_writer(marker_path); new_writer.arm(); }) &&
+              read(target) == "first-verified", "Unacknowledged restart allowed a writer");
+        {
+            marker_type marker(marker_path);
+            const bool pending = marker.open_pending();
+            artwork_recovery_review restarted;
+            check(pending && restarted.approve_new_request([&](const char*) { marker.clear(); return true; }, pending),
+                  "Reviewed interruption was not retired");
+        }
+        check(!std::filesystem::exists(marker_path), "Explicit review left a stale marker");
+        {
+            marker_type marker(marker_path);
+            artwork_journal journal;
+            artwork_batch_plan plan(journal);
+            int writers = 0;
+            require(plan.stage(p(second).c_str(), {}, "B", true, 0, [&] {
+                ++writers; writer(second, "fresh-request"); return true;
+            }) == admission::added, "Cannot stage fresh request after review");
+            plan.execute([] {}, [](std::size_t) {}, [&] { marker.arm(); }, [&] { marker.clear(); });
+            check(writers == 1 && read(second) == "fresh-request" && !std::filesystem::exists(marker_path),
+                  "Fresh native request did not complete and retire marker");
+        }
+        // Unknown/foreign contents, hard links and directories must never be
+        // removed or interpreted as permission. Do not repair them silently.
+        write(marker_path, "foreign-content");
+        check(expect_denied([&] { marker_type invalid(marker_path); invalid.open_pending(); }) &&
+              read(marker_path) == "foreign-content", "Unexpected marker content was not preserved");
+        std::filesystem::remove(marker_path);
+        write(marker_path, "");
+        const auto alias = directory / "restart-marker-hardlink";
+        require(CreateHardLinkW(alias.c_str(), marker_path.c_str(), nullptr) != 0, "Cannot create synthetic marker alias");
+        check(expect_denied([&] { marker_type invalid(marker_path); invalid.open_pending(); }) &&
+              std::filesystem::exists(alias) && std::filesystem::exists(marker_path), "Hard-linked marker was accepted or removed");
+        std::filesystem::remove(alias);
+        std::filesystem::remove(marker_path);
+        require(std::filesystem::create_directory(marker_path), "Cannot create synthetic marker directory");
+        check(expect_denied([&] { marker_type invalid(marker_path); invalid.open_pending(); }) &&
+              std::filesystem::is_directory(marker_path), "Marker directory was accepted or removed");
+        std::filesystem::remove(marker_path);
+        const auto missing_parent = directory / "missing-marker-parent" / "marker.pending";
+        check(expect_denied([&] { marker_type unavailable(missing_parent); unavailable.open_pending(); }),
+              "Missing marker parent authorized writes");
+        check(expect_denied([&] { marker_type unavailable(missing_parent); unavailable.arm(); }),
+              "Unavailable marker path authorized dispatch");
     }
     phase = "complete";
     return checks;
