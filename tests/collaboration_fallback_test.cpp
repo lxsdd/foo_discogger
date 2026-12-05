@@ -565,6 +565,24 @@ int main() {
     assert(!explicit_track_version_conflict("Song (Live)", "Song (Extended Mix)"));
     assert(!explicit_track_version_conflict("Song Remix", "Song Remaster"));
     assert(!explicit_track_version_conflict("EP (Radio Edit)", "EP (Extended Mix)"));
+    // Nested remixer disambiguations and bracketed artist delimiters.
+    assert(without_terminal_mix_suffix("Song (John (UK) Remix)") == "Song");
+    assert(without_terminal_mix_suffix("Song [John (UK) Remix] [Remastered]") == "Song");
+    assert(without_terminal_mix_suffix("Song - John (A - B) Remix") == "Song");
+    assert(without_terminal_mix_suffix("Song (John [UK) Remix)") == "Song (John [UK) Remix)");
+    assert(without_terminal_mix_suffix("Song (John (UK) Live)") == "Song (John (UK) Live)");
+    assert(without_terminal_mix_suffix("Song (" + std::string(71, 'a') + " Remix)") == "Song");
+    assert(without_terminal_mix_suffix("Song (" + std::string(72, 'a') + " Remix)") != "Song");
+    assert(sufficient_original_release_title("Artist (A - B)", "Song Remix",
+        "Artist (A - B) — Song Remix"));
+    assert(!sufficient_original_release_title("Other", "Song Remix",
+        "Artist (A - B) — Song Remix"));
+    assert(sufficient_original_release_title("Artist", "Song (John (UK) Remix)",
+        "Artist - Song [John (UK) Remix]"));
+    assert(!sufficient_original_release_title("Artist", "Song (John (UK) Remix)",
+        "Artist - Song [John (US) Remix]"));
+    assert(explicit_track_version_conflict("Song (John (UK) Remix)", "Song (Jane (US) Remix)"));
+    assert(!explicit_track_version_conflict("Song (John [UK) Remix)", "Song (Jane Remix)"));
     const auto exact_version_plan = build_fallback_plan("Artist", "Song (Extended Mix)", "");
     assert(exact_version_plan.size() == 3 && exact_version_plan[0].release_title_filter == "Song (Extended Mix)");
     assert(exact_version_plan[1].release_title_filter == "Song" && exact_version_plan[2].q == "Song");

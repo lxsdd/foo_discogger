@@ -141,11 +141,60 @@ inline bool recognized_terminal_version(std::string_view inner, bool bracketed) 
         ends(inner, " remix") || ends(inner, " remaster") ||
         (inner.size() > 11 && inner.substr(0, 11) == "remastered ");
 }
+struct release_dash_position {
+    std::size_t at = std::string_view::npos;
+    std::size_t size = 0;
+};
+// A delimiter inside a bracketed artist disambiguation or remix credit
+// is not a display-credit or terminal-version boundary. Malformed bracket
+// structure is not safe evidence for stripping or splitting a title.
+inline release_dash_position release_dash_boundary(std::string_view value, bool rightmost) {
+    std::string closing;
+    release_dash_position found;
+    constexpr std::string_view separators[] = {" - ", " – ", " — "};
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const char ch = value[i];
+        if (ch == '(' || ch == '[') {
+            closing.push_back(ch == '(' ? ')' : ']');
+        } else if (ch == ')' || ch == ']') {
+            if (closing.empty() || closing.back() != ch) return {};
+            closing.pop_back();
+        } else if (closing.empty() && (rightmost || found.at == std::string_view::npos)) {
+            for (const auto sep : separators) {
+                if (value.substr(i, sep.size()) == sep) {
+                    found = {i, sep.size()};
+                    break;
+                }
+            }
+        }
+    }
+    return closing.empty() ? found : release_dash_position{};
+}
+// Locate the opening bracket of the complete terminal group, not a nested
+// disambiguation inside a remixer's name. Limit the backward scan to the
+// existing maximum descriptor size plus its delimiters.
+inline std::size_t terminal_version_group(std::string_view value) {
+    if (value.empty() || (value.back() != ')' && value.back() != ']'))
+        return std::string_view::npos;
+    std::string opening;
+    for (std::size_t i = value.size(), scanned = 0; i > 0 && scanned < 79; ++scanned) {
+        const char ch = value[--i];
+        if (ch == ')' || ch == ']') {
+            opening.push_back(ch == ')' ? '(' : '[');
+        } else if (ch == '(' || ch == '[') {
+            if (opening.empty() || opening.back() != ch) return std::string_view::npos;
+            opening.pop_back();
+            if (opening.empty())
+                return i > 1 && value[i - 1] == ' ' ? i - 1 : std::string_view::npos;
+        }
+    }
+    return std::string_view::npos;
+}
 inline std::string without_terminal_mix_suffix_once(std::string_view title) {
     const std::string clean = trim_copy(title);
     const std::string lower = ascii_lower(clean);
     if (lower.size() > 5 && (lower.back() == ')' || lower.back() == ']')) {
-        const auto open = lower.rfind(lower.back() == ')' ? " (" : " [");
+        const auto open = terminal_version_group(lower);
         if (open != std::string::npos && open > 0) {
             const std::string_view inner(lower.data() + open + 2,
                                          lower.size() - open - 3);
@@ -155,24 +204,11 @@ inline std::string without_terminal_mix_suffix_once(std::string_view title) {
     }
     // Preserve unrecognized subtitles (e.g. " - Live"). Only a recognized
     // terminal label may change the review-only discovery base.
-    constexpr std::string_view separators[] = {" - ", " – ", " — "};
-    // Resolve the rightmost separator across ALL dash spellings first.
-    // Otherwise an earlier artist/title separator could consume the title
-    // as part of a named Remix/Remaster when a later dash uses Unicode.
-    std::size_t last = std::string::npos, separator_size = 0;
-    for (const auto separator : separators) {
-        const auto at = lower.rfind(separator);
-        if (at != std::string::npos &&
-            (last == std::string::npos || at > last)) {
-            last = at;
-            separator_size = separator.size();
-        }
-    }
-    if (last != std::string::npos && last > 0) {
-        const std::string_view tail(lower.data() + last + separator_size,
-                                    lower.size() - last - separator_size);
+    const auto boundary = release_dash_boundary(lower, true);
+    if (boundary.at != std::string::npos && boundary.at > 0) {
+        const auto tail = std::string_view(lower).substr(boundary.at + boundary.size);
         if (recognized_terminal_version(tail, false))
-            return trim_copy(std::string_view(clean).substr(0, last));
+            return trim_copy(std::string_view(clean).substr(0, boundary.at));
     }
     return clean;
 }
@@ -319,20 +355,10 @@ inline release_display_credit split_release_display_credit(std::string_view resu
     // Split the ORIGINAL display string before stripping version labels.
     // Only the first delimiter is a candidate credit boundary; never match
     // an arbitrary later substring in an unrelated release title.
-    std::size_t separator_at = std::string_view::npos, separator_size = 0;
-    for (const auto separator : {std::string_view(" - "),
-                                 std::string_view(" – "),
-                                 std::string_view(" — ")}) {
-        const auto at = result.find(separator);
-        if (at != std::string_view::npos &&
-            (separator_at == std::string_view::npos || at < separator_at)) {
-            separator_at = at;
-            separator_size = separator.size();
-        }
-    }
-    if (separator_at == std::string_view::npos || !separator_at)
+    const auto boundary = release_dash_boundary(result, false);
+    if (boundary.at == std::string_view::npos || !boundary.at)
         return {{}, {}};
-    return {result.substr(0, separator_at), result.substr(separator_at + separator_size)};
+    return {result.substr(0, boundary.at), result.substr(boundary.at + boundary.size)};
 }
 inline bool plausible_release_title(std::string_view requested, std::string_view result) {
     if (release_title_fields_match(requested, result, false)) return true;

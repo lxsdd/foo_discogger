@@ -2896,6 +2896,13 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
         !discogger_search::sufficient_original_release_title("Producer feat. Guest", "Song Remix", "Producer - Song Remix") ||
         !discogger_search::sufficient_original_release_title("Other", "Song (John Remix)", "Song - John Remix"))
         throw std::runtime_error("Native literal version-word title discovery gate failed.");
+    if (!discogger_search::sufficient_original_release_title("Artist (A - B)", "Song Remix", "Artist (A - B) - Song Remix") ||
+        discogger_search::sufficient_original_release_title("Other", "Song Remix", "Artist (A - B) - Song Remix") ||
+        !discogger_search::sufficient_original_release_title("Artist", "Song (John (UK) Remix)", "Artist - Song [John (UK) Remix]") ||
+        discogger_search::sufficient_original_release_title("Artist", "Song (John (UK) Remix)", "Artist - Song [John (US) Remix]") ||
+        !discogger_search::explicit_track_version_conflict("Song (John (UK) Remix)", "Song (Jane (US) Remix)") ||
+        discogger_search::without_terminal_mix_suffix("Song (John [UK) Remix)") != "Song (John [UK) Remix)")
+        throw std::runtime_error("Native nested version and display-credit boundary gate failed.");
     log_msg("DISCOGGER_NATIVE_EXPLICIT_EDITION_DISCOVERY_QA=PASS");
     log_msg("DISCOGGER_NATIVE_COLLAB_PRIMARY_CREDIT_QA=PASS");
     const size_t previous_mode = m_query_mode;

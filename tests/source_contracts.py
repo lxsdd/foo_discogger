@@ -508,7 +508,10 @@ confidence = plan.split("inline bool release_title_fields_match(", 1)[1].split(
 assert "requested_version != result_version" in confidence
 assert "if (candidate != needle) return false;" in confidence
 assert "release_title_fields_match(requested, display.title, false)" in confidence
-assert "separator_at == std::string_view::npos || at < separator_at" in confidence
+assert "release_dash_boundary(result, false)" in confidence
+assert "release_dash_boundary(lower, true)" in plan
+assert "terminal_version_group(lower)" in plan
+assert "Native nested version and display-credit boundary gate failed." in (root / "find_release_dialog.cpp").read_text(encoding="utf-8-sig")
 assert "haystack.find(needle)" not in confidence
 
 assert "plausible_original_release_group_title(" in plan

@@ -318,3 +318,16 @@ multiple local TITLE values, reversed mappings, recovery, absent title and exact
 version compatibility. They use synthetic metadata hints, restore the original
 snapshot, and do not write files. Exact CI and protected live acceptance remain
 separate.
+
+## Nested version and credit delimiters
+
+The shared version recognizer resolves the complete terminal bracket group
+within the existing 77-byte descriptor budget. A nested remixer disambiguation
+such as John (UK) is part of the descriptor, not the end of the base title.
+First display-credit and last version dash boundaries now ignore separators
+inside balanced brackets; malformed bracket structure is not split. Preserve
+unrecognized terminal labels, exact metadata and bounded review-only queries.
+Portable and original native tests cover mixed bracket syntax, different nested
+remix credits, internal artist dashes, malformed labels and the descriptor
+length limit. This also improves the same-base explicit mix veto without adding
+any positive matching or write route.
