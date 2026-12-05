@@ -1012,7 +1012,7 @@ FILE "synthetic-side-b.wav" WAVE
         Start-Sleep -Milliseconds 250
         if(Test-Path -LiteralPath $embeddedError -PathType Leaf){
             $stage=(Get-Content -LiteralPath $embeddedError -Raw).Trim()
-            if($stage -notmatch '^STAGE=[a-z-]+$'){throw 'Malformed runner-local embedded diagnostic.'}
+            if($stage.Length -gt 2300 -or $stage -notmatch '^STAGE=[a-z-]+\r?\nDETAIL=[^\r\n]+$'){throw 'Malformed runner-local embedded diagnostic.'}
             throw ("Native embedded artwork QA failed at "+$stage)
         }
         if(Test-Path -LiteralPath $embeddedMarker -PathType Leaf){

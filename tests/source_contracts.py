@@ -3861,3 +3861,7 @@ assert 'prepared-invalid-icon-denial' in (root / 'tests/native-media-writer-qa.i
 
 assert 'MemoryBlockToPngIcon(const MemoryBlock& buffer)' in (root / 'track_matching_utils.h').read_text(encoding='utf-8-sig')
 assert '(std::numeric_limits<UINT>::max)()' in icon_converter
+
+assert icon_converter.index('GdiplusScope graphics_runtime;') < icon_converter.index('input_owner{pStream}') < icon_converter.index('Gdiplus::Bitmap bmFetch')
+assert 'record_disposable_embedded_qa_error(e.what())' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+assert 'prepared-icon-write' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')

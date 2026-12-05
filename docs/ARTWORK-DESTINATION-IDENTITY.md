@@ -77,6 +77,7 @@ is owned per icon operation. Existing protected sidecars require no download,
 and the no-overwrite check remains at dispatch. Icon conversion rejects empty,
 invalid or nonpositive-dimension images and failed drawing/encoding; scoped COM
 owners keep streams alive until dependent GDI+ objects have been destroyed.
+The converter owns its GDI+ runtime scope, independently of any preview dialog.
 
 Portable tests cover complete-before-write ordering, late preparation failure,
 cancellation, post-preparation state/identity/parent checks, deduplication, no-op

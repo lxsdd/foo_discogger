@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include <GdiPlus.h>
+#include "libPPUI/gdiplus_helpers.h"
 #include <vector>
 #include <limits>
 #include "CGdiPlusBitmap.h"
@@ -547,6 +548,9 @@ imgpairs GenerateTmpBitmapsFromRealSize(pfc::string8 release_id, size_t pos,
 
 MemoryBlock MemoryBlockToPngIcon(const MemoryBlock& buffer) {
     if (!buffer.get_ptr() || !buffer.get_count() || buffer.get_count() > (std::numeric_limits<UINT>::max)()) return {};
+    // Conversion can run without any preview/UI GDI+ scope. Own the runtime
+    // until every bitmap, graphics object and COM stream has been destroyed.
+    GdiplusScope graphics_runtime;
 	IStream* pStream = SHCreateMemStream(buffer.get_ptr(), static_cast<UINT>(buffer.get_count()));
 
 	if (!pStream) {

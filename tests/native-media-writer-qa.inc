@@ -990,7 +990,7 @@ void run_disposable_sidecar_artwork_qa() {
 
 
 const char* qa_embedded_artwork_stage = "dispatch";
-void record_disposable_embedded_qa_error() noexcept {
+void record_disposable_embedded_qa_error(const char* reason = nullptr) noexcept {
     try {
         const char* actions = std::getenv("GITHUB_ACTIONS");
         const char* runner = std::getenv("RUNNER_TEMP");
@@ -1003,7 +1003,11 @@ void record_disposable_embedded_qa_error() noexcept {
             _wcsnicmp(folder.c_str(), prefix.c_str(), prefix.size()) != 0 ||
             !std::filesystem::is_directory(folder)) return;
         std::ofstream out(folder / "qa-embedded-error.txt");
-        if (out) out << "STAGE=" << qa_embedded_artwork_stage << '\n';
+        if (out) {
+            std::string detail=discogger_write_safety::artwork_report_field(reason?reason:"unknown failure");
+            if(detail.find("://")!=std::string::npos)detail="non-local diagnostic omitted";
+            out << "STAGE=" << qa_embedded_artwork_stage << '\n' << "DETAIL=" << detail << '\n';
+        }
     } catch (...) {}
 }
 void run_disposable_embedded_artwork_qa() {
@@ -1171,6 +1175,7 @@ void run_disposable_embedded_artwork_qa() {
     std::size_t prepared_embedded_checks=0;
     const auto prepared_check=[&](bool ok,const char* message){if(!ok)throw std::runtime_error(message);++prepared_embedded_checks;};
     const pfc::string8 ready_source("synthetic-prepared-picture"),empty_source("synthetic-empty-picture");
+    qa_embedded_artwork_stage = "prepared-mixed-failure";
     {
         std::map<pfc::string8,MemoryBlock> cache;cache.emplace(ready_source,picture);cache.emplace(empty_source,MemoryBlock{});
         discogger_write_safety::artwork_journal journal;
@@ -1187,6 +1192,7 @@ void run_disposable_embedded_artwork_qa() {
             raw_file()==updated_bytes&&std::filesystem::last_write_time(flac)==updated_time,
             "Late embedded preparation failure partially committed mixed artwork");
     }
+    qa_embedded_artwork_stage = "prepared-embedded-noop";
     {
         std::map<pfc::string8,MemoryBlock> cache;cache.emplace(ready_source,picture);
         discogger_write_safety::artwork_journal journal;
@@ -1199,6 +1205,7 @@ void run_disposable_embedded_artwork_qa() {
             journal.entries()[1].state==receipt_state::unchanged&&raw_file()==updated_bytes&&
             std::filesystem::last_write_time(flac)==updated_time,"Prepared embedded original no-op changed FLAC");
     }
+    qa_embedded_artwork_stage = "prepared-icon-write";
     {
         std::map<pfc::string8,MemoryBlock> cache;cache.emplace(ready_source,picture);
         discogger_write_safety::artwork_journal journal;
@@ -1206,11 +1213,12 @@ void run_disposable_embedded_artwork_qa() {
         if(!plan.protect_physical(item->get_path()))throw std::runtime_error("Cannot protect prepared icon FLAC");
         stage_artwork_embedded(&plan,&journal,item,album_art_ids::icon,ready_source,0,cache,abort);
         plan.execute([&](){abort.check();},[](size_t){});
+        qa_embedded_artwork_stage = "prepared-icon-readback";
         const auto icon=query_image(album_art_ids::icon);
         IStream* stream=SHCreateMemStream(reinterpret_cast<const BYTE*>(icon.data()),static_cast<UINT>(icon.size()));
         if(!stream)throw std::runtime_error("Cannot inspect prepared PNG icon");
         bool valid_icon=false;
-        {Gdiplus::Bitmap image(stream);valid_icon=image.GetLastStatus()==Gdiplus::Ok&&image.GetWidth()==32&&image.GetHeight()==32;}
+        {GdiplusScope verification_runtime;Gdiplus::Bitmap image(stream);valid_icon=image.GetLastStatus()==Gdiplus::Ok&&image.GetWidth()==32&&image.GetHeight()==32;}
         stream->Release();
         file_info_impl after;
         {service_ptr_t<input_info_reader> reader;input_entry::g_open_for_info_read(reader,nullptr,item->get_path(),abort);reader->get_info(0,after,abort);}
@@ -1293,7 +1301,7 @@ public:
         } catch (const std::exception& e) {
             if (index == 7) record_disposable_partial_qa_error(e.what());
             if (index == 8) record_disposable_sidecar_qa_error(e.what());
-            if (index == 9) record_disposable_embedded_qa_error();
+            if (index == 9) record_disposable_embedded_qa_error(e.what());
             console::printf("DISCOGGER_RUNNER_MEDIA_QA_ERROR: %s", e.what());
         } catch (...) {
             if (index == 7) record_disposable_partial_qa_error("unknown failure");
