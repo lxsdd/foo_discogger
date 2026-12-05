@@ -3299,7 +3299,9 @@ assert "if (FAILED(hr) || !poutStream)" in png_icon
 failure = png_icon.split("if (FAILED(hr) || !poutStream)", 1)[1].split("Gdiplus::Bitmap bmIcon", 1)[0]
 assert "if (poutStream) poutStream->Release();" in failure
 assert "poutStream->Release();" not in failure.replace("if (poutStream) poutStream->Release();", "")
-assert "pStream->Release();" in failure
+assert 'struct stream_owner' in png_icon and '~stream_owner() { value->Release(); }' in png_icon
+assert png_icon.index('input_owner{pStream}') < png_icon.index('Gdiplus::Bitmap bmFetch')
+assert png_icon.index('stream_owner output_owner{poutStream}') < png_icon.index('Gdiplus::Bitmap bmIcon')
 for hr_failed, stream_exists in ((True, False), (True, True), (False, False), (False, True)):
     should_fail = hr_failed or not stream_exists
     assert should_fail == (hr_failed or not stream_exists)
@@ -3809,14 +3811,14 @@ assert "DISCOGGER_NATIVE_IDENTITIES_CXX20_${Architecture}=PASS" in (root / "scri
 assert "GetEnvironmentVariableW(L\"RUNNER_TEMP\"" in (root / "tests/artwork_identity_native_test.cpp").read_text(encoding="utf-8-sig")
 
 identity_plan_source = (root / "discogger_artwork_noop.h").read_text(encoding="utf-8-sig")
-assert identity_plan_source.index("if (identity_(snapshot.first.c_str()) != snapshot.second)") < identity_plan_source.index("identity_ = {};") < identity_plan_source.index("for (auto& op : operations_)")
+assert identity_plan_source.index("if (identity_(snapshot.first.c_str()) != snapshot.second)") < identity_plan_source.index("identity_ = {};") < identity_plan_source.index("journal_.note_plan_dispatched();")
 
 # Prospective sidecar resolution uses OS directory identity and ordinal UTF-16
 # names; runtime proof is shared by native MSVC and the original foobar hosts.
 assert artwork_tasks.count('discogger_write_safety::make_artwork_native_destination_reader()') == 2
 assert 'CompareStringOrdinal' in identity_header and 'FILE_FLAG_OPEN_REPARSE_POINT' in identity_header
 assert 'destination_snapshots_' in identity_plan_source
-assert identity_plan_source.index('destination_identity_(snapshot.first.c_str()) != snapshot.second') < identity_plan_source.index('destination_identity_ = {};') < identity_plan_source.index('for (auto& op : operations_)')
+assert identity_plan_source.index('destination_identity_(snapshot.first.c_str()) != snapshot.second') < identity_plan_source.index('destination_identity_ = {};') < identity_plan_source.index('journal_.note_plan_dispatched();')
 for phase in ('prospective-alias-denial', 'parent-created-before-dispatch', 'parent-replaced-before-dispatch',
               'junction-retargeted-before-dispatch', 'dangling-parent-denial', 'non-directory-parent-denial',
               'positive-prospective-writers'):
@@ -3828,8 +3830,34 @@ print('PASS: prospective sidecar parent identities in both original workers and 
 assert artwork_tasks.count('discogger_write_safety::make_artwork_native_version_reader()') == 2
 assert 'FileBasicInfo' in identity_header and 'state.ChangeTime.QuadPart' in identity_header
 assert 'basic.nFileSizeHigh' in identity_header and 'state.LastWriteTime.QuadPart' in identity_header
-assert identity_plan_source.index('version_(snapshot.first.c_str()) != snapshot.second') < identity_plan_source.index('version_ = {};') < identity_plan_source.index('for (auto& op : operations_)')
+assert identity_plan_source.index('version_(snapshot.first.c_str()) != snapshot.second') < identity_plan_source.index('version_ = {};') < identity_plan_source.index('journal_.note_plan_dispatched();')
 for phase in ('file-state-positive-evidence','physical-in-place-state-denial','sidecar-in-place-state-denial',
               'restored-mtime-state-denial','attribute-state-denial','in-place-change-during-planning'):
     assert phase in identity_fixture
 print('PASS: separate native file-state snapshots, all-target pre-dispatch validation and same-ID native mutation regressions.')
+
+# Preparation is a real separate phase before the complete native guard set.
+assert identity_plan_source.index('if (op.prepare)') < identity_plan_source.index('if (identity_) for (const auto& snapshot') < identity_plan_source.index('journal_.note_plan_dispatched();')
+prepared_backend=(root / 'foo_discogs.cpp').read_text(encoding='utf-8-sig')
+assert 'static const MemoryBlock& planned_artwork_bytes' in prepared_backend
+assert 'write_image(const MemoryBlock &buffer' in prepared_backend
+assert 'embed_image(const MemoryBlock &buffer' in prepared_backend
+for helper,next_helper in [('stage_artwork_sidecar','static std::string artwork_plan_slot'),('stage_artwork_embedded','void foo_discogs::save_album_art')]:
+    body=prepared_backend.split('static void '+helper,1)[1].split(next_helper,1)[0]
+    action,prepare=body.split('}, [',1)
+    assert 'planned_artwork_bytes' not in action and 'planned_artwork_bytes' in prepare
+    assert 'MemoryBlockToPngIcon' not in action
+assert 'PREPARED_BATCH=PASS checks=' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+assert 'PREPARED_EMBEDDED=PASS checks=' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+assert 'PREPARED_BATCH=PASS checks=5' in (root / 'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
+assert 'PREPARED_EMBEDDED=PASS checks=4' in (root / 'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
+print('PASS: all artwork preparations precede final native checks and original SDK writers; raw buffers borrowed read-only.')
+
+icon_converter=(root / 'track_matching_utils.cpp').read_text(encoding='utf-8-sig').split('MemoryBlock MemoryBlockToPngIcon(',1)[1].split('int static ReadSizeFromFile(',1)[0]
+assert icon_converter.index('!buffer.get_ptr() || !buffer.get_count()') < icon_converter.index('SHCreateMemStream')
+assert icon_converter.index('bmFetch.GetLastStatus() != Gdiplus::Ok') < icon_converter.index('float ScalingFactor')
+assert 'inWidth <= 0 || inHeight <= 0' in icon_converter
+assert 'prepared-invalid-icon-denial' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+
+assert 'MemoryBlockToPngIcon(const MemoryBlock& buffer)' in (root / 'track_matching_utils.h').read_text(encoding='utf-8-sig')
+assert '(std::numeric_limits<UINT>::max)()' in icon_converter

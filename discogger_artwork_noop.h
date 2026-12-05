@@ -158,6 +158,7 @@ class artwork_batch_plan {
         bool overwrite;
         std::vector<std::size_t> refresh_indices;
         std::function<bool()> action;
+        std::function<void()> prepare;
     };
     artwork_journal& journal_;
     std::set<std::string> physical_;
@@ -218,7 +219,8 @@ public:
     }
     artwork_plan_admission stage(const char* path, const std::string& slot,
                                  const char* source, bool overwrite,
-                                 std::size_t refresh_index, std::function<bool()> action) {
+                                 std::size_t refresh_index, std::function<bool()> action,
+                                 std::function<void()> prepare = {}) {
         if (phase_ != artwork_plan_phase::building) return reject();
         try {
         const auto key = artwork_plan_path_key(path);
@@ -258,7 +260,7 @@ public:
             return artwork_plan_admission::duplicate;
         }
         // If allocation throws, invalidate the whole plan before propagating.
-        operations_.push_back({source, overwrite, {refresh_index}, std::move(action)});
+        operations_.push_back({source, overwrite, {refresh_index}, std::move(action), std::move(prepare)});
         destinations_.emplace(destination, operations_.size()-1);
         journal_.note_plan_size(operations_.size());
         return artwork_plan_admission::added;
@@ -272,6 +274,16 @@ public:
         journal_.note_plan_sealed();
         try {
             check_abort();
+            // Finish every download/conversion before final filesystem checks
+            // or any writer. A failed/aborted preparation never becomes a
+            // partially dispatched batch; duplicates prepare only once.
+            bool prepared_any = false;
+            for (auto& op : operations_) if (op.prepare) {
+                check_abort();
+                op.prepare();
+                prepared_any = true;
+            }
+            if (prepared_any) check_abort();
             // Validate every captured path/alias before dispatching even the
             // first action. This catches pre-dispatch replacement, deletion
             // and newly created destinations. It is not a writer-wide lock.

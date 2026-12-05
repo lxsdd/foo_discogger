@@ -116,8 +116,8 @@ public:
 	void save_artist_art(pfc::array_t<Artist_ptr> &artists, Release_ptr &release, metadb_handle_ptr item, art_download_attribs ada, pfc::array_t<GUID> album_art_ids, bit_array_bittable& saved_mask, pfc::array_t<pfc::string8> &done_files, std::map<pfc::string8, MemoryBlock>& done_fetches, threaded_process_status &p_status, abort_callback &p_abort, const artwork_request_settings& request, discogger_write_safety::artwork_journal* journal, discogger_write_safety::artwork_batch_plan* plan);
 
 	void fetch_image(MemoryBlock &buffer, Image_ptr &image, abort_callback &p_abort);
-	void write_image(MemoryBlock &buffer, const pfc::string8 &full_path, abort_callback &p_abort, discogger_write_safety::artwork_journal* journal = nullptr);
-	void embed_image(MemoryBlock &buffer, metadb_handle_ptr item, GUID embed_guid, abort_callback &p_abort, discogger_write_safety::artwork_journal* journal = nullptr);
+	void write_image(const MemoryBlock &buffer, const pfc::string8 &full_path, abort_callback &p_abort, discogger_write_safety::artwork_journal* journal = nullptr);
+	void embed_image(const MemoryBlock &buffer, metadb_handle_ptr item, GUID embed_guid, abort_callback &p_abort, discogger_write_safety::artwork_journal* journal = nullptr);
 
 	bool gave_oauth_warning = false;
 

@@ -407,6 +407,53 @@ void artwork_version_plan_cases() {
     }
 }
 
+void artwork_preparation_cases() {
+    using namespace discogger_write_safety;
+    using admission=artwork_plan_admission;
+    for(int mode=0;mode<10;++mode) {
+        std::string id="id-a",destination="destination-a",version="state-a";
+        bool aborted=false;
+        struct cancelled {};
+        int prepared=0,writers=0,refreshes=0;
+        artwork_journal journal;
+        artwork_batch_plan plan(journal,[&](const char* path) {return std::string(path)=="C:/a.jpg"?id:std::string("id-b");},
+            [&](const char* path) {return std::string(path)=="C:/a.jpg"?destination:std::string("destination-b");},
+            [&](const char* path) {return std::string(path)=="C:/a.jpg"?version:std::string("state-b");});
+        auto action=[&](){assert(prepared==(mode==8?0:2));++writers;return mode!=9;};
+        auto prepare_a=[&](){++prepared;if(mode==7)throw std::runtime_error("first preparation failed");};
+        auto prepare_b=[&](){
+            ++prepared;
+            if(mode==1)throw std::runtime_error("late preparation failed");
+            if(mode==2)aborted=true;
+            if(mode==3)version="changed-state";
+            if(mode==4)id="changed-object";
+            if(mode==5)destination="changed-parent";
+        };
+        assert(plan.stage("C:/a.jpg","","A",true,0,action,mode==8?std::function<void()>{}:prepare_a)==admission::added);
+        if(mode!=8) {
+            assert(plan.stage("C:/a.jpg","","A",true,1,action,[&](){assert(false);})==admission::duplicate);
+            assert(plan.stage("C:/b.jpg","","B",true,2,action,prepare_b)==admission::added);
+        }
+        if(mode==6)assert(plan.stage("C:/a.jpg","","conflict",true,3,action,prepare_a)==admission::rejected);
+        assert(prepared==0&&writers==0); // staging and deduplication never prepare
+        bool denied=false;
+        try {plan.execute([&](){if(aborted)throw cancelled{};},[&](std::size_t){++refreshes;});}
+        catch(const cancelled&){denied=true;}catch(const std::exception&){denied=true;}
+        const bool valid=mode==0||mode==8||mode==9;
+        assert(denied!=valid);
+        if(!valid)assert(writers==0&&refreshes==0&&journal.plan_dispatched()==0);
+        else assert(writers==(mode==8?1:2)&&refreshes==(mode==9?0:(mode==8?1:3)));
+        if(mode==6)assert(prepared==0);
+        if(mode==7)assert(prepared==1);
+        if(valid) {
+            const int prior=prepared;
+            bool repeated=false;
+            try{plan.execute([](){},[](std::size_t){});}catch(const std::logic_error&){repeated=true;}
+            assert(repeated&&prepared==prior);
+        }
+    }
+}
+
 void artwork_identity_lifetime_case() {
     using namespace discogger_write_safety;
     bool released=false;
@@ -436,6 +483,7 @@ void artwork_identity_lifetime_case() {
 }
 
 int main() {
+    artwork_preparation_cases();
     artwork_version_plan_cases();
     artwork_destination_plan_cases();
     artwork_identity_lifetime_case();

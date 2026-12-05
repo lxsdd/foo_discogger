@@ -975,7 +975,7 @@ FILE "synthetic-side-b.wav" WAVE
             # C++ text-mode output is CRLF on Windows; compare logical lines,
             # not a hard-coded LF byte sequence.
             $proof=@(Get-Content -LiteralPath $sidecarMarker)
-            if($proof.Count -eq 8 -and
+            if($proof.Count -eq 9 -and
                $proof[0] -ceq 'NOOP=PASS' -and
                $proof[1] -ceq 'REPLACE=PASS' -and
                $proof[2] -ceq 'EMPTY=DENIED' -and
@@ -983,7 +983,8 @@ FILE "synthetic-side-b.wav" WAVE
                $proof[4] -ceq 'DESTINATION_CONFLICT=DENIED' -and
                $proof[5] -ceq 'BATCH_PLAN_ZERO_WRITES=PASS' -and
                $proof[6] -ceq 'BATCH_PLAN_NOOP=PASS' -and
-               $proof[7] -cmatch '^NATIVE_IDENTITIES=PASS checks=([1-9][0-9]+)$'){
+               $proof[7] -cmatch '^NATIVE_IDENTITIES=PASS checks=([1-9][0-9]+)$' -and
+               $proof[8] -ceq 'PREPARED_BATCH=PASS checks=5'){
                 $sidecarPassed=$true;break
             }
             throw 'Malformed runner-local sidecar success marker.'
@@ -994,6 +995,7 @@ FILE "synthetic-side-b.wav" WAVE
     if(-not $sidecarPassed){throw 'Native sidecar artwork safety evidence missing.'}
     Write-Host "DISCOGGER_SIDECAR_ARTWORK_WRITE_NOOP_$Architecture=PASS"
     Write-Host ("DISCOGGER_NATIVE_ARTWORK_IDENTITIES_${Architecture}=PASS " + $proof[7])
+    Write-Host ("DISCOGGER_PREPARED_ARTWORK_${Architecture}=PASS " + $proof[8])
 
     # Exercise production embedded artwork on the disposable FLAC only.
     $embeddedError=Join-Path $dir 'qa-embedded-error.txt'
@@ -1015,7 +1017,7 @@ FILE "synthetic-side-b.wav" WAVE
         }
         if(Test-Path -LiteralPath $embeddedMarker -PathType Leaf){
             $proof=@(Get-Content -LiteralPath $embeddedMarker)
-            if($proof.Count -eq 9 -and
+            if($proof.Count -eq 10 -and
                $proof[0] -ceq 'FRONT_NOOP=PASS' -and
                $proof[1] -ceq 'BACK_ADDED=PASS' -and
                $proof[2] -ceq 'BACK_NOOP=PASS' -and
@@ -1024,7 +1026,8 @@ FILE "synthetic-side-b.wav" WAVE
                $proof[5] -ceq 'INVALID_TARGETS=DENIED' -and
                $proof[6] -ceq 'REQUEST_SNAPSHOT=PASS' -and
                $proof[7] -ceq 'RECEIPTS=PASS' -and
-               $proof[8] -ceq 'EMBEDDED_PLAN_ZERO_WRITES=PASS'){
+               $proof[8] -ceq 'EMBEDDED_PLAN_ZERO_WRITES=PASS' -and
+               $proof[9] -ceq 'PREPARED_EMBEDDED=PASS checks=4'){
                 $embeddedPassed=$true;break
             }
             throw 'Malformed runner-local embedded success marker.'
@@ -1034,6 +1037,7 @@ FILE "synthetic-side-b.wav" WAVE
     }
     if(-not $embeddedPassed){throw 'Native embedded artwork safety evidence missing.'}
     Write-Host "DISCOGGER_EMBEDDED_ARTWORK_WRITE_NOOP_$Architecture=PASS"
+    Write-Host ("DISCOGGER_PREPARED_EMBEDDED_${Architecture}=PASS " + $proof[9])
 
     if($AuthorizedLive){
         # Close the prior synthetic model and open a fresh ordinary Find Releases

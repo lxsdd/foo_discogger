@@ -60,3 +60,34 @@ metadata update has not become visible, and changes after validation remain
 outside this guard. No full race, rollback or partial-resumption guarantee is
 added. Native positive SDK writes, reads, exact-path deduplication and new targets
 continue through the same shared original-host fixture.
+
+## Prepare payloads before final validation
+
+The complete admitted batch now prepares every selected image before the final
+native identity, prospective-parent and file-state checks. A late download,
+empty payload, icon conversion failure or preparation cancellation therefore
+starts no artwork writer. Changes made to selected files during preparation are
+still checked before the first dispatch. Rejected plans never prepare; an exact
+duplicate prepares only once. Failed plans cannot replay preparations or writers.
+
+The original sidecar/embedded staging helpers use this same phase. Raw URL data
+stay in one operation-local map; preparations borrow stable cache references and
+the SDK writer interfaces take const buffers. Only a small converted 32x32 icon
+is owned per icon operation. Existing protected sidecars require no download,
+and the no-overwrite check remains at dispatch. Icon conversion rejects empty,
+invalid or nonpositive-dimension images and failed drawing/encoding; scoped COM
+owners keep streams alive until dependent GDI+ objects have been destroyed.
+
+Portable tests cover complete-before-write ordering, late preparation failure,
+cancellation, post-preparation state/identity/parent checks, deduplication, no-op
+and terminal execution. Real Windows fixtures mutate files during preparation.
+Original-host tests call the actual staging helpers with synthetic cache entries
+and the real SDK writers: late sidecar and mixed embedded failures cause zero
+writes, valid/duplicate writes and byte/timestamp no-ops work, protected sidecars
+skip payload loading, and valid/invalid icon preparation preserves physical tags.
+These source tests make no authenticated network request.
+
+This reduces preparation-related partial failures and the network/conversion gap
+between validation and writes. It does not roll back actual writer failures,
+make a batch atomic or authorize automatic retry/resumption. Directory creation
+and races after final validation remain outside the transaction guarantee.

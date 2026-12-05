@@ -2,6 +2,7 @@
 
 #include <GdiPlus.h>
 #include <vector>
+#include <limits>
 #include "CGdiPlusBitmap.h"
 #pragma comment(lib, "gdiplus.lib")
 
@@ -544,18 +545,31 @@ imgpairs GenerateTmpBitmapsFromRealSize(pfc::string8 release_id, size_t pos,
 	return std::pair(std::pair(hIconSmall, nullptr), std::pair(hIconMini, nullptr));
 }
 
-MemoryBlock MemoryBlockToPngIcon(MemoryBlock buffer) {
-	IStream* pStream = SHCreateMemStream((BYTE*)&buffer[0], buffer.get_count());
+MemoryBlock MemoryBlockToPngIcon(const MemoryBlock& buffer) {
+    if (!buffer.get_ptr() || !buffer.get_count() || buffer.get_count() > (std::numeric_limits<UINT>::max)()) return {};
+	IStream* pStream = SHCreateMemStream(buffer.get_ptr(), static_cast<UINT>(buffer.get_count()));
 
 	if (!pStream) {
 		log_msg("Bad memory stream allocation for PNG Icon");
 		return {};
 	}
 
+    // Declare each stream owner before its dependent GDI+ objects. Early
+    // conversion failures and allocation exceptions keep this destruction order.
+    struct stream_owner {
+        IStream* value;
+        ~stream_owner() { value->Release(); }
+    } input_owner{pStream};
 	Gdiplus::Bitmap bmFetch(pStream);
+    if (bmFetch.GetLastStatus() != Gdiplus::Ok) {
+        return {};
+    }
 
 	int inWidth = bmFetch.GetWidth();
 	int inHeight = bmFetch.GetHeight();
+    if (inWidth <= 0 || inHeight <= 0) {
+        return {};
+    }
 	int newWidth = 32;
 	int newHeight = 32;
 	float ScalingFactor;
@@ -570,17 +584,20 @@ MemoryBlock MemoryBlockToPngIcon(MemoryBlock buffer) {
 	if (FAILED(hr) || !poutStream) {
 		log_msg("Bad global stream allocation for PNG Icon");
 		if (poutStream) poutStream->Release();
-		pStream->Release();
 		return {};
 	}
 
+    stream_owner output_owner{poutStream};
 	Gdiplus::Bitmap bmIcon = Gdiplus::Bitmap((int)newWidth, (int)newHeight, PixelFormat24bppRGB);
 	Gdiplus::Graphics gmini(&bmIcon);
-	gmini.ScaleTransform(ScalingFactor, ScalingFactor);
+    if (bmIcon.GetLastStatus() != Gdiplus::Ok || gmini.GetLastStatus() != Gdiplus::Ok ||
+        gmini.ScaleTransform(ScalingFactor, ScalingFactor) != Gdiplus::Ok) return {};
 	Gdiplus::Status status = gmini.DrawImage(&bmFetch, 0, 0);
+    if (status != Gdiplus::Ok) return {};
 
-	CLSID ClsidPNG;
+	CLSID ClsidPNG{};
 	HRESULT hres = CLSIDFromString(L"{557cf406-1a04-11d3-9a73-0000f81ef32e}", &ClsidPNG);
+    if (FAILED(hres)) return {};
 
 	LARGE_INTEGER   li;
 	li.QuadPart = 0;
@@ -591,8 +608,6 @@ MemoryBlock MemoryBlockToPngIcon(MemoryBlock buffer) {
 		GdipErrorMsg(hres, "memory", err);
 		log_msg(err);
 
-		poutStream->Release();
-		pStream->Release();
 
 		return {};
 	}
@@ -617,8 +632,6 @@ MemoryBlock MemoryBlockToPngIcon(MemoryBlock buffer) {
 			log_msg("Bad or incomplete result reading from PNG Icon stream");
 		}
 	}
-	poutStream->Release();
-	pStream->Release();
 
 	return newbuffer;
 

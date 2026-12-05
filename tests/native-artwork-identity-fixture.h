@@ -391,6 +391,53 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
         plan.execute([] {}, [](std::size_t) {});
         check(read(missing) == "new artwork", "Absent destination original writer failed");
     }
+    phase = "prepare-before-native-validation";
+    for(int mutate_media=0;mutate_media<2;++mutate_media) {
+        const auto target=directory / "during-prepare.jpg";
+        write(target,"artwork-one");
+        artwork_journal journal;
+        artwork_batch_plan plan(journal,make_artwork_native_identity_reader(),make_artwork_native_destination_reader(),make_artwork_native_version_reader());
+        require(plan.protect_physical(p(media).c_str()),"Cannot protect preparation physical fixture");
+        int writers=0,prepared=0;
+        auto action=[&](){++writers;writer(target,"unexpected writer");return true;};
+        require(plan.stage(p(target).c_str(),{},"A",true,0,action,[&](){++prepared;})==admission::added,"Cannot stage first prepared target");
+        require(plan.stage(p(directory / "after-prepare.jpg").c_str(),{},"B",true,1,action,[&](){
+            ++prepared; Sleep(30);
+            write(mutate_media?media:target,mutate_media?"media-prepared":"artwork-two");
+        })==admission::added,"Cannot stage second prepared target");
+        bool denied=false;
+        try{plan.execute([](){},[](std::size_t){});}catch(const artwork_identity_error&){denied=true;}
+        check(denied&&prepared==2&&writers==0&&journal.plan_dispatched()==0,
+              "Preparation-time native mutation escaped final validation");
+    }
+    phase = "late-preparation-native-denial";
+    {
+        artwork_journal journal;
+        artwork_batch_plan plan(journal,make_artwork_native_identity_reader(),make_artwork_native_destination_reader(),make_artwork_native_version_reader());
+        int writers=0,prepared=0;
+        auto action=[&](){++writers;writer(positive,"unexpected writer");return true;};
+        require(plan.stage(p(positive).c_str(),{},"A",true,0,action,[&](){++prepared;})==admission::added,"Cannot stage first valid preparation");
+        require(plan.stage(p(directory / "late-failure.jpg").c_str(),{},"B",true,1,action,[&](){++prepared;throw std::runtime_error("synthetic late preparation failure");})==admission::added,"Cannot stage late preparation failure");
+        const auto before=read(positive);
+        bool denied=false;
+        try{plan.execute([](){},[](std::size_t){});}catch(const std::runtime_error&){denied=true;}
+        check(denied&&prepared==2&&writers==0&&journal.plan_dispatched()==0&&read(positive)==before,
+              "Late preparation failure partially dispatched native artwork");
+    }
+    phase = "positive-native-preparation";
+    {
+        artwork_journal journal;
+        artwork_batch_plan plan(journal,make_artwork_native_identity_reader(),make_artwork_native_destination_reader(),make_artwork_native_version_reader());
+        int prepared=0,writers=0;
+        const auto second=directory / "second-prepared.jpg";
+        for(const auto& target : {positive,second}) require(plan.stage(p(target).c_str(),{},"A",true,0,[&,target](){
+            require(prepared==2,"Native writer preceded complete preparation");
+            ++writers;writer(target,"prepared artwork");return true;
+        },[&](){++prepared;})==admission::added,"Cannot stage positive prepared target");
+        plan.execute([](){},[](std::size_t){});
+        check(prepared==2&&writers==2&&read(positive)=="prepared artwork"&&read(second)=="prepared artwork",
+              "Prepared native batch did not reach actual writers");
+    }
     phase = "complete";
     return checks;
 }

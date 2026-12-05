@@ -12,6 +12,7 @@
 #include <iterator>
 #include <cstring>
 #include <array>
+#include <shlwapi.h>
 #include "live-discogs-search-corpus-qa.h"
 #include "tests/runner-live-search-telemetry.h"
 #include "native-profile-migration-qa.inc"
@@ -913,6 +914,62 @@ void run_disposable_sidecar_artwork_qa() {
         noop_journal.entries()[0].state != receipt_state::unchanged || bytes() != replacement ||
         std::filesystem::last_write_time(sidecar) != replacement_time)
         throw std::runtime_error("Native unique no-op plan evidence differs.");
+    qa_sidecar_artwork_stage = "prepared-original-helpers";
+    std::size_t prepared_checks=0;
+    const auto prepared_check=[&](bool ok,const char* message){if(!ok)throw std::runtime_error(message);++prepared_checks;};
+    const auto path_for=[](const std::filesystem::path& path){return pfc::string8(discogger_native_identity_qa::utf8_path(path).c_str());};
+    const auto first_prepared=folder / "prepared-first.jpg",last_prepared=folder / "prepared-last.jpg";
+    const auto directory_path=path_for(folder);
+    const pfc::string8 source_a("synthetic-prepared-A"),source_b("synthetic-prepared-B");
+    {
+        std::map<pfc::string8,MemoryBlock> cache;
+        cache.emplace(source_a,replacement_buffer);cache.emplace(source_b,MemoryBlock{});
+        discogger_write_safety::artwork_journal journal;
+        discogger_write_safety::artwork_batch_plan plan(journal,discogger_write_safety::make_artwork_native_identity_reader(),discogger_write_safety::make_artwork_native_destination_reader(),discogger_write_safety::make_artwork_native_version_reader());
+        stage_artwork_sidecar(&plan,&journal,path_for(first_prepared),directory_path,source_a,true,0,cache,abort);
+        stage_artwork_sidecar(&plan,&journal,path_for(last_prepared),directory_path,source_b,true,1,cache,abort);
+        bool refused=false;
+        try{plan.execute([&](){abort.check();},[](size_t){});}catch(const foo_discogs_exception&){refused=true;}
+        prepared_check(refused&&journal.plan_dispatched()==0&&journal.entries().empty()&&
+            !std::filesystem::exists(first_prepared)&&!std::filesystem::exists(last_prepared),
+            "Late original sidecar preparation failure partially wrote files");
+    }
+    std::map<pfc::string8,MemoryBlock> prepared_cache;
+    prepared_cache.emplace(source_a,replacement_buffer);prepared_cache.emplace(source_b,original_buffer);
+    const auto* borrowed=&planned_artwork_bytes(source_a,prepared_cache,abort);
+    for(int n=0;n<64;++n)prepared_cache.emplace(pfc::string8(("synthetic-other-"+std::to_string(n)).c_str()),original_buffer);
+    prepared_check(borrowed==&prepared_cache.find(source_a)->second&&
+        borrowed==&planned_artwork_bytes(source_a,prepared_cache,abort)&&
+        discogger_write_safety::artwork_bytes_equal(borrowed->get_ptr(),borrowed->get_count(),replacement_buffer.get_ptr(),replacement_buffer.get_count()),
+        "Prepared raw artwork was copied or invalidated by cache growth");
+    for(int repeat=0;repeat<2;++repeat) {
+        discogger_write_safety::artwork_journal journal;
+        discogger_write_safety::artwork_batch_plan plan(journal,discogger_write_safety::make_artwork_native_identity_reader(),discogger_write_safety::make_artwork_native_destination_reader(),discogger_write_safety::make_artwork_native_version_reader());
+        stage_artwork_sidecar(&plan,&journal,path_for(first_prepared),directory_path,source_a,true,0,prepared_cache,abort);
+        stage_artwork_sidecar(&plan,&journal,path_for(first_prepared),directory_path,source_a,true,1,prepared_cache,abort);
+        stage_artwork_sidecar(&plan,&journal,path_for(last_prepared),directory_path,source_b,true,2,prepared_cache,abort);
+        const auto first_time=repeat?std::filesystem::last_write_time(first_prepared):std::filesystem::file_time_type{};
+        const auto last_time=repeat?std::filesystem::last_write_time(last_prepared):std::filesystem::file_time_type{};
+        std::vector<size_t> refreshed;
+        plan.execute([&](){abort.check();},[&](size_t index){refreshed.push_back(index);});
+        const auto expected_state=repeat?receipt_state::unchanged:receipt_state::verified;
+        prepared_check(refreshed==std::vector<size_t>{0,1,2}&&journal.plan_dispatched()==2&&journal.entries().size()==2&&
+            journal.entries()[0].state==expected_state&&journal.entries()[1].state==expected_state&&
+            discogger_native_identity_qa::read(first_prepared)==replacement&&discogger_native_identity_qa::read(last_prepared)==original&&
+            (!repeat||(std::filesystem::last_write_time(first_prepared)==first_time&&std::filesystem::last_write_time(last_prepared)==last_time)),
+            "Prepared original sidecar write/no-op/deduplication differs");
+    }
+    {
+        std::map<pfc::string8,MemoryBlock> cache;cache.emplace(source_a,MemoryBlock{});
+        discogger_write_safety::artwork_journal journal;
+        discogger_write_safety::artwork_batch_plan plan(journal,discogger_write_safety::make_artwork_native_identity_reader(),discogger_write_safety::make_artwork_native_destination_reader(),discogger_write_safety::make_artwork_native_version_reader());
+        const auto time=std::filesystem::last_write_time(first_prepared);
+        stage_artwork_sidecar(&plan,&journal,path_for(first_prepared),directory_path,source_a,false,0,cache,abort);
+        plan.execute([&](){abort.check();},[](size_t){});
+        prepared_check(journal.entries().size()==1&&journal.entries()[0].state==receipt_state::skipped_existing&&
+            cache.find(source_a)->second.get_count()==0&&discogger_native_identity_qa::read(first_prepared)==replacement&&
+            std::filesystem::last_write_time(first_prepared)==time,"Protected existing image fetched or wrote during preparation");
+    }
     qa_sidecar_artwork_stage = "native-identities";
     const auto identity_checks = discogger_native_identity_qa::run(folder / "native-artwork-identities",
         [&](const std::filesystem::path& path, const std::string& bytes) {
@@ -926,6 +983,7 @@ void run_disposable_sidecar_artwork_qa() {
     if (!out) throw std::runtime_error("Cannot record sidecar artwork QA.");
     out << "NOOP=PASS\nREPLACE=PASS\nEMPTY=DENIED\nRECEIPTS=PASS\nDESTINATION_CONFLICT=DENIED\nBATCH_PLAN_ZERO_WRITES=PASS\nBATCH_PLAN_NOOP=PASS\n";
     out << "NATIVE_IDENTITIES=PASS checks=" << identity_checks << "\n";
+    out << "PREPARED_BATCH=PASS checks=" << prepared_checks << "\n";
     out.flush();
     if (!out) throw std::runtime_error("Cannot flush sidecar artwork QA.");
 }
@@ -1109,10 +1167,83 @@ void run_disposable_embedded_artwork_qa() {
     if (!slot_denied || slot_writers != 0 || !slot_journal.entries().empty() || raw_file() != updated_bytes ||
         std::filesystem::last_write_time(flac) != updated_time)
         throw std::runtime_error("Native rejected slot plan started an embedded writer.");
+    qa_embedded_artwork_stage = "prepared-original-embedded";
+    std::size_t prepared_embedded_checks=0;
+    const auto prepared_check=[&](bool ok,const char* message){if(!ok)throw std::runtime_error(message);++prepared_embedded_checks;};
+    const pfc::string8 ready_source("synthetic-prepared-picture"),empty_source("synthetic-empty-picture");
+    {
+        std::map<pfc::string8,MemoryBlock> cache;cache.emplace(ready_source,picture);cache.emplace(empty_source,MemoryBlock{});
+        discogger_write_safety::artwork_journal journal;
+        discogger_write_safety::artwork_batch_plan plan(journal,discogger_write_safety::make_artwork_native_identity_reader(),discogger_write_safety::make_artwork_native_destination_reader(),discogger_write_safety::make_artwork_native_version_reader());
+        if(!plan.protect_physical(item->get_path()))throw std::runtime_error("Cannot protect prepared FLAC");
+        const auto sidecar=folder / "mixed-prepared-sidecar.jpg";
+        const pfc::string8 sidecar_path(discogger_native_identity_qa::utf8_path(sidecar).c_str());
+        const pfc::string8 directory_path(discogger_native_identity_qa::utf8_path(folder).c_str());
+        stage_artwork_sidecar(&plan,&journal,sidecar_path,directory_path,ready_source,true,0,cache,abort);
+        stage_artwork_embedded(&plan,&journal,item,album_art_ids::cover_back,empty_source,1,cache,abort);
+        bool refused=false;
+        try{plan.execute([&](){abort.check();},[](size_t){});}catch(const foo_discogs_exception&){refused=true;}
+        prepared_check(refused&&journal.plan_dispatched()==0&&journal.entries().empty()&&!std::filesystem::exists(sidecar)&&
+            raw_file()==updated_bytes&&std::filesystem::last_write_time(flac)==updated_time,
+            "Late embedded preparation failure partially committed mixed artwork");
+    }
+    {
+        std::map<pfc::string8,MemoryBlock> cache;cache.emplace(ready_source,picture);
+        discogger_write_safety::artwork_journal journal;
+        discogger_write_safety::artwork_batch_plan plan(journal,discogger_write_safety::make_artwork_native_identity_reader(),discogger_write_safety::make_artwork_native_destination_reader(),discogger_write_safety::make_artwork_native_version_reader());
+        if(!plan.protect_physical(item->get_path()))throw std::runtime_error("Cannot protect prepared no-op FLAC");
+        stage_artwork_embedded(&plan,&journal,item,album_art_ids::cover_front,ready_source,0,cache,abort);
+        stage_artwork_embedded(&plan,&journal,item,album_art_ids::cover_back,ready_source,1,cache,abort);
+        plan.execute([&](){abort.check();},[](size_t){});
+        prepared_check(journal.entries().size()==2&&journal.entries()[0].state==receipt_state::unchanged&&
+            journal.entries()[1].state==receipt_state::unchanged&&raw_file()==updated_bytes&&
+            std::filesystem::last_write_time(flac)==updated_time,"Prepared embedded original no-op changed FLAC");
+    }
+    {
+        std::map<pfc::string8,MemoryBlock> cache;cache.emplace(ready_source,picture);
+        discogger_write_safety::artwork_journal journal;
+        discogger_write_safety::artwork_batch_plan plan(journal,discogger_write_safety::make_artwork_native_identity_reader(),discogger_write_safety::make_artwork_native_destination_reader(),discogger_write_safety::make_artwork_native_version_reader());
+        if(!plan.protect_physical(item->get_path()))throw std::runtime_error("Cannot protect prepared icon FLAC");
+        stage_artwork_embedded(&plan,&journal,item,album_art_ids::icon,ready_source,0,cache,abort);
+        plan.execute([&](){abort.check();},[](size_t){});
+        const auto icon=query_image(album_art_ids::icon);
+        IStream* stream=SHCreateMemStream(reinterpret_cast<const BYTE*>(icon.data()),static_cast<UINT>(icon.size()));
+        if(!stream)throw std::runtime_error("Cannot inspect prepared PNG icon");
+        bool valid_icon=false;
+        {Gdiplus::Bitmap image(stream);valid_icon=image.GetLastStatus()==Gdiplus::Ok&&image.GetWidth()==32&&image.GetHeight()==32;}
+        stream->Release();
+        file_info_impl after;
+        {service_ptr_t<input_info_reader> reader;input_entry::g_open_for_info_read(reader,nullptr,item->get_path(),abort);reader->get_info(0,after,abort);}
+        prepared_check(valid_icon&&journal.entries().size()==1&&journal.entries()[0].state==receipt_state::verified&&
+            query_image(album_art_ids::cover_front)==front&&query_image(album_art_ids::cover_back)==front&&
+            file_info::g_is_meta_equal(physical_after,after)&&replaygain_info::g_equal(physical_after.get_replaygain(),after.get_replaygain()),
+            "Prepared original PNG icon failed readback or changed FLAC tags");
+    }
+    qa_embedded_artwork_stage = "prepared-invalid-icon-denial";
+    {
+        MemoryBlock invalid;const std::string not_image="synthetic-not-an-image";
+        invalid.set_size(not_image.size());std::memcpy(invalid.get_ptr(),not_image.data(),not_image.size());
+        std::map<pfc::string8,MemoryBlock> cache;cache.emplace(ready_source,picture);cache.emplace(empty_source,invalid);
+        discogger_write_safety::artwork_journal journal;
+        discogger_write_safety::artwork_batch_plan plan(journal,discogger_write_safety::make_artwork_native_identity_reader(),discogger_write_safety::make_artwork_native_destination_reader(),discogger_write_safety::make_artwork_native_version_reader());
+        if(!plan.protect_physical(item->get_path()))throw std::runtime_error("Cannot protect failed-conversion FLAC");
+        const auto sidecar=folder / "invalid-icon-sidecar.jpg";
+        const pfc::string8 sidecar_path(discogger_native_identity_qa::utf8_path(sidecar).c_str());
+        const pfc::string8 directory_path(discogger_native_identity_qa::utf8_path(folder).c_str());
+        stage_artwork_sidecar(&plan,&journal,sidecar_path,directory_path,ready_source,true,0,cache,abort);
+        stage_artwork_embedded(&plan,&journal,item,album_art_ids::icon,empty_source,1,cache,abort);
+        const auto before=raw_file();const auto time=std::filesystem::last_write_time(flac);
+        bool refused=false;
+        try{plan.execute([&](){abort.check();},[](size_t){});}catch(const discogger_write_safety::artwork_identity_error&){refused=true;}
+        prepared_check(refused&&journal.plan_dispatched()==0&&journal.entries().empty()&&!std::filesystem::exists(sidecar)&&
+            raw_file()==before&&std::filesystem::last_write_time(flac)==time,
+            "Invalid original icon conversion partially wrote mixed artwork");
+    }
     qa_embedded_artwork_stage = "evidence";
     std::ofstream out(marker);
     if (!out) throw std::runtime_error("Cannot record embedded artwork QA.");
     out << "FRONT_NOOP=PASS\nBACK_ADDED=PASS\nBACK_NOOP=PASS\nEMPTY=DENIED\nMETA=UNCHANGED\nINVALID_TARGETS=DENIED\nREQUEST_SNAPSHOT=PASS\nRECEIPTS=PASS\nEMBEDDED_PLAN_ZERO_WRITES=PASS\n";
+    out << "PREPARED_EMBEDDED=PASS checks=" << prepared_embedded_checks << "\n";
     out.flush();
     if (!out) throw std::runtime_error("Cannot flush embedded artwork QA.");
 }

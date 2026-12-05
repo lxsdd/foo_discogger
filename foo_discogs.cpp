@@ -23,6 +23,7 @@
 #include "foo_discogs.h"
 #include "discogger_artwork_noop.h"
 #include <cstdio>
+#include <memory>
 
 using namespace std;
 
@@ -278,20 +279,34 @@ const ReleaseDisc_ptr& foo_discogs::get_discogs_disc(const Release_ptr &release,
 	throw foo_discogs_exception("Unable to map index to Discogs tracklist.");
 }
 
-typedef std::map<pfc::string8, MemoryBlock>::iterator done_fetches_it;
-
-// Stage first, fetch/write only after every album/artist destination is resolved.
-static MemoryBlock planned_artwork_bytes(const pfc::string8& url,
+// Each raw URL has one cache-owned buffer. Map references stay stable while
+// later images are inserted; per-operation preparations borrow them read-only.
+static const MemoryBlock& planned_artwork_bytes(const pfc::string8& url,
         std::map<pfc::string8, MemoryBlock>& cache, abort_callback& abort) {
-    const auto found = cache.find(url);
-    if (found != cache.end()) return found->second;
-    MemoryBlock buffer;
-    discogs_interface->fetcher->fetch_url(url, "", buffer, abort, false);
-    if (!buffer.get_ptr() || !buffer.get_count())
-        throw foo_discogs_exception("Cannot write empty artwork data.");
-    cache.emplace(url, buffer);
-    return buffer;
+    abort.check();
+    auto found = cache.find(url);
+    if (found == cache.end()) {
+        MemoryBlock buffer;
+        discogs_interface->fetcher->fetch_url(url, "", buffer, abort, false);
+        if (!buffer.get_ptr() || !buffer.get_count())
+            throw foo_discogs_exception("Cannot prepare empty artwork data. No artwork writer started.");
+        found = cache.emplace(url, std::move(buffer)).first;
+    }
+    if (!found->second.get_ptr() || !found->second.get_count())
+        throw foo_discogs_exception("Cannot prepare empty artwork data. No artwork writer started.");
+    abort.check();
+    return found->second;
 }
+struct prepared_artwork_buffer {
+    const MemoryBlock* bytes = nullptr;
+    MemoryBlock converted; // only the small per-slot PNG icon, never a raw copy
+    bool protected_existing = false;
+    const MemoryBlock& get() const {
+        if (!bytes || !bytes->get_ptr() || !bytes->get_count())
+            throw discogger_write_safety::artwork_identity_error("Artwork data was not prepared; no writer authorized.");
+        return *bytes;
+    }
+};
 static void reject_artwork_plan(discogger_write_safety::artwork_journal* journal,
         const char* kind, const char* path) {
     if (journal) journal->begin(kind, path);
@@ -301,20 +316,28 @@ static void stage_artwork_sidecar(discogger_write_safety::artwork_batch_plan* pl
         discogger_write_safety::artwork_journal* journal, const pfc::string8& path,
         const pfc::string8& directory, const pfc::string8& url, bool overwrite,
         size_t index, std::map<pfc::string8, MemoryBlock>& cache, abort_callback& abort) {
+    auto prepared = std::make_shared<prepared_artwork_buffer>();
     if (!plan || plan->stage(path.get_ptr(), {}, url.get_ptr(), overwrite, index,
-        [path, directory, url, overwrite, journal, &cache, &abort]() {
-            if (!overwrite && foobar2000_io::filesystem::g_exists(path, abort)) {
+        [path, directory, overwrite, journal, &abort, prepared]() {
+            // Preserve no-overwrite at dispatch as well as preparation. An
+            // observed protected file never causes a late network request.
+            if (prepared->protected_existing || (!overwrite && foobar2000_io::filesystem::g_exists(path, abort))) {
                 if (journal) journal->skip_existing(path.get_ptr());
                 return false;
             }
-            auto buffer = planned_artwork_bytes(url, cache, abort);
+            const auto& buffer = prepared->get();
             abort.check();
             ensure_directory_exists(directory);
             g_discogs->write_image(buffer, path, abort, journal);
             return true;
+        }, [path, url, overwrite, &cache, &abort, prepared]() {
+            abort.check();
+            prepared->protected_existing = !overwrite && foobar2000_io::filesystem::g_exists(path, abort);
+            if (!prepared->protected_existing) prepared->bytes = &planned_artwork_bytes(url, cache, abort);
         }) == discogger_write_safety::artwork_plan_admission::rejected)
         reject_artwork_plan(journal, "sidecar plan rejection", path.get_ptr());
 }
+
 static std::string artwork_plan_slot(GUID guid) {
     char key[64];
     std::snprintf(key, sizeof(key), "%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X",
@@ -330,14 +353,21 @@ static void stage_artwork_embedded(discogger_write_safety::artwork_batch_plan* p
         discogger_write_safety::artwork_journal* journal, metadb_handle_ptr item,
         GUID guid, const pfc::string8& url, size_t index,
         std::map<pfc::string8, MemoryBlock>& cache, abort_callback& abort) {
+    auto prepared = std::make_shared<prepared_artwork_buffer>();
     if (!item || item->get_subsong_index() != 0 || !album_art_ids::name_of(guid) || !plan ||
         plan->stage(item->get_path(), artwork_plan_slot(guid), url.get_ptr(), true, index,
-        [item, guid, url, journal, &cache, &abort]() {
-            auto buffer = planned_artwork_bytes(url, cache, abort);
-            if (guid == album_art_ids::icon) buffer = MemoryBlockToPngIcon(buffer);
+        [item, guid, journal, &abort, prepared]() {
             abort.check();
-            g_discogs->embed_image(buffer, item, guid, abort, journal);
+            g_discogs->embed_image(prepared->get(), item, guid, abort, journal);
             return true;
+        }, [guid, url, &cache, &abort, prepared]() {
+            const auto& buffer = planned_artwork_bytes(url, cache, abort);
+            if (guid == album_art_ids::icon) {
+                prepared->converted = MemoryBlockToPngIcon(buffer);
+                prepared->bytes = &prepared->converted;
+            } else prepared->bytes = &buffer;
+            prepared->get(); // conversion failures are preparation failures
+            abort.check();
         }) == discogger_write_safety::artwork_plan_admission::rejected)
         reject_artwork_plan(journal, "embedded plan rejection", item ? item->get_path() : nullptr);
 }
@@ -822,7 +852,7 @@ void foo_discogs::fetch_image(MemoryBlock &buffer, Image_ptr &image, abort_callb
 	}
 }
 
-void foo_discogs::write_image(MemoryBlock &buffer, const pfc::string8 &full_path, abort_callback &p_abort,
+void foo_discogs::write_image(const MemoryBlock &buffer, const pfc::string8 &full_path, abort_callback &p_abort,
                               discogger_write_safety::artwork_journal* journal) {
     auto* receipt = journal ? &journal->begin("sidecar", full_path.get_ptr()) : nullptr;
     // The SDK stages the replacement. Verify the actual new bytes separately;
@@ -863,7 +893,7 @@ void foo_discogs::write_image(MemoryBlock &buffer, const pfc::string8 &full_path
     }
 }
 
-void foo_discogs::embed_image(MemoryBlock &buffer, metadb_handle_ptr item, GUID embed_guid, abort_callback &p_abort,
+void foo_discogs::embed_image(const MemoryBlock &buffer, metadb_handle_ptr item, GUID embed_guid, abort_callback &p_abort,
                               discogger_write_safety::artwork_journal* journal) {
     // Keep an exact slot identity even for an unknown/custom GUID; no URLs or
     // credential material are included in the transient failure dialog.

@@ -450,4 +450,4 @@ typedef std::pair<std::pair<HICON, HBITMAP>, std::pair<HICON, HBITMAP>> imgpairs
 imgpairs MemoryBlockToTmpBitmap(std::pair<pfc::string8, pfc::string8> n8_cache_paths, /*size_t pos,*/ MemoryBlock small_art);
 imgpairs GenerateTmpBitmapsFromRealSize(pfc::string8 release_id, size_t pos, pfc::string8 source_full_path, std::pair<pfc::string8, pfc::string8> &temp_file_names);
 std::pair<pfc::string8, pfc::string8> ReadDimSizeFromFile(pfc::string8 path, pfc::string8 file_name);
-MemoryBlock MemoryBlockToPngIcon(MemoryBlock buffer);
+MemoryBlock MemoryBlockToPngIcon(const MemoryBlock& buffer);
