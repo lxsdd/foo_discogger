@@ -8,6 +8,7 @@ from ctypes import wintypes as w
 import os
 from pathlib import Path
 import subprocess
+import stat
 import time
 import wave
 from mapping_upgrade_oracle import STAGES, UpgradeEvidence, read_export, require
@@ -76,6 +77,15 @@ class NativeMappingDialog:
         self.package, self.root, self.exe, self.proc = package, root, exe, proc
         runner = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
         require(root.is_relative_to(runner) and exe.resolve(strict=True).is_relative_to(runner), 'host outside runner temp')
+        self.bind_window_api()
+        self.pending_picker = None
+        self.wav = root / 'mapping-context.wav'
+        if not self.wav.exists():
+            with self.wav.open('xb') as stream, wave.open(stream, 'wb') as f:
+                f.setnchannels(1); f.setsampwidth(2); f.setframerate(8000); f.writeframes(b'\0' * 16000)
+        require(self.wav.is_file() and not self.wav.is_symlink() and self.wav.resolve(strict=True) == self.wav, 'unsafe context fixture')
+
+    def bind_window_api(self):
         self.u = ctypes.WinDLL('user32', use_last_error=True)
         self._bind('GetWindowThreadProcessId', [w.HWND, ctypes.POINTER(w.DWORD)], w.DWORD)
         self._bind('GetDlgItem', [w.HWND, ctypes.c_int], w.HWND)
@@ -88,12 +98,6 @@ class NativeMappingDialog:
         self._bind('SetForegroundWindow', [w.HWND], w.BOOL)
         self._bind('PostMessageW', [w.HWND, w.UINT, w.WPARAM, w.LPARAM], w.BOOL)
         self._bind('SendMessageTimeoutW', [w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT, ctypes.POINTER(ctypes.c_size_t)], w.LPARAM)
-        self.pending_picker = None
-        self.wav = root / 'mapping-context.wav'
-        if not self.wav.exists():
-            with self.wav.open('xb') as stream, wave.open(stream, 'wb') as f:
-                f.setnchannels(1); f.setsampwidth(2); f.setframerate(8000); f.writeframes(b'\0' * 16000)
-        require(self.wav.is_file() and not self.wav.is_symlink() and self.wav.resolve(strict=True) == self.wav, 'unsafe context fixture')
 
     def _bind(self, name, args, restype):
         fn = getattr(self.u, name); fn.argtypes = args; fn.restype = restype
@@ -200,6 +204,34 @@ class NativeMappingDialog:
         self.control(dialog, 1053, 'Button') # Apply must be enabled after append.
         self.close(dialog, apply=True)
 
+    def await_fresh_export(self, dialog, path):
+        def ready():
+            require(self.find(('Tag Mapping','Tag Mapping (PWT)')) == dialog, 'export dialog identity changed')
+            if not self.package.responsive(dialog):
+                return False
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                return False
+            require(stat.S_ISREG(info.st_mode) and not path.is_symlink() and path.resolve(strict=True) == path,
+                    'unsafe native mapping export')
+            return info.st_size > 0
+        try:
+            self.wait(ready, 'fresh export')
+        except RuntimeError:
+            # Never scan the host profile or other directories. Only report
+            # metadata of the already isolated synthetic mapping directory.
+            entries = []
+            with os.scandir(self.root) as items:
+                for item in items:
+                    if len(entries) >= 32:
+                        break
+                    info = item.stat(follow_symlinks=False)
+                    entries.append((item.name[:96], info.st_size, stat.S_IFMT(info.st_mode)))
+            print('DISCOGGER_MAPPING_EXPORT_MISSING expected=' + repr(path.name) +
+                  ' inventory=' + repr(entries), flush=True)
+            raise
+
     def export_fresh(self, name):
         require(Path(name).name == name and name.endswith('.tm'), 'invalid export name')
         path = self.root / name
@@ -207,7 +239,7 @@ class NativeMappingDialog:
         dialog = self.open()
         picker = self.menu(dialog, 'Export...', 'Save to file...')
         self.choose(picker, path)
-        self.wait(lambda: path.is_file() and path.stat().st_size > 0, 'fresh export')
+        self.await_fresh_export(dialog, path)
         require(self.find(('Tag Mapping','Tag Mapping (PWT)')) == dialog, 'export dialog identity changed')
         self.close(dialog)
         return read_export(path, self.root)

@@ -3722,7 +3722,17 @@ assert "all(self.live_child(a) and d.owned(a) for a in (h, *ancestors))" in mapp
 assert "f.ancestors == target.ancestors" in mapping_picker
 assert "self.field(edit) == selected" in mapping_picker
 assert "self.read(previous.edit) == self.entered_path" in mapping_picker
-assert "suite.countTestCases() >= 45" in upgrade_host
+picker_input = (root / "scripts/mapping_upgrade_picker_input.py").read_text(encoding="utf-8")
+picker_preflight = (root / "scripts/host-mapping-picker-preflight.py").read_text(encoding="utf-8")
+assert "type_exact(NativePickerInput(self), edit, path" in mapping_picker
+assert "click_exact(NativePickerInput(self), button, guard)" in mapping_picker
+assert "api.focused(hwnd) and api.selected_all(hwnd)" in picker_input
+assert "self.u.SendInput(len(events), events, c.sizeof(Input)) == len(events)" in picker_input
+assert "GetSaveFileNameW if save else dlg.GetOpenFileNameW" in picker_preflight
+assert "verify_receipt(value,path)" in picker_preflight
+assert "DISCOGGER_MAPPING_EXPORT_MISSING" in mapping_host_adapter
+assert "python scripts/host-mapping-picker-preflight.py" in validation.split("  windows-baseline:", 1)[1].split("  windows-native-unit:", 1)[0]
+assert "suite.countTestCases() >= 59" in upgrade_host
 assert 'unknown' in startup_guard and 'elif errors:' in startup_guard
 print("PASS: separately built pinned predecessor and actual mod archive upgrade gate wired; no public artifacts.")
 

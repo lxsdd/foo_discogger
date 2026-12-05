@@ -86,6 +86,12 @@ class ChurnTests(unittest.TestCase):
         self.p.u, self.p.d, self.p.picker, self.p.owner, self.p.title = self.u, FakeDialog(self.u), 2, 1, 'Save to file...'
         self.p.callback = lambda f: f
         self.p.last_target = self.p.entered_path = None
+        def enter(edit, path):
+            self.u.actions.append(('write', edit)); self.u.value = path
+            self.u.after_write()
+        def confirm(button, guard):
+            guard(); self.p.d.click(button)
+        self.p.enter_path, self.p.click_confirm = enter, confirm
         for name, value in [('set_last_error', lambda v: None), ('get_last_error', lambda: 0)]:
             p=patch.object(c,name,value,create=True);p.start();self.addCleanup(p.stop)
     def submit(self): return submit_path(self.p,'C:\\runner\\test-Ω.tm')

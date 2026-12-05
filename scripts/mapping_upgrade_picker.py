@@ -4,6 +4,7 @@ from ctypes import wintypes as w
 from dataclasses import dataclass
 import os
 from mapping_upgrade_oracle import require
+from mapping_upgrade_picker_input import NativePickerInput, click_exact, type_exact
 
 TITLES = ('Save to file...', 'Append from file...')
 MAPPING_TITLES = ('Tag Mapping', 'Tag Mapping (PWT)')
@@ -168,11 +169,13 @@ class NativeFilePicker:
                 and field_layout(f) == target.layout and f.ancestors == target.ancestors
                 and self.d.owned(edit), 'unsafe filename edit action')
 
+    def enter_path(self, edit, path):
+        type_exact(NativePickerInput(self), edit, path, lambda: self.check_edit(edit))
+        self.d.wait(lambda: self.read(edit) == path, 'native filename text entry', 5)
+
     def write(self, edit, path):
         self.check_edit(edit)
-        text, result = c.create_unicode_buffer(path), c.c_size_t()
-        require(self.u.SendMessageTimeoutW(edit, 0x000C, 0, c.addressof(text), 2, 3000, c.byref(result))
-                and result.value, 'cannot set native picker path')
+        self.enter_path(edit, path)
         self.entered_path = path
 
     def read(self, edit):
@@ -181,14 +184,18 @@ class NativeFilePicker:
         require(self.u.SendMessageTimeoutW(edit, 0x000D, len(out), c.addressof(out), 2, 3000, c.byref(result)), 'cannot read native picker path')
         return out.value
 
+    def click_confirm(self, button, guard):
+        click_exact(NativePickerInput(self), button, guard)
+
     def confirm(self, button):
         previous = self.last_target
         require(previous is not None and previous.button == button and self.entered_path is not None,
                 'missing file picker confirmation receipt')
-        require(self.snapshot() == previous, 'file picker confirmation changed')
-        require(self.read(previous.edit) == self.entered_path, 'native picker path changed before confirmation')
-        require(self.snapshot() == previous, 'file picker confirmation changed')
-        self.d.click(button)
+        def guard():
+            require(self.snapshot() == previous, 'file picker confirmation changed')
+            require(self.read(previous.edit) == self.entered_path, 'native picker path changed before confirmation')
+            require(self.snapshot() == previous, 'file picker confirmation changed')
+        self.click_confirm(button, guard)
 
     def wait_closed(self):
         self.d.wait(lambda: not self.u.IsWindow(self.picker), 'file picker closed')

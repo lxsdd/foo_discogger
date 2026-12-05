@@ -142,6 +142,9 @@ jobs:
       - name: Test native package process isolation guard before costly build
         shell: pwsh
         run: python scripts/host-discogger-package.py --process-selftest
+      - name: HARD GATE - native mapping file picker API receipt before costly build
+        shell: pwsh
+        run: python scripts/host-mapping-picker-preflight.py
       - name: Parse strict PowerShell DLL build script before costly native compilation
         shell: pwsh
         run: |
