@@ -2,6 +2,7 @@
 #include "resource.h"
 #include <filesystem>
 #include <memory>
+#include <functional>
 #include "helpers/DarkMode.h"
 
 #include "libPPUI/PaintUtils.h"
@@ -215,7 +216,9 @@ public:
         const tag_mapping_list_type& existing, bool append,
         std::unique_ptr<tag_mapping_list_type>& output);
 	LRESULT OnExport(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
-	bool ExportJSON(std::filesystem::path os_file);
+    enum class mapping_export_result { saved, cancelled, failed };
+    static mapping_export_result ExportMappingFile(const std::filesystem::path& destination,
+        const tag_mapping_list_type& mappings, const std::function<bool()>& confirm_overwrite);
 	LRESULT OnBtnRemoveTag(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
 	LRESULT OnSplitDropDown(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
 	LRESULT OnContextMenu(UINT uMsg, WPARAM wParam, LPARAM lParam);

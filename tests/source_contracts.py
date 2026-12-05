@@ -4023,3 +4023,13 @@ assert import_ui.index('StageMappingImport(') < import_ui.index('m_ptag_map = re
 assert 'set_cfg_tag_mappings' not in import_ui
 assert 'DISCOGGER_NATIVE_TAG_MAPPING_IMPORT_QA=PASS' in (root / 'tests/native-profile-migration-qa.inc').read_text(encoding='utf-8-sig')
 print('PASS: bounded modern/legacy mapping imports stage and validate before replacing the pending UI list.')
+
+# Export serializes, verifies and reserves a private sibling before publication.
+export_stage = mapping_ui.split('CTagMappingDialog::mapping_export_result CTagMappingDialog::ExportMappingFile(', 1)[1].split('LRESULT CTagMappingDialog::OnExport(', 1)[0]
+assert 'CREATE_NEW' in export_stage and 'FlushFileBuffers' in export_stage
+assert 'readback != bytes' in export_stage
+assert export_stage.index('encode_mapping_export(') < export_stage.index('CREATE_NEW') < export_stage.index('readback != bytes') < export_stage.index('same_export_target(expected, current)') < export_stage.index('MoveFileExW(')
+assert 'expected.exists ? MOVEFILE_REPLACE_EXISTING : 0' in export_stage
+assert 'json_dump_callback' in mapping_ui and 'import_json_rows(staged, roundtrip)' in mapping_ui
+assert 'DISCOGGER_NATIVE_TAG_MAPPING_EXPORT_QA=PASS' in (root / 'tests/native-profile-migration-qa.inc').read_text(encoding='utf-8-sig')
+print('PASS: user-selected mapping backup is never truncated before validated sibling publication.')

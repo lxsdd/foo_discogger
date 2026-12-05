@@ -175,6 +175,66 @@ void run_native_profile_migration_qa() {
         fs::remove(json_path);
         fs::remove(binary_path);
         log_msg("DISCOGGER_NATIVE_TAG_MAPPING_IMPORT_QA=PASS");
+        // Exercise the real export boundary with synthetic, disposable files.
+        using export_result = CTagMappingDialog::mapping_export_result;
+        const auto exported = folder / "qa-tag-mapping-export.tm";
+        const auto read_bytes = [](const fs::path& path) {
+            std::ifstream in(path, std::ios::binary);
+            if (!in) throw std::runtime_error("native mapping export readback open failed");
+            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        };
+        const auto allow = [] { return true; };
+        profile_qa_require(!fs::exists(exported), "stale mapping export fixture");
+        size_t asked = 0;
+        profile_qa_require(CTagMappingDialog::ExportMappingFile(exported, existing, [&] {
+            ++asked; return false;
+        }) == export_result::saved && asked == 0, "native new mapping export failed");
+        const auto before = read_bytes(exported);
+        profile_qa_require(CTagMappingDialog::StageMappingImport(exported, existing, false, output) &&
+            output->get_count() == 1 && output->get_item(0).equals(custom), "native export roundtrip mismatch");
+        tag_mapping_list_type empty, duplicates, changed;
+        duplicates.add_item(custom); duplicates.add_item(custom);
+        auto second = custom;
+        second.guid_tag = pfc::createGUID();
+        second.tag_name = "QA_MIX_\xC3\xA9";
+        second.formatting_script = "%TRACK_TITLE%";
+        second.enable_update = true;
+        changed.add_item(second);
+        changed.add_item(custom);
+        profile_qa_require(CTagMappingDialog::ExportMappingFile(exported, changed, [] {return false;}) ==
+            export_result::cancelled && read_bytes(exported) == before, "native cancelled export changed target");
+        for (auto* invalid : {&empty, &duplicates})
+            profile_qa_require(CTagMappingDialog::ExportMappingFile(exported, *invalid, allow) ==
+                export_result::failed && read_bytes(exported) == before, "native invalid export changed target");
+        profile_qa_require(CTagMappingDialog::ExportMappingFile(exported, changed, [&] {
+            std::ofstream out(exported, std::ios::binary | std::ios::trunc);
+            out << "external replacement during confirmation";
+            out.close();
+            return out.good();
+        }) == export_result::failed && read_bytes(exported) == "external replacement during confirmation",
+            "native export overwrote changed target");
+        profile_qa_require(CTagMappingDialog::ExportMappingFile(exported, changed, allow) ==
+            export_result::saved, "native authorized replacement failed");
+        profile_qa_require(CTagMappingDialog::StageMappingImport(exported, existing, false, output) &&
+            output->get_count() == 2 && output->get_item(0).equals(second) && output->get_item(1).equals(custom),
+            "native replaced mapping export roundtrip mismatch");
+        const auto saved = read_bytes(exported);
+        // Existing file opened without delete sharing: publication must fail
+        // and must leave the previous export byte-identical.
+        HANDLE held = CreateFileW(exported.c_str(), GENERIC_READ, FILE_SHARE_READ,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        profile_qa_require(held != INVALID_HANDLE_VALUE, "cannot hold export fixture");
+        const auto blocked = CTagMappingDialog::ExportMappingFile(exported, existing, allow);
+        CloseHandle(held);
+        profile_qa_require(blocked == export_result::failed && read_bytes(exported) == saved,
+            "native failed export damaged prior file");
+        profile_qa_require(CTagMappingDialog::ExportMappingFile(folder, existing, allow) ==
+            export_result::failed, "native mapping export accepted directory target");
+        for (const auto& entry : fs::directory_iterator(folder))
+            profile_qa_require(entry.path().filename().native().rfind(L".discogger-mapping-", 0) != 0,
+                "native export left a staging file");
+        fs::remove(exported);
+        log_msg("DISCOGGER_NATIVE_TAG_MAPPING_EXPORT_QA=PASS");
     }
     auto verify_mappings = [&]() {
         auto actual = cfg_tag_mappings.get();

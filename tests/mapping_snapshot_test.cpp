@@ -43,6 +43,9 @@ int main() {
     assert(!stage_import(existing, {{3,"a"},{3,"b"}}, false, key, equal, output));
     assert(!stage_import(existing, {{3,"new"},{1,"conflict"}}, true, key, equal, output));
     assert(output.size()==1 && output[0].id==99);
+    assert(!stage_import(existing, {{3,"new"}}, true,
+        [](const Mapping& m) { return m.id == 1 ? std::string() : std::to_string(m.id); }, equal, output));
+    assert(output.size()==1 && output[0].id==99);
     assert(stage_import(existing, {{1,"artist"},{3,"mix"}}, true, key, equal, output));
     assert(output.size()==3 && output[2].id==3 && output[1].field=="title");
     assert(stage_import(existing, {{3,"mix"}}, false, key, equal, output));

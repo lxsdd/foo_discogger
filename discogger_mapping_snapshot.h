@@ -109,8 +109,10 @@ bool stage_import(const std::vector<Entry>& existing, const std::vector<Entry>& 
     std::vector<Entry> staged;
     if (append) {
         staged = existing;
-        for (std::size_t i = 0; i < existing.size(); ++i)
-            if (!current.emplace(key(existing[i]), i).second) return false;
+        for (std::size_t i = 0; i < existing.size(); ++i) {
+            auto id = key(existing[i]);
+            if (id.empty() || !current.emplace(id, i).second) return false;
+        }
     }
     for (std::size_t i = 0; i < incoming.size(); ++i) {
         auto id = key(incoming[i]);

@@ -504,170 +504,187 @@ LRESULT CTagMappingDialog::OnImport(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndC
     return TRUE;
 }
 
-LRESULT CTagMappingDialog::OnExport(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
-
-	std::wstring wfilename;
-	const TCHAR filter[255] = L"Tag Mapping Files (*.tm)\0*.tm\0All Files(*.*)\0*.*\0\0";
-
-	if (!OpenExportDlg(m_hWnd, filter, wfilename)) {
-
-		return FALSE;
-	}
-
-	std::filesystem::path os_file(wfilename);
-
-	if (std::filesystem::exists(os_file)) {
-
-		CYesNoApiDialog yndlg;
-		if (!yndlg.query(m_hWnd, { "Export tag mappings", "Overwrite existing file ?" })) {
-
-			return FALSE;
-		}
-	}
-
-	service_ptr_t<file> f;
-	abort_callback_impl p_abort;
-
-	try {
-		char fullpath[MAX_PATH] = "";
-
-		ExportJSON(wfilename);
-	}
-	catch (const foobar2000_io::exception_io &e) {
-		foo_discogs_exception ex;
-		ex << "Error exporting tags: " << e.what();
-		add_error(ex);
-		display_errors();
-		clear_errors();
-	}
-	return FALSE;
+namespace {
+struct export_handle {
+    HANDLE value = INVALID_HANDLE_VALUE;
+    explicit export_handle(HANDLE h) : value(h) {}
+    export_handle(const export_handle&) = delete;
+    export_handle& operator=(const export_handle&) = delete;
+    bool close() noexcept {
+        if (value == INVALID_HANDLE_VALUE) return true;
+        const HANDLE h = value;
+        value = INVALID_HANDLE_VALUE;
+        return CloseHandle(h) != FALSE;
+    }
+    ~export_handle() { close(); }
+};
+struct export_temp_file {
+    std::filesystem::path path;
+    bool owned = false;
+    ~export_temp_file() { if (owned) DeleteFileW(path.c_str()); }
+};
+struct export_target_state {
+    bool exists = false;
+    BY_HANDLE_FILE_INFORMATION info{};
+    FILE_BASIC_INFO basic{};
+};
+bool inspect_export_target(const std::filesystem::path& path, export_target_state& state) {
+    export_target_state current;
+    export_handle h(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (h.value == INVALID_HANDLE_VALUE) {
+        if (GetLastError() != ERROR_FILE_NOT_FOUND) return false;
+        state = current;
+        return true;
+    }
+    current.exists = true;
+    if (GetFileType(h.value) != FILE_TYPE_DISK ||
+        !GetFileInformationByHandle(h.value, &current.info) ||
+        !GetFileInformationByHandleEx(h.value, FileBasicInfo, &current.basic, sizeof(current.basic)) ||
+        (current.info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        current.info.nNumberOfLinks != 1) return false;
+    state = current;
+    return true;
+}
+bool same_export_target(const export_target_state& a, const export_target_state& b) {
+    if (a.exists != b.exists) return false;
+    if (!a.exists) return true;
+    return a.info.dwVolumeSerialNumber == b.info.dwVolumeSerialNumber &&
+        a.info.nFileIndexHigh == b.info.nFileIndexHigh &&
+        a.info.nFileIndexLow == b.info.nFileIndexLow &&
+        a.info.nFileSizeHigh == b.info.nFileSizeHigh &&
+        a.info.nFileSizeLow == b.info.nFileSizeLow &&
+        a.info.dwFileAttributes == b.info.dwFileAttributes &&
+        a.info.nNumberOfLinks == b.info.nNumberOfLinks &&
+        a.basic.LastWriteTime.QuadPart == b.basic.LastWriteTime.QuadPart &&
+        a.basic.ChangeTime.QuadPart == b.basic.ChangeTime.QuadPart;
+}
+int bounded_mapping_dump(const char* buffer, size_t count, void* context) {
+    auto& out = *static_cast<std::string*>(context);
+    if (out.size() > max_import_bytes || count > max_import_bytes - out.size()) return -1;
+    try { out.append(buffer, count); }
+    catch (...) { return -1; }
+    return 0;
+}
+bool encode_mapping_export(const tag_mapping_list_type& list, std::string& bytes) {
+    if (!list.get_count() || list.get_count() > max_import_rows) return false;
+    const auto release_json = [](json_t* v) { if (v) json_decref(v); };
+    using json_owner = std::unique_ptr<json_t, decltype(release_json)>;
+    json_owner root(json_array(), release_json);
+    if (!root) return false;
+    std::map<std::string, bool> ids;
+    size_t input_bytes = 0;
+    for (size_t i = 0; i < list.get_count(); ++i) {
+        const auto& row = list.get_item_ref(i);
+        const auto guid = std::string(pfc::print_guid(row.guid_tag).c_str());
+        const auto name = std::string(row.tag_name.c_str());
+        const auto script = std::string(static_cast<const char*>(row.formatting_script));
+        if (pfc::guid_equal(row.guid_tag, pfc::guid_null) || !mapping_guid_shape(guid) ||
+            !ids.emplace(guid, true).second || !valid_mapping_name(name) ||
+            script.size() > max_mapping_script) return false;
+        const auto length = guid.size() + name.size() + script.size();
+        if (length > max_import_bytes - input_bytes) return false;
+        input_bytes += length;
+        json_owner object(json_object(), release_json);
+        if (!object) return false;
+        const auto field = [&](const char* key, const char* value) {
+            json_owner text(json_string(value), release_json);
+            return text && json_object_set(object.get(), key, text.get()) == 0;
+        };
+        if (!field("guid", guid.c_str()) || !field("name", name.c_str()) ||
+            !field("script", script.c_str()) || !field("multivalue", discogger_is_multivalue_meta(row.tag_name) ? "1" : "0") ||
+            !field("write", row.enable_write ? "1" : "0") ||
+            !field("update", row.enable_update ? "1" : "0") ||
+            !field("freeze write", row.freeze_write ? "1" : "0") ||
+            !field("freeze update", row.freeze_update ? "1" : "0") ||
+            !field("freeze name", row.freeze_tag_name ? "1" : "0") ||
+            json_array_append(root.get(), object.get()) != 0) return false;
+    }
+    std::string staged;
+    if (json_dump_callback(root.get(), bounded_mapping_dump, &staged, JSON_INDENT(5)) != 0) return false;
+    std::vector<tag_mapping_entry> roundtrip;
+    if (!import_json_rows(staged, roundtrip) || roundtrip.size() != list.get_count()) return false;
+    for (size_t i = 0; i < roundtrip.size(); ++i) {
+        const auto& original = list.get_item_ref(i);
+        const auto& actual = roundtrip[i];
+        if (!pfc::guid_equal(original.guid_tag, actual.guid_tag) ||
+            std::strcmp(original.tag_name.c_str(), actual.tag_name.c_str()) ||
+            std::strcmp(static_cast<const char*>(original.formatting_script),
+                        static_cast<const char*>(actual.formatting_script)) ||
+            original.enable_write != actual.enable_write ||
+            original.enable_update != actual.enable_update ||
+            original.freeze_write != actual.freeze_write ||
+            original.freeze_update != actual.freeze_update ||
+            original.freeze_tag_name != actual.freeze_tag_name) return false;
+    }
+    bytes.swap(staged);
+    return true;
+}
 }
 
-void add_rec(std::vector<json_t*>& vjson, const std::vector<pfc::string8>& vlbl, /*std::vector<json_t*>& vjs_val,*/ const tag_mapping_entry& rec) {
-
-	const int nfields = static_cast<int>(vlbl.size());
-
-	std::vector<pfc::string8> vrec = {
-
-		pfc::print_guid(rec.guid_tag),                   //guid
-		rec.tag_name,                                    //name
-		pfc::string8(rec.formatting_script),             //script
-		std::to_string(rec.is_multival_meta).c_str(),    //multivalue
-		std::to_string(rec.enable_write).c_str(),        //write
-		std::to_string(rec.enable_update).c_str(),       //update
-		std::to_string(rec.freeze_write).c_str(),        //freeze write
-		std::to_string(rec.freeze_update).c_str(),       //freeze update
-		std::to_string(rec.freeze_tag_name).c_str(),     //freeze name
-
-	};
-
-	vjson.emplace_back(json_object());
-
-	auto nobj = vjson.size() - 1;
-	for (auto wfield = 0; wfield < nfields; wfield++) {
-		int res = json_object_set_new_nocheck(vjson[nobj], vlbl[wfield], json_string_nocheck(vrec[wfield].get_ptr()));
-	}
+CTagMappingDialog::mapping_export_result CTagMappingDialog::ExportMappingFile(
+        const std::filesystem::path& destination, const tag_mapping_list_type& mappings,
+        const std::function<bool()>& confirm_overwrite) {
+    using result = mapping_export_result;
+    try {
+        const auto path = std::filesystem::absolute(destination);
+        if (path.filename().empty()) return result::failed;
+        export_target_state expected;
+        if (!inspect_export_target(path, expected)) return result::failed;
+        if (expected.exists && (!confirm_overwrite || !confirm_overwrite())) return result::cancelled;
+        std::string bytes;
+        if (!encode_mapping_export(mappings, bytes)) return result::failed;
+        // Never open the selected target for writing. Reserve our own sibling
+        // exclusively, verify its bytes and only then publish with one rename.
+        const std::string token = pfc::print_guid(pfc::createGUID()).c_str();
+        if (!mapping_guid_shape(token)) return result::failed;
+        export_temp_file stage{path.parent_path() / std::filesystem::u8path(".discogger-mapping-" + token + ".pending")};
+        if (stage.path == path) return result::failed;
+        export_handle file(CreateFileW(stage.path.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
+            nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+        if (file.value == INVALID_HANDLE_VALUE) return result::failed;
+        stage.owned = true;
+        const DWORD size = static_cast<DWORD>(bytes.size());
+        DWORD written = 0;
+        if (!WriteFile(file.value, bytes.data(), size, &written, nullptr) ||
+            written != size || !FlushFileBuffers(file.value)) return result::failed;
+        LARGE_INTEGER zero{};
+        if (!SetFilePointerEx(file.value, zero, nullptr, FILE_BEGIN)) return result::failed;
+        std::string readback(bytes.size(), '\0');
+        DWORD received = 0;
+        if (!ReadFile(file.value, readback.data(), size, &received, nullptr) ||
+            received != size || readback != bytes || !file.close()) return result::failed;
+        export_target_state current;
+        if (!inspect_export_target(path, current) || !same_export_target(expected, current))
+            return result::failed;
+        // No replace permission for a destination that was originally absent.
+        // Existing-file identity checks reduce, but cannot eliminate, the
+        // remaining external-writer race between validation and rename.
+        const DWORD flags = MOVEFILE_WRITE_THROUGH | (expected.exists ? MOVEFILE_REPLACE_EXISTING : 0);
+        if (!MoveFileExW(stage.path.c_str(), path.c_str(), flags)) return result::failed;
+        stage.owned = false;
+        return result::saved;
+    } catch (...) {
+        return result::failed;
+    }
 }
 
-//save masterList to persistent storage
-bool CTagMappingDialog::ExportJSON(std::filesystem::path os_file) {
-
-	std::filesystem::path os_root = std::filesystem::u8path(os_file.generic_u8string());
-
-	// maybe abort file access delays...
-
-	service_ptr_t<file> f;
-	abort_callback_impl p_abort;
-	char fullpath[MAX_PATH] = "";
-	pfc::stringcvt::convert_wide_to_utf8(fullpath, MAX_PATH, os_file.wstring().c_str(), MAX_PATH);
-	foobar2000_io::filesystem::g_open(f, fullpath, foobar2000_io::filesystem::open_mode_write_new, p_abort);
-
-	try {
-		p_abort.check();
-	}
-	catch (exception_aborted) {
-		return false;
-	}
-
-	f.release();
-
-	// file should be online now...
-
-	if (!m_ptag_map->get_count()) {
-		std::filesystem::path os_file_name = std::filesystem::u8path(os_file.generic_u8string());
-		if (std::filesystem::exists(os_file_name)) {
-			std::error_code ec;
-			std::filesystem::remove(os_file_name, ec);
-		}
-		return true;
-	}
-
-	int jf = -1;
-	try {
-
-		log_msg("Preparing to write data file.");
-
-		size_t n_entries = m_ptag_map->get_count();
-
-		std::vector<json_t*> vjson;
-		std::vector<pfc::string8> vlbl = { "guid", "name", "script", "multivalue", "write", "update", "freeze write", "freeze update", "freeze name" };
-
-		//first pass
-
-		for (size_t i = 0; i < n_entries; i++) {
-			//add boolmark_t to vjson as json object
-			add_rec(vjson, vlbl, m_ptag_map->get_item(i));
-		}
-
-		//second pass, maybe to be done in pass one...
-
-		json_t* arr_top = json_array();
-
-		for (auto wobj : vjson) {
-			auto res = json_array_append(arr_top, wobj);
-		}
-
-		// dump object array
-
-		std::filesystem::path os_root = std::filesystem::u8path(os_file.u8string());
-
-		jf = _wopen(os_file.wstring().c_str(), _O_CREAT | _O_TRUNC | _O_RDWR | _O_TEXT, _S_IWRITE);
-
-		if (jf == -1) {
-			foobar2000_io::exception_io e("Open failed on output file");
-			throw e;
-		}
-		auto res = json_dumpfd(arr_top, jf, JSON_INDENT(5));
-		_close(jf);
-
-		for (auto w : vjson) {
-			free(w);
-		}
-		if (res == -1) {
-			log_msg(PFC_string_formatter() << "Could not write " << std::to_string(n_entries).c_str() << " tag mapping entries to file");
-			return false;;
-		}
-		else {
-			log_msg(PFC_string_formatter() << "Wrote " << std::to_string(n_entries).c_str() << " tag mapping entries to file");
-		}
-	}
-	catch (foobar2000_io::exception_io e) {
-		if (jf != -1) {
-			_close(jf);
-		}
-		log_msg(PFC_string_formatter() << "Could not write tag mappings to file, " << e);
-		return false;
-	}
-	catch (...) {
-		if (jf != -1) {
-			_close(jf);
-		}
-		log_msg(PFC_string_formatter() << "Could not write tag mappings to file, " << "Unhandled Exception");
-		return false;
-	}
-
-	return true;
-
+LRESULT CTagMappingDialog::OnExport(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
+    std::wstring wfilename;
+    const TCHAR filter[255] = L"Tag Mapping Files (*.tm)\0*.tm\0All Files(*.*)\0*.*\0\0";
+    if (!OpenExportDlg(m_hWnd, filter, wfilename)) return FALSE;
+    const auto result = ExportMappingFile(wfilename, *m_ptag_map, [&] {
+        CYesNoApiDialog yndlg;
+        return yndlg.query(m_hWnd, { "Export tag mappings", "Overwrite existing file ?" });
+    });
+    if (result == mapping_export_result::failed) {
+        foo_discogs_exception ex("Tag mapping export failed. No replacement was published.");
+        add_error(ex);
+        display_errors();
+        clear_errors();
+    }
+    return result == mapping_export_result::saved ? TRUE : FALSE;
 }
 
 LRESULT CTagMappingDialog::OnEditHLText(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& /*bHandled*/) {
