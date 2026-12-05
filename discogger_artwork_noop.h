@@ -172,6 +172,11 @@ class artwork_batch_plan {
     std::map<std::string, std::string> destination_snapshots_, destination_aliases_;
     std::map<std::string, std::string> version_snapshots_;
     artwork_plan_phase phase_ = artwork_plan_phase::building;
+    void release_identity_providers() noexcept {
+        identity_ = {};
+        destination_identity_ = {};
+        version_ = {};
+    }
     std::string capture_version(const char* path) {
         if (!version_) return {};
         const auto evidence = version_(path);
@@ -190,7 +195,12 @@ class artwork_batch_plan {
         return id;
     }
     artwork_plan_admission reject() noexcept {
-        if (phase_ == artwork_plan_phase::building) phase_ = artwork_plan_phase::rejected;
+        if (phase_ == artwork_plan_phase::building) {
+            phase_ = artwork_plan_phase::rejected;
+            // Terminal plans cannot validate again. Do not retain native file
+            // reservations while a caller reports an error or starts a new plan.
+            release_identity_providers();
+        }
         return artwork_plan_admission::rejected;
     }
 public:
@@ -307,16 +317,18 @@ public:
             // SDK replacement: a delete-pending destination can otherwise make
             // SDK file replacement fail with access denied.
             // No identity query is permitted once this plan starts dispatching.
-            identity_ = {};
-            destination_identity_ = {};
-            version_ = {};
+            release_identity_providers();
             for (auto& op : operations_) {
                 check_abort();
                 journal_.note_plan_dispatched();
                 if (op.action()) for (const auto i : op.refresh_indices) refresh(i);
             }
             phase_ = artwork_plan_phase::finished;
-        } catch (...) { phase_ = artwork_plan_phase::failed; throw; }
+        } catch (...) {
+            phase_ = artwork_plan_phase::failed;
+            release_identity_providers();
+            throw;
+        }
     }
     artwork_plan_phase phase() const noexcept { return phase_; }
 };

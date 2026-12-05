@@ -3811,14 +3811,14 @@ assert "DISCOGGER_NATIVE_IDENTITIES_CXX20_${Architecture}=PASS" in (root / "scri
 assert "GetEnvironmentVariableW(L\"RUNNER_TEMP\"" in (root / "tests/artwork_identity_native_test.cpp").read_text(encoding="utf-8-sig")
 
 identity_plan_source = (root / "discogger_artwork_noop.h").read_text(encoding="utf-8-sig")
-assert identity_plan_source.index("if (identity_(snapshot.first.c_str()) != snapshot.second)") < identity_plan_source.index("identity_ = {};") < identity_plan_source.index("journal_.note_plan_dispatched();")
+assert identity_plan_source.index("if (identity_(snapshot.first.c_str()) != snapshot.second)") < identity_plan_source.index("release_identity_providers();", identity_plan_source.index("void execute(")) < identity_plan_source.index("journal_.note_plan_dispatched();")
 
 # Prospective sidecar resolution uses OS directory identity and ordinal UTF-16
 # names; runtime proof is shared by native MSVC and the original foobar hosts.
 assert artwork_tasks.count('discogger_write_safety::make_artwork_native_destination_reader()') == 2
 assert 'CompareStringOrdinal' in identity_header and 'FILE_FLAG_OPEN_REPARSE_POINT' in identity_header
 assert 'destination_snapshots_' in identity_plan_source
-assert identity_plan_source.index('destination_identity_(snapshot.first.c_str()) != snapshot.second') < identity_plan_source.index('destination_identity_ = {};') < identity_plan_source.index('journal_.note_plan_dispatched();')
+assert identity_plan_source.index('destination_identity_(snapshot.first.c_str()) != snapshot.second') < identity_plan_source.index("release_identity_providers();", identity_plan_source.index("void execute(")) < identity_plan_source.index('journal_.note_plan_dispatched();')
 for phase in ('prospective-alias-denial', 'parent-created-before-dispatch', 'parent-replaced-before-dispatch',
               'junction-retargeted-before-dispatch', 'dangling-parent-denial', 'non-directory-parent-denial',
               'positive-prospective-writers'):
@@ -3830,7 +3830,7 @@ print('PASS: prospective sidecar parent identities in both original workers and 
 assert artwork_tasks.count('discogger_write_safety::make_artwork_native_version_reader()') == 2
 assert 'FileBasicInfo' in identity_header and 'state.ChangeTime.QuadPart' in identity_header
 assert 'basic.nFileSizeHigh' in identity_header and 'state.LastWriteTime.QuadPart' in identity_header
-assert identity_plan_source.index('version_(snapshot.first.c_str()) != snapshot.second') < identity_plan_source.index('version_ = {};') < identity_plan_source.index('journal_.note_plan_dispatched();')
+assert identity_plan_source.index('version_(snapshot.first.c_str()) != snapshot.second') < identity_plan_source.index("release_identity_providers();", identity_plan_source.index("void execute(")) < identity_plan_source.index('journal_.note_plan_dispatched();')
 for phase in ('file-state-positive-evidence','physical-in-place-state-denial','sidecar-in-place-state-denial',
               'restored-mtime-state-denial','attribute-state-denial','in-place-change-during-planning'):
     assert phase in identity_fixture
@@ -3865,3 +3865,9 @@ assert '(std::numeric_limits<UINT>::max)()' in icon_converter
 assert icon_converter.index('GdiplusScope graphics_runtime;') < icon_converter.index('input_owner{pStream}') < icon_converter.index('Gdiplus::Bitmap bmFetch')
 assert 'record_disposable_embedded_qa_error(e.what())' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
 assert 'prepared-icon-write' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+
+provider_release = identity_plan_source.split('void release_identity_providers() noexcept {', 1)[1].split('    }', 1)[0]
+# Three distinct providers must all release; runtime lifetime tests verify every terminal path.
+for provider in ('identity_', 'destination_identity_', 'version_'):
+    assert provider+' = {};' in provider_release
+assert 'artwork_terminal_provider_lifetime_cases();' in (root / 'tests/artwork_noop_test.cpp').read_text(encoding='utf-8-sig')

@@ -78,6 +78,9 @@ and the no-overwrite check remains at dispatch. Icon conversion rejects empty,
 invalid or nonpositive-dimension images and failed drawing/encoding; scoped COM
 owners keep streams alive until dependent GDI+ objects have been destroyed.
 The converter owns its GDI+ runtime scope, independently of any preview dialog.
+Terminal rejected/failed plans release all native identity-provider reservations
+immediately, while retaining their failure phase and receipts. Keeping a failed
+plan alive must not leave a delete-pending file reserved against a later writer.
 
 Portable tests cover complete-before-write ordering, late preparation failure,
 cancellation, post-preparation state/identity/parent checks, deduplication, no-op

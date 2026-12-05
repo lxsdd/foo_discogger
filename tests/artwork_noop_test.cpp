@@ -482,7 +482,47 @@ void artwork_identity_lifetime_case() {
     assert(released&&weak.expired()&&writers==1);
 }
 
+void artwork_terminal_provider_lifetime_cases() {
+    using namespace discogger_write_safety;
+    for (int mode=0;mode<7;++mode) {
+        bool released=false, prepared=false;
+        struct reservation {
+            bool& released;
+            explicit reservation(bool& value):released(value){}
+            ~reservation(){released=true;}
+        };
+        auto owned=std::make_shared<reservation>(released);
+        std::weak_ptr<reservation> weak=owned;
+        const auto provider=[&](int changed_mode,const char* initial) {
+            return [&,owned,changed_mode,initial](const char*) {
+                assert(!released);
+                return std::string(prepared&&mode==changed_mode?"changed":initial);
+            };
+        };
+        artwork_journal journal;
+        artwork_batch_plan plan(journal,provider(2,"object"),provider(3,"destination"),provider(4,"state"));
+        owned.reset();
+        int writers=0;
+        auto write=[&](){assert(released&&weak.expired());++writers;if(mode==5)throw std::runtime_error("writer failed");return true;};
+        assert(plan.stage("C:/cover.jpg","","A",true,0,write,[&](){
+            assert(!released&&!weak.expired());prepared=true;
+            if(mode==1)throw std::runtime_error("prepare failed");
+        })==artwork_plan_admission::added);
+        assert(!released);
+        if(mode==0) {
+            assert(plan.stage("C:/cover.jpg","","conflict",true,1,write)==artwork_plan_admission::rejected);
+            assert(released&&weak.expired());
+        }
+        bool denied=false;
+        try{plan.execute([](){},[](std::size_t){});}catch(const std::exception&){denied=true;}
+        assert(denied==(mode!=6)&&released&&weak.expired());
+        assert(writers==(mode>=5?1:0));
+        assert(plan.phase()==(mode==0?artwork_plan_phase::rejected:(mode==6?artwork_plan_phase::finished:artwork_plan_phase::failed)));
+    }
+}
+
 int main() {
+    artwork_terminal_provider_lifetime_cases();
     artwork_preparation_cases();
     artwork_version_plan_cases();
     artwork_destination_plan_cases();
