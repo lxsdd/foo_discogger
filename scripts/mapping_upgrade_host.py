@@ -11,6 +11,7 @@ import subprocess
 import time
 import wave
 from mapping_upgrade_oracle import STAGES, UpgradeEvidence, read_export, require
+from mapping_upgrade_popup import NativeMappingPopup, select_popup
 
 
 class MappingUpgradeHost:
@@ -65,7 +66,7 @@ class MappingUpgradeHost:
 class NativeMappingDialog:
     """Strict UI adapter: every action targets the disposable foobar PID.
 
-    Popup names use UI Automation rather than guessed coordinates/keystrokes.
+    Popup selection uses the real Win32 menu inventory and hit-tests.
     Native Win32 common-dialog controls are used only after exact title, class,
     owner and PID checks. Unknown or inaccessible UI is a qualification failure.
     """
@@ -163,12 +164,8 @@ class NativeMappingDialog:
         raise RuntimeError('original Edit tag mappings context route unavailable')
 
     def menu(self, dialog, label, picker_title):
-        self.activate(dialog)
-        self.click(self.control(dialog, 1019, 'Button'))
-        script = Path(__file__).with_name('mapping-upgrade-menu.ps1')
-        subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-File',str(script),
-                        '-HostPid',str(self.proc.pid),'-OwnerHwnd',str(dialog),'-Label',label],
-                       check=True, timeout=15)
+        button = self.control(dialog, 1019, 'Button')
+        select_popup(NativeMappingPopup(self, dialog, button), label)
         picker = self.wait(lambda: self.find((picker_title,), ('Tag Mapping','Tag Mapping (PWT)')), picker_title)
         require(self.cls(picker) == '#32770' and self.u.GetWindow(picker, 4) == dialog, 'wrong file picker owner/class') # GW_OWNER
         return picker

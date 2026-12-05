@@ -3701,6 +3701,16 @@ assert package_host.count('timeout=15, allow_setup=False') == 2
 assert 'DISCOGGER_MAPPING_WINDOW_DIAGNOSTIC' in package_host
 assert 'DISCOGGER_STARTUP_UNKNOWN_WINDOW' in startup_guard
 assert 'DISCOGGER_STARTUP_TERMINAL_WINDOW' in startup_guard and 'diagnostic_text_allowed' in startup_guard
+mapping_host_adapter = (root / "scripts/mapping_upgrade_host.py").read_text(encoding="utf-8")
+mapping_popup = (root / "scripts/mapping_upgrade_popup.py").read_text(encoding="utf-8")
+assert "select_popup(NativeMappingPopup(self, dialog, button), label)" in mapping_host_adapter
+assert "mapping-upgrade-menu.ps1" not in mapping_host_adapter
+assert "GetMenuBarInfo(hwnd, -4, 0" in mapping_popup
+assert "GetMenuItemID(menu, index)" in mapping_popup
+assert "MenuItemFromPoint(None, menu, point) == index" in mapping_popup
+assert "self.snapshot(label) == snapshot and self.cursor() == snapshot.point" in mapping_popup
+assert "SendInput(2, events, c.sizeof(Input)) == 2" in mapping_popup
+assert "suite.countTestCases() >= 21" in upgrade_host
 assert 'unknown' in startup_guard and 'elif errors:' in startup_guard
 print("PASS: separately built pinned predecessor and actual mod archive upgrade gate wired; no public artifacts.")
 
