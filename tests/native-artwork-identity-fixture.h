@@ -73,6 +73,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
         ~cleanup() {
             // Remove the junction entry explicitly before recursive cleanup.
             RemoveDirectoryW(junction.c_str());
+            RemoveDirectoryW((root / "dangling").c_str());
             std::error_code ec;
             std::filesystem::remove_all(root, ec);
         }
@@ -107,7 +108,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     phase = "physical-alias-denial";
     for (const auto& alias : {hard, lower, through_junction}) {
         artwork_journal journal;
-        artwork_batch_plan plan(journal, make_artwork_native_identity_reader());
+        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader());
         check(plan.protect_physical(p(media).c_str()), "Cannot protect original physical fixture");
         check(!plan.protect_physical(p(alias).c_str()), "Physical native alias was accepted twice");
         bool denied = false;
@@ -116,7 +117,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     }
     const auto reject_plan = [&](auto setup) {
         artwork_journal journal;
-        artwork_batch_plan plan(journal, make_artwork_native_identity_reader());
+        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader());
         int writers = 0;
         auto action = [&] { ++writers; writer(media, "unexpected mutation"); return true; };
         setup(plan, action);
@@ -139,6 +140,99 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
         require(plan.stage(p(alias).c_str(), {}, "A", true, 1, action) == admission::rejected,
                 "Distinct existing sidecar alias was silently deduplicated");
     });
+    phase = "prospective-parent-evidence";
+    auto destination = make_artwork_native_destination_reader();
+    const auto future_unicode = directory / std::filesystem::path(L"C\u00dcVER.jpg");
+    const auto future_lower = directory / std::filesystem::path(L"c\u00fcver.JPG");
+    const auto deep = directory / "new-dir" / "deep" / "cover.jpg";
+    check(destination(p(missing).c_str()) == destination(p(junction / missing.filename()).c_str()),
+          "Absent junction aliases have different prospective identities");
+    check(destination(p(future_unicode).c_str()) == destination(p(future_lower).c_str()),
+          "Absent Unicode case aliases have different prospective identities");
+    check(destination(p(deep).c_str()) == destination(p(junction / "NEW-DIR" / "DEEP" / "COVER.JPG").c_str()),
+          "Missing directory chain lost prospective alias identity");
+    check(destination(p(missing).c_str()) != destination(p(future_unicode).c_str()),
+          "Distinct prospective filenames collapsed");
+    destination = {}; // evidence tokens are local to their provider/plan
+    phase = "prospective-alias-denial";
+    for (const auto& pair : {std::make_pair(missing, junction / missing.filename()),
+                            std::make_pair(future_unicode, future_lower),
+                            std::make_pair(deep, junction / "NEW-DIR" / "DEEP" / "COVER.JPG")}) {
+        reject_plan([&](auto& plan, auto action) {
+            require(plan.stage(p(pair.first).c_str(), {}, "A", true, 0, action) == admission::added,
+                    "Cannot stage prospective artwork");
+            require(plan.stage(p(pair.second).c_str(), {}, "A", true, 1, action) == admission::rejected,
+                    "Prospective destination alias admitted twice");
+        });
+    }
+    phase = "missing-media-denial";
+    {
+        artwork_journal journal;
+        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader());
+        check(!plan.protect_physical(p(missing).c_str()), "Prospective identity authorized nonexistent media");
+    }
+    phase = "parent-created-before-dispatch";
+    reject_plan([&](auto& plan, auto action) {
+        require(plan.stage(p(deep).c_str(), {}, "A", true, 0, action) == admission::added, "Cannot stage missing directory chain");
+        require(std::filesystem::create_directory(directory / "new-dir"), "Cannot create external parent fixture");
+    });
+    std::filesystem::remove(directory / "new-dir");
+    phase = "parent-replaced-before-dispatch";
+    const auto parent = root / "parent";
+    std::filesystem::create_directory(parent);
+    reject_plan([&](auto& plan, auto action) {
+        require(plan.stage(p(parent / "cover.jpg").c_str(), {}, "A", true, 0, action) == admission::added, "Cannot stage original parent");
+        std::filesystem::rename(parent, root / "old-parent");
+        require(std::filesystem::create_directory(parent), "Cannot replace external parent fixture");
+    });
+    phase = "junction-retargeted-before-dispatch";
+    reject_plan([&](auto& plan, auto action) {
+        require(plan.stage(p(junction / missing.filename()).c_str(), {}, "A", true, 0, action) == admission::added, "Cannot stage original junction parent");
+        require(RemoveDirectoryW(junction.c_str()) != 0, "Cannot remove original junction entry");
+        create_junction(junction, parent);
+    });
+    require(RemoveDirectoryW(junction.c_str()) != 0, "Cannot restore original junction entry");
+    create_junction(junction, directory);
+    phase = "dangling-parent-denial";
+    const auto dangling = root / "dangling", dangling_target = root / "dangling-target";
+    std::filesystem::create_directory(dangling_target);
+    create_junction(dangling, dangling_target);
+    std::filesystem::remove(dangling_target);
+    reject_plan([&](auto& plan, auto action) {
+        bool denied = false;
+        try { plan.stage(p(dangling / "cover.jpg").c_str(), {}, "A", true, 0, action); }
+        catch (const artwork_identity_error&) { denied = true; }
+        require(denied, "Dangling junction was guessed as an ordinary future directory");
+    });
+    require(RemoveDirectoryW(dangling.c_str()) != 0, "Cannot remove dangling synthetic junction");
+    phase = "non-directory-parent-denial";
+    reject_plan([&](auto& plan, auto action) {
+        bool denied = false;
+        try { plan.stage(p(media / "cover.jpg").c_str(), {}, "A", true, 0, action); }
+        catch (const artwork_identity_error&) { denied = true; }
+        require(denied, "Regular file was accepted as an artwork parent directory");
+    });
+    phase = "positive-prospective-writers";
+    {
+        artwork_journal journal;
+        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader());
+        int writers = 0;
+        const auto second = directory / "second-new.jpg";
+        for (const auto& target : {deep, second}) {
+            check(plan.stage(p(target).c_str(), {}, "A", true, 0, [&, target] {
+                ++writers;
+                std::filesystem::create_directories(target.parent_path());
+                writer(target, "prospective artwork"); return true;
+            }) == admission::added, "Distinct prospective target was rejected");
+        }
+        check(plan.stage(p(deep).c_str(), {}, "A", true, 1, [] {return true;}) == admission::duplicate,
+              "Exact prospective path did not deduplicate");
+        std::vector<std::size_t> refresh;
+        plan.execute([] {}, [&](std::size_t index) {refresh.push_back(index);});
+        check(writers == 2 && refresh == std::vector<std::size_t>{0,1,0} &&
+              read(deep) == "prospective artwork" && read(second) == "prospective artwork",
+              "Distinct prospective targets did not reach the original writer exactly once");
+    }
     phase = "creation-before-dispatch";
     reject_plan([&](auto& plan, auto action) {
         require(plan.stage(p(missing).c_str(), {}, "A", true, 0, action) == admission::added, "Cannot stage absent destination");
@@ -191,7 +285,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     phase = "positive-existing-writer";
     {
         artwork_journal journal;
-        artwork_batch_plan plan(journal, make_artwork_native_identity_reader());
+        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader());
         int writers = 0; std::vector<std::size_t> refresh;
         auto action = [&] { ++writers; writer(positive, "verified artwork"); return true; };
         check(plan.stage(p(positive).c_str(), {}, "A", true, 0, action) == admission::added, "Positive native plan not admitted");
@@ -203,7 +297,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     phase = "positive-new-writer";
     {
         artwork_journal journal;
-        artwork_batch_plan plan(journal, make_artwork_native_identity_reader());
+        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader());
         check(plan.protect_physical(p(media).c_str()), "Cannot protect unchanged physical fixture");
         check(plan.stage(p(missing).c_str(), {}, "A", true, 0, [&] { writer(missing, "new artwork"); return true; }) == admission::added,
               "Absent native destination not admitted");

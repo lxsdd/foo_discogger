@@ -312,6 +312,54 @@ void artwork_native_plan_cases() {
 }
 
 
+void artwork_destination_plan_cases() {
+    using namespace discogger_write_safety;
+    using admission = artwork_plan_admission;
+    for (int mode=0;mode<8;++mode) {
+        std::map<std::string,std::string> ids={{"C:/cover.jpg","parent:leaf"},{"C:/alias.jpg","parent:leaf"}};
+        bool failed_lookup=false;
+        artwork_journal journal;
+        int writers=0,refreshes=0;
+        artwork_batch_plan plan(journal,[](const char* path) {return std::string(path)=="C:/media.bin" ? std::string("existing-media") : std::string();},
+            [&](const char* path) {
+                if(failed_lookup) throw artwork_identity_error("destination lookup failed");
+                return ids.at(path);
+            });
+        auto action=[&](){++writers;return true;};
+        bool denied=false;
+        try {
+            if(mode==7) {
+                assert(plan.protect_physical("C:/media.bin"));
+                failed_lookup=true; // embedded slots must not query sidecar parents
+                assert(plan.stage("C:/media.bin","front","A",true,0,action)==admission::added);
+            } else {
+                if(mode==2) ids["C:/cover.jpg"]="";
+                assert(plan.stage("C:/cover.jpg","","A",true,0,action)==admission::added);
+                if(mode==0) assert(plan.stage("C:/alias.jpg","","A",true,1,action)==admission::rejected);
+                if(mode==1) ids["C:/cover.jpg"]="replacement-parent:leaf";
+                if(mode==3) failed_lookup=true;
+                if(mode==4) assert(plan.stage("C:/cover.jpg","","A",true,1,action)==admission::duplicate);
+                if(mode==5) {
+                    ids["C:/alias.jpg"]="parent:other-leaf";
+                    assert(plan.stage("C:/alias.jpg","","A",true,1,action)==admission::added);
+                }
+                if(mode==6) {
+                    ids["C:/cover.jpg"]="replacement-parent:leaf";
+                    bool rejected=false;
+                    try {plan.stage("C:/cover.jpg","","A",true,1,action);}
+                    catch(const artwork_identity_error&){rejected=true;}
+                    assert(rejected&&plan.phase()==artwork_plan_phase::rejected);
+                }
+            }
+            plan.execute([](){},[&](std::size_t){++refreshes;});
+        } catch(const std::exception&) {denied=true;}
+        const bool valid=mode==4||mode==5||mode==7;
+        assert(denied!=valid);
+        if(!valid) assert(writers==0&&refreshes==0&&journal.plan_dispatched()==0);
+        else assert(writers==(mode==5?2:1)&&refreshes==(mode==7?1:2));
+    }
+}
+
 void artwork_identity_lifetime_case() {
     using namespace discogger_write_safety;
     bool released=false;
@@ -325,6 +373,8 @@ void artwork_identity_lifetime_case() {
     artwork_journal journal;
     artwork_batch_plan plan(journal,[owned](const char*) {
         assert(!owned->flag); return std::string("file-object");
+    },[owned](const char*) {
+        assert(!owned->flag); return std::string("destination-object");
     });
     owned.reset();
     int writers=0;
@@ -337,6 +387,7 @@ void artwork_identity_lifetime_case() {
 }
 
 int main() {
+    artwork_destination_plan_cases();
     artwork_identity_lifetime_case();
     artwork_native_plan_cases();
     artwork_batch_plan_cases();

@@ -3810,3 +3810,15 @@ assert "GetEnvironmentVariableW(L\"RUNNER_TEMP\"" in (root / "tests/artwork_iden
 
 identity_plan_source = (root / "discogger_artwork_noop.h").read_text(encoding="utf-8-sig")
 assert identity_plan_source.index("if (identity_(snapshot.first.c_str()) != snapshot.second)") < identity_plan_source.index("identity_ = {};") < identity_plan_source.index("for (auto& op : operations_)")
+
+# Prospective sidecar resolution uses OS directory identity and ordinal UTF-16
+# names; runtime proof is shared by native MSVC and the original foobar hosts.
+assert artwork_tasks.count('discogger_write_safety::make_artwork_native_destination_reader()') == 2
+assert 'CompareStringOrdinal' in identity_header and 'FILE_FLAG_OPEN_REPARSE_POINT' in identity_header
+assert 'destination_snapshots_' in identity_plan_source
+assert identity_plan_source.index('destination_identity_(snapshot.first.c_str()) != snapshot.second') < identity_plan_source.index('destination_identity_ = {};') < identity_plan_source.index('for (auto& op : operations_)')
+for phase in ('prospective-alias-denial', 'parent-created-before-dispatch', 'parent-replaced-before-dispatch',
+              'junction-retargeted-before-dispatch', 'dangling-parent-denial', 'non-directory-parent-denial',
+              'positive-prospective-writers'):
+    assert phase in identity_fixture
+print('PASS: prospective sidecar parent identities in both original workers and shared native regression fixture.')

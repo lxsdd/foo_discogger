@@ -164,8 +164,10 @@ class artwork_batch_plan {
     std::map<std::pair<std::string, std::string>, std::size_t> destinations_;
     std::vector<operation> operations_;
     std::function<std::string(const char*)> identity_;
+    std::function<std::string(const char*)> destination_identity_;
     std::map<std::string, std::string> physical_identities_, sidecar_identities_;
     std::map<std::string, std::string> identity_snapshots_;
+    std::map<std::string, std::string> destination_snapshots_, destination_aliases_;
     artwork_plan_phase phase_ = artwork_plan_phase::building;
     std::string capture_identity(const char* path) {
         if (!identity_) return {};
@@ -182,8 +184,10 @@ class artwork_batch_plan {
     }
 public:
     explicit artwork_batch_plan(artwork_journal& journal,
-        std::function<std::string(const char*)> identity = {})
-        : journal_(journal), identity_(std::move(identity)) {}
+        std::function<std::string(const char*)> identity = {},
+        std::function<std::string(const char*)> destination_identity = {})
+        : journal_(journal), identity_(std::move(identity)),
+          destination_identity_(std::move(destination_identity)) {}
     artwork_batch_plan(const artwork_batch_plan&) = delete;
     artwork_batch_plan& operator=(const artwork_batch_plan&) = delete;
     bool protect_physical(const char* path) {
@@ -209,6 +213,15 @@ public:
         if (key.empty() || !source || !*source || !action) return reject();
         const bool media = physical_.find(key) != physical_.end();
         if ((slot.empty() && media) || (!slot.empty() && !media)) return reject();
+        if (slot.empty() && destination_identity_) {
+            const auto id = destination_identity_(path);
+            if (id.empty()) throw artwork_identity_error("Cannot resolve artwork destination; no writer authorized.");
+            const auto snapshot = destination_snapshots_.emplace(path, id);
+            if (!snapshot.second && snapshot.first->second != id)
+                throw artwork_identity_error("Artwork destination changed while planning; no writer authorized.");
+            const auto alias = destination_aliases_.emplace(id, key);
+            if (!alias.second && alias.first->second != key) return reject();
+        }
         if (identity_) {
             const auto id = capture_identity(path);
             const auto physical = physical_identities_.find(id);
@@ -254,12 +267,18 @@ public:
                 if (identity_(snapshot.first.c_str()) != snapshot.second)
                     throw artwork_identity_error("Artwork file identity changed after planning. No artwork writer started.");
             }
+            if (destination_identity_) for (const auto& snapshot : destination_snapshots_) {
+                check_abort();
+                if (destination_identity_(snapshot.first.c_str()) != snapshot.second)
+                    throw artwork_identity_error("Artwork destination or parent changed after planning. No artwork writer started.");
+            }
             // The provider owns metadata handles that reserve file IDs during
             // preflight. Release it ONLY after every snapshot passed, but BEFORE
             // SDK replacement: a delete-pending destination can otherwise make
             // SDK file replacement fail with access denied.
             // No identity query is permitted once this plan starts dispatching.
             identity_ = {};
+            destination_identity_ = {};
             for (auto& op : operations_) {
                 check_abort();
                 journal_.note_plan_dispatched();
