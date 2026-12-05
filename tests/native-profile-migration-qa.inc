@@ -158,7 +158,10 @@ void run_native_profile_migration_qa() {
         {
             service_ptr_t<file> stream;
             abort_callback_impl abort;
-            const auto path = binary_path.u8string();
+            // SDK paths use char UTF-8 bytes, not C++20 char8_t pointers.
+            const auto units = binary_path.u8string();
+            const std::string utf8path(units.begin(), units.end());
+            const std::string path = "file://" + utf8path;
             foobar2000_io::filesystem::g_open(stream, path.c_str(), foobar2000_io::filesystem::open_mode_write_new, abort);
             stream_writer_formatter<false> writer(*stream.get_ptr(), abort);
             writer << custom;

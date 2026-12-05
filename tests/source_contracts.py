@@ -4033,3 +4033,8 @@ assert 'expected.exists ? MOVEFILE_REPLACE_EXISTING : 0' in export_stage
 assert 'json_dump_callback' in mapping_ui and 'import_json_rows(staged, roundtrip)' in mapping_ui
 assert 'DISCOGGER_NATIVE_TAG_MAPPING_EXPORT_QA=PASS' in (root / 'tests/native-profile-migration-qa.inc').read_text(encoding='utf-8-sig')
 print('PASS: user-selected mapping backup is never truncated before validated sibling publication.')
+
+# SDK legacy fixture passes UTF-8 char bytes in C++20 as well as C++17.
+assert 'const auto units = binary_path.u8string();' in native_profile_qa
+assert 'const std::string utf8path(units.begin(), units.end());' in native_profile_qa
+assert 'const std::string path = "file://" + utf8path;' in native_profile_qa
