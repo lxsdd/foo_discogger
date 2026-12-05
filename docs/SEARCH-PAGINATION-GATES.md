@@ -281,3 +281,20 @@ hide a conflicting artist. The original source tags, candidate rows, search
 budget and review-only status remain untouched. Portable and original native
 regressions exercise recognized and unrecognized labels, conflicting years,
 wrong credits, title-only and delimiter-containing titles. Exact CI is separate.
+
+## Literal version words and display-credit boundary
+
+Separate complete release-title comparison from the first raw display-credit
+boundary before interpreting version descriptors. A provider title such as
+Artist - Song Remix must not lose Song Remix as though it were a named remix
+of Artist. Compare the literal title tail with the same version policy as a
+standalone title; a plausible tail with conflicting credit or missing requested
+version cannot be rescued by a different parse. Complete literal dash titles
+remain valid, and uncredited recognized dash suffixes remain review hints.
+An ambiguous matching artist prefix with a nonmatching title tail conservatively
+continues discovery rather than using the prefix as a release title. Preserve
+collaboration primary-credit rules, bounded query budget, original preview and
+review-only status. Portable and original native tests cover literal Remix,
+Remaster, Remastered titles, stacked explicit labels, three dash styles,
+conflicting versions/credits and standalone title forms. No identity or write
+authorization is inferred.

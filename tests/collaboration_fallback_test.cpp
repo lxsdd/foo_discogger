@@ -533,6 +533,26 @@ int main() {
     assert(sufficient_original_release_title("Other", "Song - Part Two", "Song - Part Two"));
     assert(!sufficient_original_release_title("Other", "Song - Part Two", "Wrong - Song - Part Two"));
     assert(!sufficient_original_release_title("Artist", "Song (Remastered 2026)", "Artist - Song [Remastered 2025]"));
+    // Provider display credits must be split before removing suffixes:
+    // a literal title ending in Remix/Remaster is not the artist's mix.
+    for (const std::string literal : {"Song Remix", "Song Remaster", "Remastered Song"}) {
+        for (const std::string sep : {" - ", " – ", " — "}) {
+            assert(plausible_release_title(literal, "Artist" + sep + literal));
+            assert(sufficient_original_release_title("Artist", literal, "Artist" + sep + literal));
+            assert(!sufficient_original_release_title("Other", literal, "Artist" + sep + literal));
+            assert(!sufficient_original_release_title("Artist", "Artist", "Artist" + sep + literal));
+            assert(sufficient_original_release_title("Artist", literal + " (Club Mix)",
+                "Artist" + sep + literal + " [Club Mix]"));
+            assert(!sufficient_original_release_title("Artist", literal + " (Club Mix)",
+                "Artist" + sep + literal));
+            assert(!sufficient_original_release_title("Artist", literal + " (Club Mix)",
+                "Artist" + sep + literal + " [Radio Edit]"));
+        }
+    }
+    assert(sufficient_original_release_title("Producer feat. Guest", "Song Remix", "Producer - Song Remix"));
+    assert(!sufficient_original_release_title("Producer feat. Guest", "Song Remix", "Guest - Song Remix"));
+    assert(sufficient_original_release_title("Other", "Song (John Remix)", "Song - John Remix"));
+    assert(sufficient_original_release_title("Artist", "Artist - Part Two", "Artist - Part Two"));
     const auto exact_version_plan = build_fallback_plan("Artist", "Song (Extended Mix)", "");
     assert(exact_version_plan.size() == 3 && exact_version_plan[0].release_title_filter == "Song (Extended Mix)");
     assert(exact_version_plan[1].release_title_filter == "Song" && exact_version_plan[2].q == "Song");

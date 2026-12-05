@@ -503,11 +503,11 @@ assert "without_terminal_mix_suffix" in plan
 assert "build_fallback_plan(" in plan
 assert "unicode-folded title discovery (review required)" in plan
 assert "plausible_original_release_title(" in plan
-confidence = plan.split("inline bool plausible_release_title(", 1)[1].split(
+confidence = plan.split("inline bool release_title_fields_match(", 1)[1].split(
     "// A title-only match", 1)[0]
 assert "requested_version != result_version" in confidence
-assert "candidate == needle" in confidence
-assert "candidate_tail == needle" in confidence
+assert "if (candidate != needle) return false;" in confidence
+assert "release_title_fields_match(requested, display.title, false)" in confidence
 assert "separator_at == std::string_view::npos || at < separator_at" in confidence
 assert "haystack.find(needle)" not in confidence
 
@@ -3942,8 +3942,11 @@ for expected in ('check(125, 180, 120, 180, 0, 0, MATCH_SUCCESS)',
 print('PASS: per-track positive duration evidence and five-second ceiling before automatic mapping approval.')
 
 # Plausibility and concrete-version sufficiency are deliberately distinct.
-assert 'requested.empty() || requested == explicit_release_version(result)' in plan
-assert 'if (!plausible_original_release_title(artist, title, result)) return false;' in plan
+assert 'requested_version == result_version' in plan
+assert 'return original_release_title_match(artist, title, result, true);' in plan
+assert 'const auto display = split_release_display_credit(result);' in plan
+assert 'release_title_fields_match(title, display.title, require_version)' in plan
+assert 'if (matching_credit) return false;' in plan
 assert 'if (explicit_release_version(title).empty() &&' in plan
 assert 'if (sufficient_original_release_title(artist, title, title_of(child))) return true;' in plan
 assert 'discogger_search::plausible_original_release_title(' not in amt_search

@@ -278,85 +278,85 @@ inline std::string fold_title_words(std::string_view text) {
     if (!out.empty() && out.back() == ' ') out.pop_back();
     return out;
 }
-inline bool plausible_release_title(std::string_view requested, std::string_view result) {
-    // Only suppress bounded discovery for a complete title, optionally
-    // preceded by a Discogs artist credit. A title occurring inside a
-    // different title ("Only You & Me", "I Love Only You") is NOT evidence.
-    const std::string requested_clean = trim_copy(requested);
-    const std::string result_clean = trim_copy(result);
-    const std::string requested_base = without_terminal_mix_suffix(requested_clean);
-    const std::string result_base = without_terminal_mix_suffix(result_clean);
-    const std::string needle = fold_title_words(requested_base);
+// Compare complete release title fields independently of a display credit.
+// The same version rule must be applied to the very title that matched,
+// not to the full provider display string (which may contain artist text).
+inline std::string explicit_release_version(std::string_view title) {
+    const auto clean = trim_copy(title);
+    const auto base = without_terminal_mix_suffix(clean);
+    return fold_title_words(std::string_view(clean).substr(base.size()));
+}
+inline bool release_title_fields_match(std::string_view requested,
+        std::string_view result, bool require_version) {
+    const auto needle = fold_title_words(without_terminal_mix_suffix(requested));
     if (needle.size() < 3) return false;
-
-    // Two explicitly named but different edits/remixes must not prevent a
-    // later search for the requested edition. A bare master/title can still
-    // be a useful original hit; identity always remains REVIEW_REQUIRED.
-    const std::string requested_version = fold_title_words(
-        std::string_view(requested_clean).substr(requested_base.size()));
-    const std::string result_version = fold_title_words(
-        std::string_view(result_clean).substr(result_base.size()));
+    const auto candidate = fold_title_words(without_terminal_mix_suffix(result));
+    if (candidate != needle) return false;
+    const auto requested_version = explicit_release_version(requested);
+    const auto result_version = explicit_release_version(result);
     if (!requested_version.empty() && !result_version.empty() &&
         requested_version != result_version) return false;
-
-    const std::string candidate = fold_title_words(result_base);
-    if (candidate == needle) return true;
-    // The FIRST artist/title delimiter must introduce the entire requested
-    // title. Do not match a later nested delimiter in a different title.
-    std::size_t separator_at = std::string_view::npos;
-    std::size_t separator_size = 0;
+    return !require_version || requested_version.empty() ||
+        requested_version == result_version;
+}
+struct release_display_credit {
+    std::string_view artist;
+    std::string_view title;
+};
+inline release_display_credit split_release_display_credit(std::string_view result) {
+    // Split the ORIGINAL display string before stripping version labels.
+    // Only the first delimiter is a candidate credit boundary; never match
+    // an arbitrary later substring in an unrelated release title.
+    std::size_t separator_at = std::string_view::npos, separator_size = 0;
     for (const auto separator : {std::string_view(" - "),
                                  std::string_view(" – "),
                                  std::string_view(" — ")}) {
-        const auto at = result_base.find(separator);
-        if (at != std::string::npos &&
+        const auto at = result.find(separator);
+        if (at != std::string_view::npos &&
             (separator_at == std::string_view::npos || at < separator_at)) {
             separator_at = at;
             separator_size = separator.size();
         }
     }
-    if (separator_at == std::string_view::npos) return false;
-    const std::string candidate_tail = fold_title_words(
-        std::string_view(result_base).substr(separator_at + separator_size));
-    return candidate_tail == needle;
+    if (separator_at == std::string_view::npos || !separator_at)
+        return {{}, {}};
+    return {result.substr(0, separator_at), result.substr(separator_at + separator_size)};
 }
-// A title-only match under a *different explicitly credited artist* is not
-// sufficient evidence to suppress bounded discovery. Keep the original
-// preview, but continue review-only fallback when the result has a clear
-// "Artist - Release" prefix that conflicts with the requested artist.
-// Titles without a parseable credit remain plausible, not auto-approved.
+inline bool plausible_release_title(std::string_view requested, std::string_view result) {
+    if (release_title_fields_match(requested, result, false)) return true;
+    const auto display = split_release_display_credit(result);
+    return !display.artist.empty() && release_title_fields_match(requested, display.title, false);
+}
+// A title-only match under a different explicit credit is insufficient.
+// Preserve a genuine complete title containing a dash; otherwise consider
+// a matching title tail before interpreting the whole string as a suffix.
+// All interpretations are discovery-only, never release identity evidence.
+inline bool original_release_title_match(std::string_view artist,
+        std::string_view title, std::string_view result, bool require_version) {
+    const auto display = split_release_display_credit(result);
+    if (display.artist.empty() || fold_title_words(title) == fold_title_words(result))
+        return release_title_fields_match(title, result, require_version);
+    const auto credited = fold_title_words(display.artist);
+    const auto requested = fold_title_words(artist);
+    const auto indexed_primary = release_discovery_artist(artist);
+    const bool matching_credit = !credited.empty() && !requested.empty() &&
+        (credited == requested ||
+         (!indexed_primary.empty() && indexed_primary != trim_copy(artist) &&
+          credited == fold_title_words(indexed_primary)));
+    // A plausible tail owns the interpretation, even when it lacks the
+    // requested explicit version. Do not retry a different parse to bypass
+    // either a conflicting artist or missing version evidence.
+    if (release_title_fields_match(title, display.title, false))
+        return (matching_credit || credited.empty() || requested.empty()) &&
+            release_title_fields_match(title, display.title, require_version);
+    // If the prefix is the requested artist, do not strip the entire real
+    // title (e.g. "Artist - Song Remix") into that artist's name.
+    if (matching_credit) return false;
+    return release_title_fields_match(title, result, require_version);
+}
 inline bool plausible_original_release_title(
     std::string_view artist, std::string_view title, std::string_view result) {
-    if (!plausible_release_title(title, result)) return false;
-    const auto requested_base = without_terminal_mix_suffix(title);
-    const auto result_base = without_terminal_mix_suffix(result);
-    // Compare the entire normalized title before interpreting a delimiter
-    // as an artist prefix. A prefix equal to the requested title is not
-    // enough: "Song - Song" still has an explicit potentially wrong credit.
-    if (fold_title_words(requested_base) == fold_title_words(result_base))
-        return true;
-    std::size_t separator_at = std::string_view::npos;
-    for (const auto separator : {std::string_view(" - "),
-                                 std::string_view(" – "),
-                                 std::string_view(" — ")}) {
-        const auto at = result_base.find(separator);
-        if (at != std::string_view::npos &&
-            (separator_at == std::string_view::npos || at < separator_at))
-            separator_at = at;
-    }
-    if (separator_at == std::string_view::npos) return true;
-    const auto prefix = trim_copy(std::string_view(result_base).substr(0, separator_at));
-    const auto credited = fold_title_words(prefix);
-    const auto requested = fold_title_words(artist);
-    if (credited.empty() || requested.empty() || credited == requested)
-        return true;
-    // Discogs may index an explicit x/×/vs or featuring collaboration under
-    // its first participant. This suppresses only redundant optional HTTP
-    // requests for a plausible ORIGINAL hit, never approves a release.
-    // Do not split an ampersand-only duo or accept a guest-only credit.
-    const auto indexed_primary = release_discovery_artist(artist);
-    return !indexed_primary.empty() && indexed_primary != trim_copy(artist) &&
-        credited == fold_title_words(indexed_primary);
+    return original_release_title_match(artist, title, result, false);
 }
 
 template <typename Children, typename ChildTitle>
@@ -393,16 +393,9 @@ inline bool plausible_release_group_title(
 // optional search for an explicitly named mix unless the concrete release
 // itself carries that version. A master is not a particular edition.
 // Retain legacy title plausibility for unqualified queries.
-inline std::string explicit_release_version(std::string_view title) {
-    const auto clean = trim_copy(title);
-    const auto base = without_terminal_mix_suffix(clean);
-    return fold_title_words(std::string_view(clean).substr(base.size()));
-}
 inline bool sufficient_original_release_title(std::string_view artist,
         std::string_view title, std::string_view result) {
-    if (!plausible_original_release_title(artist, title, result)) return false;
-    const auto requested = explicit_release_version(title);
-    return requested.empty() || requested == explicit_release_version(result);
+    return original_release_title_match(artist, title, result, true);
 }
 template <typename Children, typename ChildTitle>
 inline bool sufficient_original_release_group_title(std::string_view artist,
