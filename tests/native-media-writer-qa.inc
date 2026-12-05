@@ -970,6 +970,59 @@ void run_disposable_sidecar_artwork_qa() {
             cache.find(source_a)->second.get_count()==0&&discogger_native_identity_qa::read(first_prepared)==replacement&&
             std::filesystem::last_write_time(first_prepared)==time,"Protected existing image fetched or wrote during preparation");
     }
+    qa_sidecar_artwork_stage = "partial-write-review";
+    {
+        using admission = discogger_write_safety::artwork_plan_admission;
+        using op_state = discogger_write_safety::artwork_operation_state;
+        const auto a = folder / "recovery-first.jpg", b = folder / "recovery-second.jpg",
+                   c = folder / "recovery-third.jpg";
+        const auto pa=path_for(a), pb=path_for(b), pc=path_for(c);
+        discogger_write_safety::artwork_recovery_review review;
+        discogger_write_safety::artwork_journal failed_journal;
+        {
+            discogger_write_safety::artwork_batch_plan plan(failed_journal,discogger_write_safety::make_artwork_native_identity_reader(),discogger_write_safety::make_artwork_native_destination_reader(),discogger_write_safety::make_artwork_native_version_reader());
+            stage_artwork_sidecar(&plan,&failed_journal,pa,directory_path,source_a,true,0,prepared_cache,abort);
+            // Inject a late failure through the actual low-level SDK writer,
+            // after a genuine preceding commit, not a preparation failure.
+            if (plan.stage(pb.get_ptr(),{},source_b.get_ptr(),true,1,[&]() -> bool {
+                    MemoryBlock empty;
+                    g_discogs->write_image(empty,pb,abort,&failed_journal);
+                    throw std::runtime_error("Empty writer unexpectedly returned");
+                }) != admission::added)
+                throw std::runtime_error("Cannot stage injected late sidecar failure");
+            stage_artwork_sidecar(&plan,&failed_journal,pc,directory_path,source_b,true,2,prepared_cache,abort);
+            bool stopped=false;
+            try {plan.execute([&](){abort.check();},[](size_t){});} catch(const foo_discogs_exception&){stopped=true;}
+            if (!stopped || failed_journal.plan_dispatched()!=2 || failed_journal.entries().size()!=2 ||
+                failed_journal.entries()[0].state!=receipt_state::verified || failed_journal.entries()[1].state!=receipt_state::preflight ||
+                failed_journal.operations().size()!=3 || failed_journal.operations()[0].state!=op_state::action_returned ||
+                failed_journal.operations()[1].state!=op_state::dispatching || failed_journal.operations()[2].state!=op_state::prepared ||
+                discogger_native_identity_qa::read(a)!=replacement || std::filesystem::exists(b) || std::filesystem::exists(c))
+                throw std::runtime_error("Partial native sidecar result or plan ledger differs");
+            review.remember_failed(failed_journal);
+        }
+        const auto first_time=std::filesystem::last_write_time(a);
+        if (!review.pending() || review.approve_new_request([](const char*){return false;}) || !review.pending())
+            throw std::runtime_error("Declined partial-write review did not retain the latch");
+        if (!review.approve_new_request([&](const char* evidence){
+                const std::string report(evidence);
+                return report.find("recovery-second.jpg")!=std::string::npos &&
+                    report.find("recovery-third.jpg")!=std::string::npos &&
+                    report.find("synthetic-prepared") == std::string::npos;
+            }) || review.pending())
+            throw std::runtime_error("Explicit fresh-request review failed");
+        discogger_write_safety::artwork_journal fresh;
+        discogger_write_safety::artwork_batch_plan plan(fresh,discogger_write_safety::make_artwork_native_identity_reader(),discogger_write_safety::make_artwork_native_destination_reader(),discogger_write_safety::make_artwork_native_version_reader());
+        stage_artwork_sidecar(&plan,&fresh,pa,directory_path,source_a,true,0,prepared_cache,abort);
+        stage_artwork_sidecar(&plan,&fresh,pb,directory_path,source_b,true,1,prepared_cache,abort);
+        stage_artwork_sidecar(&plan,&fresh,pc,directory_path,source_b,true,2,prepared_cache,abort);
+        plan.execute([&](){abort.check();},[](size_t){});
+        if (fresh.entries().size()!=3 || fresh.entries()[0].state!=receipt_state::unchanged ||
+            fresh.entries()[1].state!=receipt_state::verified || fresh.entries()[2].state!=receipt_state::verified ||
+            std::filesystem::last_write_time(a)!=first_time || discogger_native_identity_qa::read(a)!=replacement ||
+            discogger_native_identity_qa::read(b)!=original || discogger_native_identity_qa::read(c)!=original)
+            throw std::runtime_error("Fresh sidecar plan did not preserve the already-correct file");
+    }
     qa_sidecar_artwork_stage = "native-identities";
     const auto identity_checks = discogger_native_identity_qa::run(folder / "native-artwork-identities",
         [&](const std::filesystem::path& path, const std::string& bytes) {
@@ -984,6 +1037,7 @@ void run_disposable_sidecar_artwork_qa() {
     out << "NOOP=PASS\nREPLACE=PASS\nEMPTY=DENIED\nRECEIPTS=PASS\nDESTINATION_CONFLICT=DENIED\nBATCH_PLAN_ZERO_WRITES=PASS\nBATCH_PLAN_NOOP=PASS\n";
     out << "NATIVE_IDENTITIES=PASS checks=" << identity_checks << "\n";
     out << "PREPARED_BATCH=PASS checks=" << prepared_checks << "\n";
+    out << "PARTIAL_REVIEW_FRESH_PLAN=PASS\n";
     out.flush();
     if (!out) throw std::runtime_error("Cannot flush sidecar artwork QA.");
 }

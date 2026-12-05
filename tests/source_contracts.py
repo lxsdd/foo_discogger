@@ -3871,3 +3871,16 @@ provider_release = identity_plan_source.split('void release_identity_providers()
 for provider in ('identity_', 'destination_identity_', 'version_'):
     assert provider+' = {};' in provider_release
 assert 'artwork_terminal_provider_lifetime_cases();' in (root / 'tests/artwork_noop_test.cpp').read_text(encoding='utf-8-sig')
+
+# Recovery review is a session-only UI gate for both native write routes.
+assert 'journal_.admit_operation(path, slot)' in identity_plan_source
+assert identity_plan_source.index('artwork_operation_state::dispatching', identity_plan_source.index('void execute(')) < identity_plan_source.index('const bool changed_or_identical = op.action()')
+assert 'if (!journal.plan_dispatched()) return;' in identity_plan_source
+assert 'if (!std::forward<Confirm>(confirm)(evidence)) return false;' in identity_plan_source
+assert artwork_tasks.count('artwork_review.remember_failed(m_artwork_journal)') == 4
+assert 'if (!m_to_path_only && m_write_lease && !approve_new_artwork_request(' in artwork_tasks
+assert artwork_tasks.index('if (!approve_new_artwork_request(p_wnd))') < artwork_tasks.index('m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags)')
+assert 'MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_APPLMODAL' in artwork_tasks
+assert 'PARTIAL_REVIEW_FRESH_PLAN=PASS' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+assert 'PARTIAL_REVIEW_FRESH_PLAN=PASS' in (root / 'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
+print('PASS: complete plan recovery ledger, explicit review and original native fresh-request regression.')

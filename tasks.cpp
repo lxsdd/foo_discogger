@@ -318,6 +318,23 @@ void generate_tags_task::on_error(HWND p_wnd) {
 	}
 }
 
+// Only called on the UI thread, while the physical-write lease excludes
+// another Discogger writer. Review is deliberately session-wide and does not
+// authorize replay or overwrite of a previous plan.
+static discogger_write_safety::artwork_recovery_review artwork_review;
+static bool approve_new_artwork_request(HWND owner) {
+    return artwork_review.approve_new_request([&](const char* evidence) {
+        pfc::string8 warning;
+        warning << "An earlier artwork request stopped after dispatch began. "
+                << "Inspect the affected files and review the current artwork selection before continuing. "
+                << "A new request is not a rollback or a resume of the old plan.\n"
+                << evidence << "\n\nHave you reviewed the earlier result, and do you want to start a NEW request?";
+        return uMessageBox(owner ? owner : core_api::get_main_window(), warning.get_ptr(),
+            "Discogger: review incomplete artwork request",
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_APPLMODAL) == IDYES;
+    });
+}
+
 void write_tags_task::start() {
 	threaded_process::g_run_modeless(
 		this,
@@ -415,6 +432,11 @@ void write_tags_task::on_success(HWND p_wnd) {
         bool bfile_match = selection.file_match;
 
 		if (!bskip_art && (bconf_art_save || bcustom_art_save)) {
+            if (!approve_new_artwork_request(p_wnd)) {
+                finfo->discard_pending_changes();
+                m_tag_writer->ResetMask();
+                return;
+            }
             const pfc::string8 release_id = m_tag_writer->GetRelease()->id;
             const metadb_handle_list physical_items = m_tag_writer->m_finfo_manager->items;
             const auto artwork_lease = m_write_lease;
@@ -509,7 +531,12 @@ const char* download_art_task::fatal_failure_context() const {
     } catch (...) { return warning; }
 }
 
+void download_art_task::on_error(HWND) {
+    artwork_review.remember_failed(m_artwork_journal);
+}
+
 void download_art_task::on_abort(HWND) {
+    artwork_review.remember_failed(m_artwork_journal);
     // The host reports cancellation without a fatal error. Sequential artwork
     // operations may already have committed; never imply an all-or-nothing abort.
     add_error("Artwork cancelled.", true);
@@ -518,6 +545,7 @@ void download_art_task::on_abort(HWND) {
 }
 
 void download_art_task::start() {
+    if (!approve_new_artwork_request(core_api::get_main_window())) return;
 	threaded_process::g_run_modeless(
 		this,
 		threaded_process::flag_show_abort |
@@ -679,6 +707,7 @@ download_art_paths_task::download_art_paths_task(CTrackMatchingDialog* m_dialog,
 }
 
 void download_art_paths_task::start() {
+    if (!m_to_path_only && m_write_lease && !approve_new_artwork_request(core_api::get_main_window())) return;
     // Record the live initiating window on the UI thread, before modeless IO.
     if (m_dialog && g_discogs && g_discogs->track_matching_dialog == m_dialog &&
         ::IsWindow(m_dialog->m_hWnd))
@@ -858,8 +887,13 @@ const char* download_art_paths_task::fatal_failure_context() const {
     } catch (...) { return warning; }
 }
 
+void download_art_paths_task::on_error(HWND) {
+    if (!m_to_path_only) artwork_review.remember_failed(m_artwork_journal);
+}
+
 void download_art_paths_task::on_abort(HWND) {
     if (m_to_path_only) return;
+    artwork_review.remember_failed(m_artwork_journal);
     add_error("Artwork cancelled.", true);
     add_error(fatal_failure_context(), true);
     display_errors();

@@ -521,7 +521,72 @@ void artwork_terminal_provider_lifetime_cases() {
     }
 }
 
+void artwork_recovery_review_cases() {
+    using namespace discogger_write_safety;
+    using state = artwork_operation_state;
+    using admission = artwork_plan_admission;
+    artwork_recovery_review review;
+    int confirmations = 0;
+    auto deny = [&](const char*) { ++confirmations; return false; };
+    assert(review.approve_new_request(deny) && confirmations == 0);
+    for (int mode = 0; mode < 6; ++mode) {
+        artwork_journal journal;
+        artwork_batch_plan plan(journal);
+        int writes = 0, prepares = 0;
+        assert(plan.stage("C:/first.jpg", "", "private-source-A", true, 0,
+            [&](){++writes;return true;}, [&](){++prepares;}) == admission::added);
+        assert(plan.stage("C:/first.jpg", "", "private-source-A", true, 4,
+            [&](){++writes;return true;}) == admission::duplicate);
+        assert(plan.stage("C:/second.jpg", "", "private-source-B", true, 1,
+            [&](){++writes;if(mode==1)throw std::runtime_error("dispatch failure");return false;},
+            [&](){++prepares;if(mode==0)throw std::runtime_error("prepare failure");}) == admission::added);
+        assert(plan.stage("C:/third.jpg", "", "private-source-C", true, 2,
+            [&](){++writes;return true;}) == admission::added);
+        assert(journal.operations().size() == 3 && journal.operations()[2].state == state::planned);
+        bool failed = false;
+        int refreshes = 0;
+        try {
+            plan.execute([&](){if(mode==2 && writes==1)throw std::runtime_error("cancelled");},
+                [&](std::size_t){++refreshes;if(mode==3)throw std::runtime_error("refresh failure");});
+        } catch (const std::runtime_error&) { failed=true; }
+        assert(failed == (mode<4));
+        const auto& ops = journal.operations();
+        if (mode==0) assert(writes==0 && prepares==2 && ops[0].state==state::prepared &&
+                            ops[1].state==state::preparing && ops[2].state==state::planned);
+        if (mode==1) assert(writes==2 && ops[0].state==state::action_returned &&
+                            ops[1].state==state::dispatching && ops[2].state==state::prepared);
+        if (mode==2 || mode==3) assert(writes==1 && ops[0].state==state::action_returned &&
+                                      ops[1].state==state::prepared && ops[2].state==state::prepared);
+        if (mode>=4) assert(writes==3 && ops[0].state==state::action_returned &&
+                            ops[1].state==state::skipped && ops[2].state==state::action_returned);
+        if (!failed) continue;
+        review.remember_failed(journal);
+        if (mode==0) { assert(!review.pending());continue; }
+        assert(review.pending());
+        assert(!review.approve_new_request(deny) && review.pending());
+        bool seen = false;
+        assert(!review.approve_new_request([&](const char* message) -> bool {
+            const std::string report(message);
+            seen = report.find("C:/first.jpg") != std::string::npos &&
+                   report.find("C:/third.jpg") != std::string::npos &&
+                   report.find("private-source") == std::string::npos &&
+                   report.find("not dispatched") != std::string::npos;
+            throw std::runtime_error("dialog failure");
+        }) && seen && review.pending());
+        // A no-dispatch failure cannot clear an earlier incomplete-write review.
+        artwork_journal empty;
+        review.remember_failed(empty);
+        assert(review.pending());
+        assert(review.approve_new_request([](const char*){return true;}) && !review.pending());
+        bool replay=false;
+        try {plan.execute([](){},[](std::size_t){});} catch(const std::logic_error&){replay=true;}
+        assert(replay);
+    }
+    assert(confirmations==3);
+}
+
 int main() {
+    artwork_recovery_review_cases();
     artwork_terminal_provider_lifetime_cases();
     artwork_preparation_cases();
     artwork_version_plan_cases();

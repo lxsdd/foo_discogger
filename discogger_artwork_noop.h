@@ -76,7 +76,17 @@ inline std::string artwork_path_key(const char* path) {
     for (auto& ch : key) if (ch == '/') ch = '\\';
     return key;
 }
+// The complete admitted plan remains inspectable after its actions are destroyed.
+// Action completion is NOT a physical write attestation; writer receipts remain
+// separate. The state is changed before dispatch, so a thrown writer or a
+// failed UI refresh cannot silently make a destination look unattempted.
+enum class artwork_operation_state { planned, preparing, prepared, dispatching, action_returned, skipped };
+struct artwork_operation_receipt {
+    std::string target, slot;
+    artwork_operation_state state = artwork_operation_state::planned;
+};
 class artwork_journal {
+    std::vector<artwork_operation_receipt> operations_;
     std::vector<artwork_receipt> entries_;
     std::map<std::string,std::string> sidecar_claims_;
     std::size_t plan_size_ = 0, plan_dispatched_ = 0;
@@ -103,6 +113,13 @@ public:
         begin("sidecar", target).state = artwork_receipt_state::skipped_existing;
     }
     const std::vector<artwork_receipt>& entries() const noexcept { return entries_; }
+    void admit_operation(const char* target, const std::string& slot) {
+        operations_.push_back({target, slot, artwork_operation_state::planned});
+    }
+    void operation_state(std::size_t index, artwork_operation_state state) noexcept {
+        operations_[index].state = state;
+    }
+    const std::vector<artwork_operation_receipt>& operations() const noexcept { return operations_; }
     void note_plan_size(std::size_t size) noexcept { plan_size_ = size; }
     void note_plan_sealed() noexcept { plan_sealed_ = true; }
     void note_plan_dispatched() noexcept { ++plan_dispatched_; }
@@ -272,6 +289,7 @@ public:
         // If allocation throws, invalidate the whole plan before propagating.
         operations_.push_back({source, overwrite, {refresh_index}, std::move(action), std::move(prepare)});
         destinations_.emplace(destination, operations_.size()-1);
+        journal_.admit_operation(path, slot);
         journal_.note_plan_size(operations_.size());
         return artwork_plan_admission::added;
         } catch (...) { reject(); throw; }
@@ -288,10 +306,15 @@ public:
             // or any writer. A failed/aborted preparation never becomes a
             // partially dispatched batch; duplicates prepare only once.
             bool prepared_any = false;
-            for (auto& op : operations_) if (op.prepare) {
-                check_abort();
-                op.prepare();
-                prepared_any = true;
+            std::size_t index = 0;
+            for (auto& op : operations_) {
+                if (op.prepare) {
+                    check_abort();
+                    journal_.operation_state(index, artwork_operation_state::preparing);
+                    op.prepare();
+                    prepared_any = true;
+                }
+                journal_.operation_state(index++, artwork_operation_state::prepared);
             }
             if (prepared_any) check_abort();
             // Validate every captured path/alias before dispatching even the
@@ -318,10 +341,15 @@ public:
             // SDK file replacement fail with access denied.
             // No identity query is permitted once this plan starts dispatching.
             release_identity_providers();
+            index = 0;
             for (auto& op : operations_) {
                 check_abort();
+                journal_.operation_state(index, artwork_operation_state::dispatching);
                 journal_.note_plan_dispatched();
-                if (op.action()) for (const auto i : op.refresh_indices) refresh(i);
+                const bool changed_or_identical = op.action();
+                journal_.operation_state(index++, changed_or_identical
+                    ? artwork_operation_state::action_returned : artwork_operation_state::skipped);
+                if (changed_or_identical) for (const auto i : op.refresh_indices) refresh(i);
             }
             phase_ = artwork_plan_phase::finished;
         } catch (...) {
@@ -412,9 +440,64 @@ inline std::string artwork_failure_report(const artwork_journal& journal) {
               "; admitted=" + std::to_string(journal.plan_size()) +
               "; dispatched=" + std::to_string(journal.plan_dispatched()) +
               "; not dispatched=" + std::to_string(journal.plan_size()-journal.plan_dispatched()) + ".";
+    const auto& operations = journal.operations();
+    std::size_t listed = 0;
+    // Show the interrupted destination first, then undispatched work, then
+    // completed actions. The report never stores or prints image source URLs.
+    for (int pass = 0; pass < 3; ++pass) for (const auto& operation : operations) {
+        using phase = artwork_operation_state;
+        const bool interrupted = operation.state == phase::dispatching || operation.state == phase::preparing;
+        const bool waiting = operation.state == phase::planned || operation.state == phase::prepared;
+        if ((interrupted ? 0 : waiting ? 1 : 2) != pass || listed >= 8) continue;
+        const char* label = "not dispatched";
+        switch (operation.state) {
+        case phase::planned: label = "not prepared or dispatched"; break;
+        case phase::preparing: label = "preparation interrupted; not dispatched"; break;
+        case phase::prepared: label = "prepared; not dispatched"; break;
+        case phase::dispatching: label = "dispatch interrupted; inspect writer receipts"; break;
+        case phase::action_returned: label = "action returned; inspect writer receipts"; break;
+        case phase::skipped: label = "action skipped"; break;
+        }
+        report += "\n - plan target: " + artwork_report_target(operation.target);
+        if (!operation.slot.empty()) report += " [slot " + artwork_report_field(operation.slot) + "]";
+        report += " [" + std::string(label) + "]";
+        ++listed;
+    }
+    if (listed < operations.size())
+        report += "\nAdditional plan targets not shown: " + std::to_string(operations.size()-listed);
     report += "\nDirectory creation is not tracked. A complete plan is not a transaction. No rollback or automatic retry.";
     return report;
 }
+
+// UI-thread, session-only review gate. It never keeps executable actions,
+// image bytes, credentials, or persistent recovery records. A fresh request
+// must build and validate its own plan even after explicit acknowledgement.
+// If formatting or the confirmation callback fails, retain the review latch.
+class artwork_recovery_review {
+    bool pending_ = false;
+    std::string report_;
+public:
+    bool pending() const noexcept { return pending_; }
+    void remember_failed(const artwork_journal& journal) noexcept {
+        if (!journal.plan_dispatched()) return; // preparation/rejection only
+        pending_ = true;
+        try { report_ = artwork_failure_report(journal); }
+        catch (...) { report_.clear(); }
+    }
+    template<class Confirm>
+    bool approve_new_request(Confirm&& confirm) noexcept {
+        if (!pending_) return true;
+        try {
+            const char* evidence = report_.empty()
+                ? "Previous artwork dispatch was interrupted; details unavailable. Inspect affected files."
+                : report_.c_str();
+            if (!std::forward<Confirm>(confirm)(evidence)) return false;
+            pending_ = false;
+            report_.clear();
+            return true;
+        } catch (...) { return false; }
+    }
+};
 
 // Commit returns false for an exact no-op, true only after a completed write.
 // Read back from a new reader; do not retry an uncertain commit or turn

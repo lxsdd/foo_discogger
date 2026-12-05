@@ -975,7 +975,7 @@ FILE "synthetic-side-b.wav" WAVE
             # C++ text-mode output is CRLF on Windows; compare logical lines,
             # not a hard-coded LF byte sequence.
             $proof=@(Get-Content -LiteralPath $sidecarMarker)
-            if($proof.Count -eq 9 -and
+            if($proof.Count -eq 10 -and
                $proof[0] -ceq 'NOOP=PASS' -and
                $proof[1] -ceq 'REPLACE=PASS' -and
                $proof[2] -ceq 'EMPTY=DENIED' -and
@@ -984,7 +984,8 @@ FILE "synthetic-side-b.wav" WAVE
                $proof[5] -ceq 'BATCH_PLAN_ZERO_WRITES=PASS' -and
                $proof[6] -ceq 'BATCH_PLAN_NOOP=PASS' -and
                $proof[7] -cmatch '^NATIVE_IDENTITIES=PASS checks=([1-9][0-9]+)$' -and
-               $proof[8] -ceq 'PREPARED_BATCH=PASS checks=5'){
+               $proof[8] -ceq 'PREPARED_BATCH=PASS checks=5' -and
+               $proof[9] -ceq 'PARTIAL_REVIEW_FRESH_PLAN=PASS'){
                 $sidecarPassed=$true;break
             }
             throw 'Malformed runner-local sidecar success marker.'
