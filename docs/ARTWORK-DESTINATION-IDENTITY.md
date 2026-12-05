@@ -35,3 +35,28 @@ this work does not promise atomic tags-plus-artwork, rollback, automatic retry o
 safe resumption after an uncertain partial write. No productive media are used
 for qualification. Native CI result and source SHA must be recorded separately
 in the task result; this document is not a PASS certificate.
+
+## Existing-file state is separate from identity
+
+A third native provider captures the file ID, length, LastWriteTime, ChangeTime
+and attributes for every protected media file and staged destination. Repeated
+capture during planning must agree; the whole state set is queried again before
+any action is dispatched. A missing physical file or failed state query refuses
+the plan. The absent sidecar state remains valid until a file appears. All three
+providers release their metadata handles before SDK mutation.
+
+This deliberately does not fold mutable state into the alias key: changing bytes
+must not turn a hard link into an apparently unrelated file. LastAccessTime is
+excluded so ordinary read-only access does not invalidate a request. The
+[Windows FILE_BASIC_INFO contract](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_basic_info)
+distinguishes stream-write time from metadata-change time. Restoring only the
+stream-write timestamp therefore does not remove other observed state evidence.
+The shared native tests explicitly verify the same file ID/length and restored
+LastWriteTime before requiring the plan to refuse the operation.
+
+This is metadata evidence, not a byte hash, durable file version or exclusive
+lock. A change that preserves all observed fields, a still-open writer whose
+metadata update has not become visible, and changes after validation remain
+outside this guard. No full race, rollback or partial-resumption guarantee is
+added. Native positive SDK writes, reads, exact-path deduplication and new targets
+continue through the same shared original-host fixture.

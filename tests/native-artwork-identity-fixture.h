@@ -30,6 +30,26 @@ inline std::string read(const std::filesystem::path& path) {
     require(static_cast<bool>(in), "Cannot read synthetic identity fixture");
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
+inline FILE_BASIC_INFO basic_state(const std::filesystem::path& path) {
+    HANDLE h=CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
+    require(h!=INVALID_HANDLE_VALUE,"Cannot inspect synthetic file state");
+    FILE_BASIC_INFO state{};
+    const BOOL ok=GetFileInformationByHandleEx(h,FileBasicInfo,&state,sizeof(state));
+    CloseHandle(h);
+    require(ok!=0,"Cannot query synthetic file state");
+    return state;
+}
+inline void restore_write_time(const std::filesystem::path& path, const FILE_BASIC_INFO& state) {
+    HANDLE h=CreateFileW(path.c_str(),FILE_WRITE_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
+    require(h!=INVALID_HANDLE_VALUE,"Cannot restore synthetic write timestamp");
+    const auto ticks=static_cast<ULONGLONG>(state.LastWriteTime.QuadPart);
+    const FILETIME time{static_cast<DWORD>(ticks),static_cast<DWORD>(ticks>>32)};
+    const BOOL ok=SetFileTime(h,nullptr,nullptr,&time);
+    CloseHandle(h);
+    require(ok!=0,"Cannot set synthetic write timestamp");
+}
 inline void create_junction(const std::filesystem::path& junction, const std::filesystem::path& target) {
     // Build the documented mount-point buffer directly. GUI hosts need not
     // have a console, COMSPEC or a command-interpreter child process.
@@ -108,7 +128,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     phase = "physical-alias-denial";
     for (const auto& alias : {hard, lower, through_junction}) {
         artwork_journal journal;
-        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader());
+        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader(), make_artwork_native_version_reader());
         check(plan.protect_physical(p(media).c_str()), "Cannot protect original physical fixture");
         check(!plan.protect_physical(p(alias).c_str()), "Physical native alias was accepted twice");
         bool denied = false;
@@ -117,7 +137,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     }
     const auto reject_plan = [&](auto setup) {
         artwork_journal journal;
-        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader());
+        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader(), make_artwork_native_version_reader());
         int writers = 0;
         auto action = [&] { ++writers; writer(media, "unexpected mutation"); return true; };
         setup(plan, action);
@@ -168,7 +188,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     phase = "missing-media-denial";
     {
         artwork_journal journal;
-        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader());
+        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader(), make_artwork_native_version_reader());
         check(!plan.protect_physical(p(missing).c_str()), "Prospective identity authorized nonexistent media");
     }
     phase = "parent-created-before-dispatch";
@@ -215,7 +235,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     phase = "positive-prospective-writers";
     {
         artwork_journal journal;
-        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader());
+        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader(), make_artwork_native_version_reader());
         int writers = 0;
         const auto second = directory / "second-new.jpg";
         for (const auto& target : {deep, second}) {
@@ -233,6 +253,73 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
               read(deep) == "prospective artwork" && read(second) == "prospective artwork",
               "Distinct prospective targets did not reach the original writer exactly once");
     }
+    phase = "file-state-positive-evidence";
+    auto version = make_artwork_native_version_reader();
+    const auto before_version = version(p(media).c_str());
+    check(!before_version.empty(), "Existing media has no native file-state evidence");
+    check(version(p(media).c_str()) == before_version, "Unchanged file-state query is unstable");
+    check(version(p(hard).c_str()) == before_version, "Hard-link file-state evidence diverged");
+    check(version(("file://"+p(media)).c_str()) == before_version, "File URI file-state evidence diverged");
+    check(version(p(other).c_str()) != before_version, "Distinct file-state evidence collapsed");
+    check(version(p(missing).c_str()).empty(), "Absent file reported existing file state");
+    read(media);
+    check(version(p(media).c_str()) == before_version, "Read-only access invalidated file-state evidence");
+    phase = "physical-in-place-state-denial";
+    reject_plan([&](auto& plan, auto action) {
+        const auto original_id = identity(p(media).c_str());
+        require(plan.protect_physical(p(media).c_str()), "Cannot protect versioned physical media");
+        require(plan.stage(p(missing).c_str(), {}, "A", true, 0, action) == admission::added, "Cannot stage versioned media sidecar");
+        Sleep(30); // bound timestamp separation in the controlled NTFS fixture
+        write(media, "media-modified"); // same 14-byte stream, same file object
+        check(identity(p(media).c_str()) == original_id, "In-place media fixture replaced the file object");
+    });
+    for (int restore=0;restore<2;++restore) {
+        phase = restore ? "restored-mtime-state-denial" : "sidecar-in-place-state-denial";
+        const auto changed = directory / (restore ? "restored-time.jpg" : "in-place.jpg");
+        write(changed, "artwork-one");
+        const auto old_state = basic_state(changed);
+        const auto old_id = identity(p(changed).c_str());
+        reject_plan([&](auto& plan, auto action) {
+            require(plan.stage(p(changed).c_str(), {}, "A", true, 0, action) == admission::added, "Cannot stage versioned sidecar");
+            Sleep(30);
+            write(changed, "artwork-two"); // same byte length and file ID
+            if (restore) restore_write_time(changed, old_state);
+            check(identity(p(changed).c_str()) == old_id && std::filesystem::file_size(changed) == 11,
+                  "In-place artwork fixture changed file identity or length");
+            if (restore) {
+                const auto current = basic_state(changed);
+                check(current.LastWriteTime.QuadPart == old_state.LastWriteTime.QuadPart &&
+                      current.ChangeTime.QuadPart != old_state.ChangeTime.QuadPart,
+                      "Restored-mtime fixture did not isolate metadata change time");
+            }
+        });
+    }
+    phase = "attribute-state-denial";
+    const auto attribute_target = directory / "attribute-state.jpg";
+    write(attribute_target, "attributes");
+    const DWORD old_attributes=GetFileAttributesW(attribute_target.c_str());
+    require(old_attributes!=INVALID_FILE_ATTRIBUTES,"Cannot read synthetic file attributes");
+    reject_plan([&](auto& plan, auto action) {
+        require(plan.stage(p(attribute_target).c_str(), {}, "A", true, 0, action) == admission::added, "Cannot stage attribute fixture");
+        require(SetFileAttributesW(attribute_target.c_str(), (old_attributes & ~FILE_ATTRIBUTE_NORMAL) | FILE_ATTRIBUTE_HIDDEN)!=0,
+                "Cannot change synthetic file attributes");
+    });
+    require(SetFileAttributesW(attribute_target.c_str(),old_attributes)!=0,"Cannot restore synthetic attributes");
+    phase = "in-place-change-during-planning";
+    const auto changing = directory / "planning-change.jpg";
+    write(changing,"artwork-one");
+    reject_plan([&](auto& plan, auto action) {
+        require(plan.stage(p(changing).c_str(), {}, "A", true, 0, action) == admission::added, "Cannot stage planning state fixture");
+        Sleep(30);
+        write(changing,"artwork-two");
+        bool denied=false;
+        try { plan.stage(p(changing).c_str(), {}, "A", true, 1, action); }
+        catch(const artwork_identity_error& e) {
+            denied=std::string(e.what()).find("file state changed while planning")!=std::string::npos;
+        }
+        require(denied && plan.phase()==artwork_plan_phase::rejected,"In-place change during planning was accepted");
+    });
+    version = {}; // No metadata provider from these observations outlives QA.
     phase = "creation-before-dispatch";
     reject_plan([&](auto& plan, auto action) {
         require(plan.stage(p(missing).c_str(), {}, "A", true, 0, action) == admission::added, "Cannot stage absent destination");
@@ -285,7 +372,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     phase = "positive-existing-writer";
     {
         artwork_journal journal;
-        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader());
+        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader(), make_artwork_native_version_reader());
         int writers = 0; std::vector<std::size_t> refresh;
         auto action = [&] { ++writers; writer(positive, "verified artwork"); return true; };
         check(plan.stage(p(positive).c_str(), {}, "A", true, 0, action) == admission::added, "Positive native plan not admitted");
@@ -297,7 +384,7 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     phase = "positive-new-writer";
     {
         artwork_journal journal;
-        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader());
+        artwork_batch_plan plan(journal, make_artwork_native_identity_reader(), make_artwork_native_destination_reader(), make_artwork_native_version_reader());
         check(plan.protect_physical(p(media).c_str()), "Cannot protect unchanged physical fixture");
         check(plan.stage(p(missing).c_str(), {}, "A", true, 0, [&] { writer(missing, "new artwork"); return true; }) == admission::added,
               "Absent native destination not admitted");

@@ -3822,3 +3822,14 @@ for phase in ('prospective-alias-denial', 'parent-created-before-dispatch', 'par
               'positive-prospective-writers'):
     assert phase in identity_fixture
 print('PASS: prospective sidecar parent identities in both original workers and shared native regression fixture.')
+
+# File identity is not file state: preserve separate version evidence so mutable
+# content/metadata cannot weaken alias checks. Runtime tests use real NTFS files.
+assert artwork_tasks.count('discogger_write_safety::make_artwork_native_version_reader()') == 2
+assert 'FileBasicInfo' in identity_header and 'state.ChangeTime.QuadPart' in identity_header
+assert 'basic.nFileSizeHigh' in identity_header and 'state.LastWriteTime.QuadPart' in identity_header
+assert identity_plan_source.index('version_(snapshot.first.c_str()) != snapshot.second') < identity_plan_source.index('version_ = {};') < identity_plan_source.index('for (auto& op : operations_)')
+for phase in ('file-state-positive-evidence','physical-in-place-state-denial','sidecar-in-place-state-denial',
+              'restored-mtime-state-denial','attribute-state-denial','in-place-change-during-planning'):
+    assert phase in identity_fixture
+print('PASS: separate native file-state snapshots, all-target pre-dispatch validation and same-ID native mutation regressions.')

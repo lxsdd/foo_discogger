@@ -360,6 +360,53 @@ void artwork_destination_plan_cases() {
     }
 }
 
+void artwork_version_plan_cases() {
+    using namespace discogger_write_safety;
+    using admission=artwork_plan_admission;
+    for(int mode=0;mode<10;++mode) {
+        std::map<std::string,std::string> versions={{"C:/media.bin","media-v1"},{"C:/cover.jpg","cover-v1"},{"C:/new.jpg",""}};
+        bool failed_lookup=false;
+        artwork_journal journal;
+        artwork_batch_plan plan(journal,{}, {},[&](const char* path) {
+            if(failed_lookup) throw artwork_identity_error("file state unavailable");
+            return versions.at(path);
+        });
+        int writers=0,refreshes=0;
+        auto action=[&](){++writers;return true;};
+        bool denied=false;
+        try {
+            if(mode==5) versions["C:/media.bin"]="";
+            const bool protected_media=plan.protect_physical("C:/media.bin");
+            assert(protected_media!=(mode==5));
+            if(mode!=5) {
+                if(mode==9) failed_lookup=true;
+                assert(plan.stage("C:/cover.jpg","","A",true,0,action)==admission::added);
+                if(mode==1) versions["C:/media.bin"]="media-v2";
+                if(mode==2) versions["C:/cover.jpg"]="cover-v2";
+                if(mode==3) {
+                    versions["C:/cover.jpg"]="cover-v2";
+                    bool rejected=false;
+                    try {plan.stage("C:/cover.jpg","","A",true,1,action);}
+                    catch(const artwork_identity_error&){rejected=true;}
+                    assert(rejected&&plan.phase()==artwork_plan_phase::rejected);
+                }
+                if(mode==4) failed_lookup=true;
+                if(mode==6||mode==8) assert(plan.stage("C:/new.jpg","","A",true,1,action)==admission::added);
+                if(mode==8) versions["C:/new.jpg"]="new-file";
+                if(mode==7) {
+                    assert(plan.stage("C:/media.bin","front","A",true,1,action)==admission::added);
+                    assert(plan.stage("C:/media.bin","back","B",true,2,action)==admission::added);
+                }
+            }
+            plan.execute([](){},[&](std::size_t){++refreshes;});
+        } catch(const std::exception&){denied=true;}
+        const bool valid=mode==0||mode==6||mode==7;
+        assert(denied!=valid);
+        if(!valid) assert(writers==0&&refreshes==0&&journal.plan_dispatched()==0);
+        else assert(writers==(mode==7?3:(mode==6?2:1))&&refreshes==writers);
+    }
+}
+
 void artwork_identity_lifetime_case() {
     using namespace discogger_write_safety;
     bool released=false;
@@ -375,6 +422,8 @@ void artwork_identity_lifetime_case() {
         assert(!owned->flag); return std::string("file-object");
     },[owned](const char*) {
         assert(!owned->flag); return std::string("destination-object");
+    },[owned](const char*) {
+        assert(!owned->flag); return std::string("file-state");
     });
     owned.reset();
     int writers=0;
@@ -387,6 +436,7 @@ void artwork_identity_lifetime_case() {
 }
 
 int main() {
+    artwork_version_plan_cases();
     artwork_destination_plan_cases();
     artwork_identity_lifetime_case();
     artwork_native_plan_cases();

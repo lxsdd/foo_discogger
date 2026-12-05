@@ -69,7 +69,7 @@ class artwork_native_identity_reader {
         return key;
     }
 public:
-    std::string inspect(const char* path, bool destination) {
+    std::string inspect(const char* path, bool destination, bool version = false) {
         auto candidate = native_path(path);
         // Never climb above the drive root or UNC share root. No guessed
         // network identity and no directory creation are permitted here.
@@ -91,9 +91,23 @@ public:
                     static_cast<bool>(basic.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != !remaining.empty())
                     throw artwork_identity_error("Artwork identity target is not an inspectable regular file or parent directory.");
                 const auto key = object_identity(raw, basic);
-                // Reserve IDs through preflight only. The batch releases both
+                // Reserve IDs through preflight only. The batch releases all
                 // providers before the real SDK replacement starts.
                 held_.emplace(key, handle);
+                if (version) {
+                    FILE_BASIC_INFO state{};
+                    if (!GetFileInformationByHandleEx(raw, FileBasicInfo, &state, sizeof(state)))
+                        throw artwork_identity_error("Cannot inspect artwork file state; no writer authorized.");
+                    auto evidence = key;
+                    evidence.append(reinterpret_cast<const char*>(&basic.nFileSizeHigh), sizeof(DWORD));
+                    evidence.append(reinterpret_cast<const char*>(&basic.nFileSizeLow), sizeof(DWORD));
+                    evidence.append(reinterpret_cast<const char*>(&state.LastWriteTime.QuadPart), sizeof(LONGLONG));
+                    evidence.append(reinterpret_cast<const char*>(&state.ChangeTime.QuadPart), sizeof(LONGLONG));
+                    evidence.append(reinterpret_cast<const char*>(&state.FileAttributes), sizeof(DWORD));
+                    // Exclude LastAccessTime: a read must not invalidate a plan.
+                    // This is observed metadata, not a content hash or a lock.
+                    return evidence;
+                }
                 if (remaining.empty()) return key;
                 auto& names = missing_[key];
                 for (const auto& name : names) {
@@ -141,6 +155,10 @@ inline std::function<std::string(const char*)> make_artwork_native_identity_read
 inline std::function<std::string(const char*)> make_artwork_native_destination_reader() {
     auto state = std::make_shared<artwork_native_identity_reader>();
     return [state](const char* path) { return state->inspect(path, true); };
+}
+inline std::function<std::string(const char*)> make_artwork_native_version_reader() {
+    auto state = std::make_shared<artwork_native_identity_reader>();
+    return [state](const char* path) { return state->inspect(path, false, true); };
 }
 } // namespace discogger_write_safety
 #endif
