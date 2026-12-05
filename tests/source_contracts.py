@@ -3991,3 +3991,14 @@ assert 'Native track-version reason stale or absent' in number_qa_source
 assert 'Native release-ID reason stale or absent' in number_qa_source
 assert 'DISCOGGER_NATIVE_MATCH_REVIEW_REASON_QA=PASS' in number_qa_source
 print('PASS: final automatic veto reasons are reset and rendered in the original matching status control.')
+
+# Context-menu release information reflects the whole selection and safe links.
+form_menu = number_qa_source.split('bool CTrackMatchingDialog::context_menu_form(', 1)[1].split('bool CTrackMatchingDialog::context_menu_track_show(', 1)[0]
+assert 'matching_local_release_summary(m_tag_writer->m_finfo_manager->items)' in form_menu
+assert 'items[0]' not in form_menu and 'artists[0]' not in form_menu
+assert 'summary.caption()' in form_menu
+assert 'canonical_release_id(tw_release->master_id.c_str())' in form_menu
+assert 'if (!credit || !credit->full_artist) continue;' in form_menu
+assert 'static_cast<size_t>(cmd - ID_URL_ARTISTS) < vartists.size()' in form_menu
+assert 'Native matching selection release summary failed' in number_qa_source
+print('PASS: matching context menu summarizes all selected release IDs and validates Discogs navigation identities.')

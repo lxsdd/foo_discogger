@@ -54,6 +54,34 @@ inline bool compatible_local_release_id(std::string_view selected,
     if (!count) return true;
     return count == 1 && first && same_positive_discogs_id(selected, first);
 }
+// Bounded read-only summary of the entire selection. Keep at most one
+// canonical ID, not arbitrary local tag text or an unbounded list of IDs.
+struct local_release_summary {
+    std::size_t missing = 0, invalid = 0, unavailable = 0, valid = 0;
+    std::string first_id;
+    bool mixed = false;
+    void observe(std::size_t count, const char* first) {
+        if (!count) { ++missing; return; }
+        const auto id = count == 1 && first ? canonical_release_id(first) : std::string();
+        if (id.empty()) { ++invalid; return; }
+        if (!valid) first_id = id;
+        else if (first_id != id) mixed = true;
+        ++valid;
+    }
+    void observe_unavailable() { ++unavailable; }
+    std::string caption() const {
+        std::string out = "Files Release Id: ";
+        if (mixed) out += "mixed IDs";
+        else if (valid) out += first_id;
+        else if (invalid || unavailable) out += "unknown";
+        else if (missing) out += "not tagged";
+        else out += "no files";
+        if (missing && (valid || invalid || unavailable)) out += "; missing IDs";
+        if (invalid) out += "; invalid/multiple IDs";
+        if (unavailable) out += "; unreadable metadata";
+        return out;
+    }
+};
 // Artist zero is reserved for explicit synthetic unknown-artist previews.
 // On failure neither output may be changed.
 inline bool parse_preview_cache_ids(std::string_view artist, std::string_view item,

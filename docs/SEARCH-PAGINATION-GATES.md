@@ -380,3 +380,18 @@ the original status HWND fixture checks the rendered reason plus manual and
 success transitions. Portable coverage verifies the fixed caption mapping.
 This is a status-text improvement; interactive accessibility and clipping
 acceptance on the user's display remain separate.
+
+## Matching context-menu identity information
+
+The original form context menu no longer reads only the first selected file
+or assumes an artist exists. A shared bounded read-only summary covers all
+selected handles, distinguishing untagged, mixed, invalid/multiple and
+unavailable local metadata. Numeric aliases are canonicalized; arbitrary
+invalid tag values are not copied into the caption. The selected concrete
+release and local summary are displayed separately. Release/master/artist
+links require valid positive numeric IDs, artist entries are deduplicated,
+and missing credits or invalid menu indices do not dereference stale data.
+This does not change write approval or permit automatic edition correction.
+Portable summary tests and original native synthetic metadata-hint fixtures
+cover the same selection helper, including a conflicting later file.
+Interactive popup navigation and screen-layout acceptance remain separate.

@@ -2,16 +2,20 @@
 
 This is read-only owner-only acceptance preparation, not an installation,
 release, or permission to write to a personal music library. Always use
-the actual current Draft PR #10 source SHA, not a historical CI pin.
+the actual current Draft PR #26 source SHA, not a historical CI pin.
 
 ## Hard gates
 
-1. Public CI DLLs are built with DISCOGGER_RUNNER_MEDIA_QA test hooks.
-   Never install or redistribute those runner-only DLLs. A separately
-   qualified clean non-QA build, provenance/PE verification, and an isolated
-   owner-machine installation route are required.
-2. Modified-binary distribution rights remain unresolved (issue #7).
-   No public DLL/ZIP/Actions artifact/release/tag is authorized.
+1. Public CI builds runner-only DLLs with DISCOGGER_RUNNER_MEDIA_QA test
+   hooks, then separate ephemeral clean non-QA DLLs and local test archives.
+   Never install or redistribute runner-only DLLs. An exact-source clean
+   non-QA build, provenance/PE verification, and an explicitly authorized
+   isolated owner-machine installation route are required. Nothing is
+   uploaded for delivery by public CI.
+2. The owner has resolved licensing for the explicitly authorized offline
+   source-development scope. This is not a new independent legal finding
+   or distribution authorization; issue #7 remains historical/public
+   evidence. No public DLL/ZIP/Actions artifact/release/tag is authorized.
 3. Use a separate portable foobar2000 2.x profile for each architecture,
    not the owner's regular components, profile, database or library.
 4. Copy a small MP3/FLAC/CUE/multifile/artwork sample into a NEW DIRECT
@@ -56,7 +60,7 @@ rejection. This qualifies only the audit script, not an owner-PC test.
 | Portable search/TTL/abort/HTTP 429, JSON rollback and positive/negative fixtures | Exact source SHA; C++ and Python jobs | PENDING per new HEAD |
 | MSVC Win32/x64 units | Both architecture jobs on the same SHA | PENDING per new HEAD |
 | QA-only native DLL, original foobar Win32/x64 GUI, search, synthetic media and no-op | Original host logs; GUI, MP3, FLAC, CUE, artwork, stale, batch and readback markers | PENDING per new HEAD |
-| Clean **non-QA** DLLs, original foobar Win32/x64 host loads | Rebuild after QA with `-CleanNonQa`; different hashes, matching PE machines, runner-only strings absent; both host smoke tests | PENDING; first qualifying CI required |
+| Clean **non-QA** DLLs, original foobar Win32/x64 host loads | Rebuild after QA with `-CleanNonQa`; different hashes, matching PE machines, runner-only strings absent; both host smoke tests | PENDING per new HEAD |
 | Protected authenticated Discogs native GUI | Explicitly approved protected infra SHA pin; individual Win32/x64 cases, API identities and 0 artifacts | BLOCKED for new source until separately approved |
 | Public binary redistribution / installation package | Upstream license provenance and explicit rights (issue #7) | BLOCKED |
 | Private owner-PC install in isolated foobar profiles | Non-QA binary provenance, private owner-controlled transfer, exact SHA/hash comparison, independent owner consent | NOT_TESTED |
@@ -86,3 +90,19 @@ foobar profile per architecture. Never overwrite a normal foobar installation,
 copy a public runner-only DLL or infer permission to redistribute from the
 ability to compile. This route is **not yet operationally qualified** and is
 not a request to perform owner-machine steps now.
+
+## Qualified reference and remaining owner acceptance (2026-12-05)
+
+Exact source `4411f0a3a803156323b7c49f0814034de69e9c3e`, push run
+[47539160833](https://github.com/lxsdd/foo_discogger/actions/runs/47539160833):
+all four mandatory jobs plus windows-baseline passed. The official SDK job
+completed both original hosts/GUI, clean non-QA rebuild and host loads,
+local archive readback and actual clean 1.0.22.3-to-mod database upgrade.
+Zero artifacts were uploaded; authorized-discogs-live was skipped. This is
+historical exact-source evidence, not PASS for later commits. Full cross-binary
+historical tag-mapping persistence, private delivery, protected authenticated
+native GUI and interactive owner-PC acceptance are separate gates. For copied
+fixtures add matching mix/edition conflicts, multi-file release-ID display,
+manual correction and status-message recovery to the read-only sequence. Check
+keyboard context menu, scaling/visibility and no unexpected network or write
+actions. Do not start installation or live tests from this document alone.

@@ -29,6 +29,7 @@
 
 #include "track_matching_dialog.h"
 #include "discogger_preview_ownership.h"
+#include "discogger_release_id.h"
 
 #define ENCODE_DISCOGS(d,t)		((d==-1||t==-1) ? -1 : ((d<<16)|t))
 #define DECODE_DISCOGS_DISK(i)	((i==-1) ? -1 : (i>>16))
@@ -41,6 +42,22 @@ static cfgDialogPosition cfg_dialog_position_track_matching_dlg(guid_cfg_dialog_
 // The original matching dialog uses this tag priority when resolving a
 // physical file's artist; exercise that production helper in native QA.
 pfc::string8 file_info_get_artist_name(file_info_impl finfo, metadb_handle_ptr item);
+
+// The context-menu summary and native fixtures use the same read-only
+// snapshot of every selected handle, independent of automatic mapping.
+static discogger_search::local_release_summary matching_local_release_summary(metadb_handle_list_cref files) {
+    discogger_search::local_release_summary summary;
+    for (size_t i = 0; i < files.get_count(); ++i) {
+        file_info_impl info;
+        if (!files[i] || !files[i]->get_info(info)) {
+            summary.observe_unavailable();
+            continue;
+        }
+        const size_t count = info.meta_get_count_by_name("DISCOGS_RELEASE_ID");
+        summary.observe(count, count ? info.meta_get("DISCOGS_RELEASE_ID", 0) : nullptr);
+    }
+    return summary;
+}
 
 //private
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
@@ -172,6 +189,13 @@ static void runner_qa_numbered_track_matching(metadb_handle_list_cref files) {
             file_info_impl actual;
             if (!files[0]->get_info(actual) || !file_info::g_is_meta_equal(info, actual))
                 throw std::runtime_error("Native release-ID snapshot was not applied");
+            const auto summary = matching_local_release_summary(files);
+            if (summary.unavailable || summary.mixed ||
+                (local && extra && summary.invalid != 1) ||
+                (!local && summary.missing != 1) ||
+                (local && !extra && discogger_search::valid_release_id(local) &&
+                 (summary.valid != 1 || summary.first_id != discogger_search::canonical_release_id(local))))
+                throw std::runtime_error("Native matching local release summary failed");
             writer.match_tracks();
             if (writer.m_match_status != expected || writer.m_track_mappings.get_count() != 1 ||
                 writer.m_track_mappings[0].enabled != (expected != MATCH_FAIL) ||
@@ -603,6 +627,12 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
                 selected[i]->get_length() != lengths[i])
                 throw std::runtime_error("Duration domain QA snapshot was not applied");
         }
+        const auto summary = matching_local_release_summary(selected);
+        if (summary.unavailable ||
+            (first_release_id && second_release_id &&
+             summary.mixed != !discogger_search::same_positive_discogs_id(first_release_id, second_release_id)) ||
+            summary.missing != static_cast<size_t>(!first_release_id) + static_cast<size_t>(!second_release_id))
+            throw std::runtime_error("Native matching selection release summary failed");
         writer.match_tracks();
         if (writer.m_match_status != expected || writer.m_track_mappings.get_count() != 2)
             throw std::runtime_error(std::string("Native duration domain mismatch: expected=") +
@@ -3027,29 +3057,29 @@ bool CTrackMatchingDialog::context_menu_form(HWND wnd, LPARAM lParamPos) {
 		}
 	}
 
-	file_info_impl finfo;
-	metadb_handle_ptr item = m_tag_writer->m_finfo_manager->items[0];
-	item->get_info(finfo);
-
-	pfc::string8 local_release_id;
-
-	const char* ch_local_rel = finfo.meta_get("DISCOGS_RELEASE_ID", 0);
-	if (ch_local_rel) {
-		local_release_id = ch_local_rel;
-	}
-
-	auto tw_release = m_tag_writer->GetRelease();
-
-	pfc::string8 discogs_release_id(tw_release->id);
-	pfc::string8 master_release_id(tw_release->master_id);
-	pfc::string8 artist_id = tw_release->artists[0]->full_artist ? tw_release->artists[0]->full_artist->id : pfc::string8("0");
-
-	std::vector<std::pair<std::string, std::string>>vartists;
-
-	bool is_multiartist = tw_release->artists.get_count() > 1;
-	for (ReleaseArtist_ptr w : tw_release->artists) {
-		vartists.emplace_back(std::pair(w->full_artist->id, w->full_artist->name));
-	}
+    if (!m_tag_writer || !m_tag_writer->m_finfo_manager) return false;
+    const auto tw_release = m_tag_writer->GetRelease();
+    if (!tw_release) return false;
+    const auto summary = matching_local_release_summary(m_tag_writer->m_finfo_manager->items);
+    const auto release_key = discogger_search::canonical_release_id(tw_release->id.c_str());
+    const auto master_key = discogger_search::canonical_release_id(tw_release->master_id.c_str());
+    pfc::string8 discogs_release_id(release_key.c_str());
+    pfc::string8 master_release_id(master_key.c_str());
+    pfc::string8 artist_id;
+    std::vector<std::pair<std::string, std::string>> vartists;
+    // Do not dereference a missing artist or offer a malformed/zero ID.
+    // The primary link remains the first credited artist, if valid.
+    for (size_t i = 0; i < tw_release->artists.get_count(); ++i) {
+        const auto& credit = tw_release->artists[i];
+        if (!credit || !credit->full_artist) continue;
+        const auto id = discogger_search::canonical_release_id(credit->full_artist->id.c_str());
+        if (id.empty()) continue;
+        if (!i) artist_id = id.c_str();
+        if (std::none_of(vartists.begin(), vartists.end(), [&](const auto& entry) { return entry.first == id; }))
+            vartists.emplace_back(id, credit->full_artist->name.c_str());
+    }
+    const bool is_multiartist = vartists.size() > 1 ||
+        (artist_id.is_empty() && !vartists.empty());
 
 #ifdef SIM_VA_MA_BETA
 	bool bva_as_ma = m_conf.find_release_dlg_flags & CFindReleaseDialog::FLG_VA_AS_MA;
@@ -3061,13 +3091,9 @@ bool CTrackMatchingDialog::context_menu_form(HWND wnd, LPARAM lParamPos) {
 	bool hasMasterRelease = master_release_id.get_length();
 	bool hasArtist = artist_id.get_length();
 
-	bool diff_ids = local_release_id.get_length() && (!(STR_EQUAL(discogs_release_id, local_release_id)));
-
-	pfc::string8 discogs_release_info (diff_ids ? "Discogs Release Id: " : "Release Id: ");
-	pfc::string8 local_release_info;
-	discogs_release_info << discogs_release_id;
-	if (local_release_id.get_length())
-		local_release_info << "Files Release Id: " << local_release_id;
+    pfc::string8 discogs_release_info("Discogs Release Id: ");
+    discogs_release_info << (hasRelease ? discogs_release_id.c_str() : "unknown");
+    const pfc::string8 local_release_info(summary.caption().c_str());
 
 	bit_array_bittable mixedvals;
 
@@ -3089,8 +3115,7 @@ bool CTrackMatchingDialog::context_menu_form(HWND wnd, LPARAM lParamPos) {
 
 		uAppendMenu(menu, MF_STRING | MF_DISABLED | MF_GRAYED, ID_URL_DC_INFO , discogs_release_info);
 
-		if (diff_ids)
-			uAppendMenu(menu, MF_STRING | MF_DISABLED | MF_GRAYED, ID_URL_LC_INFO, local_release_info);
+        uAppendMenu(menu, MF_STRING | MF_DISABLED | MF_GRAYED, ID_URL_LC_INFO, local_release_info);
 
 		uAppendMenu(menu, MF_SEPARATOR, 0, 0);
 		uAppendMenu(menu, MF_STRING | (!hasRelease ? MF_DISABLED | MF_GRAYED : 0), ID_URL_RELEASE , "Web &release page");
@@ -3129,15 +3154,15 @@ bool CTrackMatchingDialog::context_menu_form(HWND wnd, LPARAM lParamPos) {
 		{
 		case ID_URL_RELEASE:
 		{
-			url << "https://www.discogs.com/release/" << discogs_release_id;
+            if (hasRelease) url << "https://www.discogs.com/release/" << discogs_release_id;
 			break;
 		}
 		case ID_URL_MASTER_RELEASE: {
-			url << "https://www.discogs.com/master/" << master_release_id;
+            if (hasMasterRelease) url << "https://www.discogs.com/master/" << master_release_id;
 			break;
 		}
 		case ID_URL_ARTIST: {
-			url << "https://www.discogs.com/artist/" << artist_id;
+            if (hasArtist) url << "https://www.discogs.com/artist/" << artist_id;
 			break;
 		}
 		case ID_URL_MB_REL: {
@@ -3168,7 +3193,8 @@ bool CTrackMatchingDialog::context_menu_form(HWND wnd, LPARAM lParamPos) {
 			context_menu_track_switch(NULL, point, false, cmd, pfc::bit_array_bittable(), mixedvals);
 			break;
 		default: {
-			if (cmd >= ID_URL_ARTISTS && cmd < ID_URL_MB_REL) {
+			if (cmd >= ID_URL_ARTISTS && cmd < ID_URL_MB_REL &&
+                static_cast<size_t>(cmd - ID_URL_ARTISTS) < vartists.size()) {
 				pfc::string8 artist_id = vartists.at(cmd - ID_URL_ARTISTS).first.c_str();
 				url << "https://www.discogs.com/artist/" << artist_id;
 			}
@@ -3185,6 +3211,7 @@ bool CTrackMatchingDialog::context_menu_form(HWND wnd, LPARAM lParamPos) {
 
 bool CTrackMatchingDialog::context_menu_track_show(HWND wnd, int idFrom, LPARAM lParamPos) {
 	CListControlOwnerData* p_uilist = GetUIListByWnd(wnd);
+    if (!p_uilist) return false;
 
 	CPoint point = p_uilist->GetContextMenuPoint(lParamPos);
 

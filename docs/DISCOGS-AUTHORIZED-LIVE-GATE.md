@@ -1,10 +1,15 @@
 # Authorized Discogs live acceptance
 
-The normal pull-request CI has no Discogs secrets. The existing workflow has a separate
-manual-only job, restricted to the Discogger draft branch and workflow_dispatch.
+The normal pull-request/push CI does not execute credentialed Discogs tests.
+The historical API-only manual job is restricted to workflow_dispatch on
+`work/portable-build-properties-20261018`, not the current PR #26 branch.
+Do not dispatch it as qualification of the current draft. Its legacy route
+is documented here for provenance, not as an instruction to run it.
 
-To run: GitHub Actions > Discogger modernization validation > Run workflow.
-Select branch work/portable-build-properties-20261018 and Run workflow.
+Current native authenticated acceptance requires a separately approved
+protected companion route, exact product SHA and native CI evidence; this
+source-development scope does not authorize companion writes, credentials or
+dispatch. An API-only historical PASS is not a native GUI PASS.
 
 It looks up existing Actions secrets only by known candidate names:
 FB2K_DISCOGS_QA_TOKEN, DISCOGS_QA_TOKEN, DISCOGS_TOKEN, DISCOGS_API_TOKEN,

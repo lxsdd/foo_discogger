@@ -33,3 +33,20 @@ Maintained as a GitHub fork, no changes to master before an approved integration
 - After refreshing an artist cache, immediately re-dispatch loading for the selected artist, instead of requiring repeated clicks.
 
 Tests here verify limited contracts only; they are not evidence of a full plugin build or end-user acceptance.
+
+## Current draft reference (2026-12-05)
+
+The original baseline above is historical. The actual active source draft is
+PR #26, branch `chat/discogger-release-parser-20261103`. Exact reference
+`4411f0a3a803156323b7c49f0814034de69e9c3e` passed push CI
+[47539160833](https://github.com/lxsdd/foo_discogger/actions/runs/47539160833):
+portable-core, Windows baseline, MSVC x86/x64, full official SDK DLL builds,
+original host loads/GUI, clean non-QA host builds/loads, runner-local package
+readback and actual predecessor database upgrade. Zero published artifacts;
+protected live acceptance was not executed. Earlier FULL_BUILD_PENDING and
+HOST_PENDING labels describe the initial baseline, not this exact CI result.
+Later SHAs require new evidence. Owner licensing resolution for source work
+is not an independent rights determination or permission to distribute.
+No merge, release, owner installation, protected credential use or real media
+write is authorized by this source checkpoint. See the current private
+acceptance, community candidate, and protected live gate documents.

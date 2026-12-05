@@ -51,6 +51,24 @@ int main() {
                             "https://www.discogs.com/release/38012673"})
         assert(!compatible_local_release_id("38012673", 1, bad));
     assert(!compatible_local_release_id("invalid", 1, "38012673"));
+    using discogger_search::local_release_summary;
+    local_release_summary summary;
+    assert(summary.caption() == "Files Release Id: no files");
+    summary.observe(0, nullptr);
+    assert(summary.caption() == "Files Release Id: not tagged");
+    summary.observe(1, "00038012673");
+    summary.observe(1, "38012673");
+    assert(summary.valid == 2 && !summary.mixed);
+    assert(summary.caption() == "Files Release Id: 38012673; missing IDs");
+    summary.observe(1, "37332711");
+    assert(summary.mixed);
+    summary.observe(2, "38012673");
+    summary.observe(1, "malformed private tag");
+    summary.observe_unavailable();
+    assert(summary.caption() == "Files Release Id: mixed IDs; missing IDs; invalid/multiple IDs; unreadable metadata");
+    local_release_summary invalid_only;
+    invalid_only.observe(1, "0");
+    assert(invalid_only.caption() == "Files Release Id: unknown; invalid/multiple IDs");
     using discogger_search::parse_preview_cache_ids;
     using discogger_search::parse_master_link;
     assert(same_positive_discogs_id("00038012673", "38012673"));
