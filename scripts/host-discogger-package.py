@@ -12,6 +12,8 @@ import sys
 import tempfile
 import time
 import zipfile
+from host_startup_guard import (wait_for_ready, startup_guard_selftest,
+                                describe_native_window, is_main_title)
 
 MEMBERS = ("foo_discogger.dll", "foo_discogs_help.html", "titleformat_help.css", "foo_discogger.dll.db")
 DB = MEMBERS[-1]
@@ -150,6 +152,8 @@ def windows(pid):
     user32.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
     user32.IsWindowVisible.argtypes = [w.HWND]
     user32.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.restype = ctypes.c_int
     result = []
     @callback_type
     def collect(hwnd, _):
@@ -160,6 +164,10 @@ def windows(pid):
             user32.GetWindowTextW(hwnd, title, len(title))
             if title.value:
                 result.append((hwnd, title.value))
+            else:
+                kind = ctypes.create_unicode_buffer(128)
+                if user32.GetClassNameW(hwnd, kind, len(kind)) and kind.value == '#32770':
+                    result.append((hwnd, '<untitled dialog>'))
         return True
     require(user32.EnumWindows(collect, 0), "native window enumeration failed")
     return result
@@ -176,6 +184,10 @@ def close_window(hwnd):
 def responsive(hwnd):
     from ctypes import wintypes as w
     user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.IsWindowEnabled.argtypes = [w.HWND]
+    user32.IsWindowEnabled.restype = w.BOOL
+    if not user32.IsWindowEnabled(hwnd):
+        return False
     result = ctypes.c_size_t()
     user32.SendMessageTimeoutW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT, ctypes.POINTER(ctypes.c_size_t)]
     user32.SendMessageTimeoutW.restype = w.LPARAM
@@ -204,51 +216,11 @@ def observed_database(databases):
     return present[0] if present else None
 
 
-def wait_for_startup(proc, databases, expect_error, timeout=50):
-    # PostMessage(WM_CLOSE) only queues a request. A main window and a newly
-    # installed DB can already exist while first-run appearance setup is still
-    # being created/dismissed. Require a continuous modal-free ready interval;
-    # never treat a responsive window underneath a modal as completed startup.
-    deadline = time.monotonic() + timeout
-    ready_since = None
-    installed = None
-    saw_error = False
-    appearance_pending = False
-    while time.monotonic() < deadline:
-        require(proc.poll() is None, "native host exited during startup")
-        visible = windows(proc.pid)
-        require(not any("foobar2000 has crashed" in title.lower() for _, title in visible), "native host crash dialog")
-        errors = [h for h, title in visible if title == "foo_discogger initialization"]
-        appearance = [h for h, title in visible if title == "Quick Appearance Setup"]
-        require(len(errors) <= 1, "ambiguous initialization dialog")
-        require(len(appearance) <= 1, "ambiguous appearance setup dialog")
-        current = observed_database(databases)
-        if installed is not None:
-            require(current == installed, "profile database location changed during startup")
-        installed = current
-        if errors:
-            require(expect_error, "unexpected Discogger initialization error")
-            if not saw_error:
-                close_window(errors[0])
-                saw_error = True
-            ready_since = None
-        elif appearance:
-            appearance_pending = True
-            close_window(appearance[0])
-            ready_since = None
-        else:
-            appearance_pending = False
-            main = [h for h, title in visible if "foobar2000" in title.lower() and "has crashed" not in title.lower()]
-            if installed is not None and saw_error == expect_error and any(responsive(h) for h in main):
-                now = time.monotonic()
-                if ready_since is None:
-                    ready_since = now
-                elif now - ready_since >= 2:
-                    return installed
-            else:
-                ready_since = None
-        time.sleep(0.25)
-    raise RuntimeError("appearance setup still blocks native host" if appearance_pending else "expected native startup state not observed")
+def wait_for_startup(proc, databases, expect_error, timeout=50, *, allow_setup=True):
+    return wait_for_ready(proc, databases, expect_error, windows=windows,
+                          close_window=close_window, responsive=responsive,
+                          observed_database=observed_database, timeout=timeout,
+                          allow_setup=allow_setup)
 
 
 def startup_wait_selftest():
@@ -314,6 +286,7 @@ def startup_wait_selftest():
     scenario(lambda t: main, db_now=lambda t: database if t < 1 else Path("other-profile") / DB,
              expected="profile database location changed during startup")
     print(f"PASS: original package startup wait loop ({cases} delayed-modal/ready/fail-closed cases)")
+    startup_guard_selftest()
 
 
 def start_and_check(exe, folders, databases, expected_dll, expect_error=False, *, inspect=None):
@@ -334,11 +307,28 @@ def start_and_check(exe, folders, databases, expected_dll, expect_error=False, *
         require(prior_database is None or installed == prior_database, "profile database relocated")
         print(f"DISCOGGER_PACKAGE_LAYOUT module_root={module_index} database_root={databases.index(installed)} expected_error={expect_error}", flush=True)
         if inspect is not None:
-            inspect(proc)
+            # The module inventory query can overlap a late host startup dialog.
+            # Require a second continuous modal-free interval at the GUI boundary.
+            require(wait_for_startup(proc, databases, False, timeout=15, allow_setup=False) == installed,
+                    "profile changed before native mapping inspection")
+            try:
+                inspect(proc)
+            except Exception:
+                # A popup may arrive after readiness; preserve the original
+                # refusal and capture only bounded static runner-owned text.
+                try:
+                    pending = [(hwnd, title) for hwnd, title in windows(proc.pid) if not is_main_title(title)]
+                    for hwnd, title in pending[:4]:
+                        print("DISCOGGER_MAPPING_WINDOW_DIAGNOSTIC " + describe_native_window(proc.pid, hwnd, title), flush=True)
+                except Exception as diagnostic_error:
+                    print("DISCOGGER_MAPPING_WINDOW_DIAGNOSTIC unavailable: " + type(diagnostic_error).__name__, flush=True)
+                raise
             require(proc.poll() is None, "native host exited during mapping inspection")
             modules = ps(f"(Get-Process -Id {proc.pid}).Modules | Where-Object {{$_.ModuleName -ieq 'foo_discogger.dll'}} | ForEach-Object {{$_.FileName}}")
             require(verified_loaded_module(modules, folders, expected_dll) == module_index, "native mapping inspection changed module identity")
             require(observed_database(databases) == installed, "native mapping inspection changed profile identity")
+            require(wait_for_startup(proc, databases, False, timeout=15, allow_setup=False) == installed,
+                    "profile changed after native mapping inspection")
         subprocess.run([str(exe), "/exit"], cwd=exe.parent, check=True, timeout=20)
         require(proc.wait(timeout=25) == 0, "native host did not shut down cleanly")
         no_host()

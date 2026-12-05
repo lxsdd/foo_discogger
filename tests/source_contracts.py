@@ -3687,6 +3687,13 @@ assert 'exercise_upgrade(exe, folders, databases, old, new, start=mapping_host)'
 assert 'require(mapping_host.complete()' in upgrade_host
 assert 'DISCOGGER_TWO_BINARY_MAPPING_UPGRADE_' in upgrade_host
 assert 'inspect(proc)' in package_host and 'native mapping inspection changed module identity' in package_host
+startup_guard = (root / "scripts/host_startup_guard.py").read_text(encoding="utf-8")
+assert 'return wait_for_ready(proc, databases, expect_error' in package_host
+assert 'startup_guard_selftest()' in package_host
+assert package_host.count('timeout=15, allow_setup=False') == 2
+assert 'DISCOGGER_MAPPING_WINDOW_DIAGNOSTIC' in package_host
+assert 'DISCOGGER_STARTUP_UNKNOWN_WINDOW' in startup_guard
+assert 'unknown' in startup_guard and 'elif errors:' in startup_guard
 print("PASS: separately built pinned predecessor and actual mod archive upgrade gate wired; no public artifacts.")
 
 # Both native test harnesses must agree on the exact pinned host installers.
