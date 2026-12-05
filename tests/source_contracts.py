@@ -3965,3 +3965,10 @@ assert 'discogger_search::explicit_track_version_conflict(value, track->title.c_
 assert 'Native explicit track-version veto failed' in number_qa_source
 assert '"Song (Radio Edit)", "Song [Extended Mix]"' in domain_qa
 print('PASS: explicit different versions of the same track cannot inherit automatic mapping approval.')
+
+# Named Mix/Edit descriptors in the existing public-reference corpus.
+assert 'ends(inner, " mix") || ends(inner, " edit")' in plan
+assert 'Native corpus Mix/Edit descriptor gate failed.' in native_fallback
+assert 'version_case("Insomnia (Monster Mix)", "Insomnia (Radio Edit)", true, MATCH_FAIL)' in number_qa_source
+assert '"Jóga (Howie B Main Mix)", "Jóga (Howie B Alternate Mix)"' in domain_qa
+print('PASS: named Mix/Edit labels participate in bounded discovery and negative track evidence.')

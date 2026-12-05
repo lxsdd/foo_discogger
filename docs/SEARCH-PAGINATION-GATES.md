@@ -331,3 +331,20 @@ Portable and original native tests cover mixed bracket syntax, different nested
 remix credits, internal artist dashes, malformed labels and the descriptor
 length limit. This also improves the same-base explicit mix veto without adding
 any positive matching or write route.
+
+## Existing electronic-music corpus: named Mix and Edit
+
+The existing protected-search reference corpus already includes Jóga (Howie B
+Main Mix), Insomnia (Monster Mix), and Eple (Original Edit). Their descriptors
+were not uniformly recognized by the shared suffix detector. Extend the
+bounded qualified Mix/Edit forms and a narrow vocabulary of common release
+versions (radio, album, single, vocal, dub, instrumental and a cappella).
+Bare Mix/Edit/Version and arbitrary unrecognized subtitles remain intact;
+complete literal titles containing those words retain the display-credit
+boundary rule. The 77-byte named-descriptor limit and three-query ceiling
+remain unchanged. No semantic equivalence between differently worded labels
+is inferred, nor does matching text prove release identity.
+Portable and original native search/TagWriter regressions exercise the corpus
+labels, conflicting named mixes, literal titles, no-version results, original
+number/assumption/duration routes and recovered compatible versions. These are
+synthetic metadata/title tests; they are not a new authenticated provider run.

@@ -128,7 +128,10 @@ inline bool recognized_terminal_version(std::string_view inner, bool bracketed) 
         "dj version", "extended mix", "extended version", "original mix",
         "radio edit", "club mix", "extended remix", "instrumental mix",
         "dub mix", "original version", "deluxe edition", "special edition",
-        "remastered"
+        "radio mix", "radio version", "original edit", "extended edit",
+        "album mix", "album version", "single edit", "single version",
+        "vocal mix", "vocal edit", "instrumental version", "dub version",
+        "club edit", "club version", "acapella", "a cappella", "remastered"
     };
     for (const auto version : known)
         if (inner == version) return true;
@@ -137,8 +140,13 @@ inline bool recognized_terminal_version(std::string_view inner, bool bracketed) 
         return value.size() > suffix.size() &&
             value.substr(value.size() - suffix.size()) == suffix;
     };
+    // The pinned electronic-music corpus includes named Mix and Edit
+    // descriptors, not just Remix: e.g. Howie B Main Mix and Monster Mix.
+    // Keep a bare Mix/Edit/Version ambiguous; only a qualified suffix or
+    // a known complete descriptor supplies version evidence.
     return (bracketed && (inner == "remix" || inner == "remaster")) ||
         ends(inner, " remix") || ends(inner, " remaster") ||
+        ends(inner, " mix") || ends(inner, " edit") ||
         (inner.size() > 11 && inner.substr(0, 11) == "remastered ");
 }
 struct release_dash_position {

@@ -583,6 +583,36 @@ int main() {
         "Artist - Song [John (US) Remix]"));
     assert(explicit_track_version_conflict("Song (John (UK) Remix)", "Song (Jane (US) Remix)"));
     assert(!explicit_track_version_conflict("Song (John [UK) Remix)", "Song (Jane Remix)"));
+    // Real pinned search-corpus label vocabulary: these are offline
+    // string fixtures, not a claim about a new authenticated search.
+    for (const std::string label : {"Howie B Main Mix", "Monster Mix", "Original Edit",
+                                    "Vocal Mix", "Radio Version", "Album Version", "A Cappella"}) {
+        const auto requested = "Song (" + label + ")";
+        const auto plan = build_fallback_plan("Artist", requested, "");
+        assert(without_terminal_mix_suffix(requested) == "Song");
+        assert(without_terminal_mix_suffix("Song [" + label + "]") == "Song");
+        assert(without_terminal_mix_suffix("Song — " + label) == "Song");
+        assert(plan.size() == 3 && plan[0].release_title_filter == requested &&
+               plan[1].release_title_filter == "Song");
+        assert(sufficient_original_release_title("Artist", requested, "Artist - Song [" + label + "]"));
+        assert(!sufficient_original_release_title("Artist", requested, "Artist - Song"));
+        assert(!sufficient_original_release_title("Artist", requested, "Artist - Song (John Remix)"));
+        assert(explicit_track_version_conflict(requested, "Song (John Remix)"));
+    }
+    assert(explicit_track_version_conflict("Jóga (Howie B Main Mix)", "Jóga [Howie B Alternate Mix]"));
+    assert(explicit_track_version_conflict("Insomnia (Monster Mix)", "Insomnia (Radio Edit)"));
+    assert(explicit_track_version_conflict("Eple (Original Edit)", "Eple (Extended Edit)"));
+    assert(!explicit_track_version_conflict("Insomnia (Monster Mix)", "Insomnia [Monster Mix]"));
+    for (const std::string literal : {"Mix", "Edit", "Version", "Live", "Part Two"}) {
+        assert(without_terminal_mix_suffix("Song (" + literal + ")") == "Song (" + literal + ")");
+        assert(without_terminal_mix_suffix("Song - " + literal) == "Song - " + literal);
+    }
+    for (const std::string literal : {"Song Mix", "Song Edit"}) {
+        assert(sufficient_original_release_title("Artist", literal, "Artist - " + literal));
+        assert(!sufficient_original_release_title("Artist", "Artist", "Artist - " + literal));
+    }
+    assert(without_terminal_mix_suffix("Song (" + std::string(73, 'a') + " Mix)") == "Song");
+    assert(without_terminal_mix_suffix("Song (" + std::string(74, 'a') + " Mix)") != "Song");
     const auto exact_version_plan = build_fallback_plan("Artist", "Song (Extended Mix)", "");
     assert(exact_version_plan.size() == 3 && exact_version_plan[0].release_title_filter == "Song (Extended Mix)");
     assert(exact_version_plan[1].release_title_filter == "Song" && exact_version_plan[2].q == "Song");

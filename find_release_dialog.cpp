@@ -2903,6 +2903,15 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
         !discogger_search::explicit_track_version_conflict("Song (John (UK) Remix)", "Song (Jane (US) Remix)") ||
         discogger_search::without_terminal_mix_suffix("Song (John [UK) Remix)") != "Song (John [UK) Remix)")
         throw std::runtime_error("Native nested version and display-credit boundary gate failed.");
+    // Existing public-reference corpus titles exercise the original search
+    // helper in the actual native host. No Discogs HTTP call is made here.
+    if (!discogger_search::sufficient_original_release_title("Björk", "Jóga (Howie B Main Mix)", "Björk - Jóga [Howie B Main Mix]") ||
+        discogger_search::sufficient_original_release_title("Björk", "Jóga (Howie B Main Mix)", "Björk - Jóga") ||
+        discogger_search::sufficient_original_release_title("Faithless", "Insomnia (Monster Mix)", "Faithless - Insomnia (Radio Edit)") ||
+        !discogger_search::sufficient_original_release_title("Röyksopp", "Eple (Original Edit)", "Röyksopp - Eple — Original Edit") ||
+        !discogger_search::sufficient_original_release_title("Artist", "Song Mix", "Artist - Song Mix") ||
+        discogger_search::sufficient_original_release_title("Artist", "Artist", "Artist - Song Mix"))
+        throw std::runtime_error("Native corpus Mix/Edit descriptor gate failed.");
     log_msg("DISCOGGER_NATIVE_EXPLICIT_EDITION_DISCOVERY_QA=PASS");
     log_msg("DISCOGGER_NATIVE_COLLAB_PRIMARY_CREDIT_QA=PASS");
     const size_t previous_mode = m_query_mode;

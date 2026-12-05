@@ -148,6 +148,9 @@ static void runner_qa_numbered_track_matching(metadb_handle_list_cref files) {
         version_case("Song (Radio Edit)", "Song [Extended Mix]", true, MATCH_FAIL);
         version_case("Song (Radio Edit)", "Song [Extended Mix]", false, MATCH_FAIL);
         version_case("Song (2025 Remaster)", "Song (2026 Remaster)", true, MATCH_FAIL);
+        version_case("Insomnia (Monster Mix)", "Insomnia (Radio Edit)", true, MATCH_FAIL);
+        version_case("Eple (Original Edit)", "Eple (Extended Edit)", false, MATCH_FAIL);
+        version_case("Insomnia (Monster Mix)", "Insomnia [Monster Mix]", true, MATCH_SUCCESS);
         version_case("Song (Extended Mix)", "Song [Extended Mix]", true, MATCH_FAIL, "Song (Radio Edit)");
         version_case("Song (Extended Mix)", "Song [Extended Mix]", true, MATCH_SUCCESS);
         version_case("Song", "Song [Extended Mix]", false, MATCH_ASSUME);
@@ -615,6 +618,8 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
               "Song (Radio Edit)", "Song [Extended Mix]");
         check(180, 120, 120, 180, 0, 0, MATCH_SUCCESS, true, true, true,
               "Song (Extended Mix)", "Song [Extended Mix]");
+        check(180, 120, 120, 180, 0, 0, MATCH_FAIL, true, true, true,
+              "Jóga (Howie B Main Mix)", "Jóga (Howie B Alternate Mix)");
         check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS);
     } catch (...) {
         restore();
