@@ -236,6 +236,20 @@ inline std::string artwork_plan_path_key(const char* path) {
     return key;
 }
 
+// Keep a second, case-preserving spelling alongside the conservative
+// collision key. Windows directories can be case-sensitive; a folded key
+// alone cannot establish that two spellings name the same physical entry.
+// Only normalize the supported file URI wrapper and slash direction.
+inline std::string artwork_plan_path_spelling(const char* path) {
+    std::string spelling = path ? path : "";
+    auto prefix = spelling.substr(0, 7);
+    for (auto& ch : prefix)
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    if (prefix == "file://") spelling.erase(0, 7);
+    for (auto& ch : spelling) if (ch == '/') ch = '\\';
+    return spelling;
+}
+
 class artwork_identity_error : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
@@ -256,6 +270,7 @@ class artwork_batch_plan {
     };
     artwork_journal& journal_;
     std::set<std::string> physical_;
+    std::map<std::string, std::string> target_spellings_;
     std::map<std::pair<std::string, std::string>, std::size_t> destinations_;
     std::vector<operation> operations_;
     std::function<std::string(const char*)> identity_;
@@ -270,6 +285,12 @@ class artwork_batch_plan {
         identity_ = {};
         destination_identity_ = {};
         version_ = {};
+    }
+    bool claim_spelling(const std::string& key, const char* path) {
+        const auto spelling = artwork_plan_path_spelling(path);
+        if (spelling.empty()) return false;
+        const auto admitted = target_spellings_.emplace(key, spelling);
+        return admitted.second || admitted.first->second == spelling;
     }
     std::string capture_version(const char* path) {
         if (!version_) return {};
@@ -312,7 +333,8 @@ public:
         }
         try {
             const auto key = artwork_plan_path_key(path);
-            if (key.empty() || !physical_.insert(key).second) { reject(); return false; }
+            if (key.empty() || !claim_spelling(key, path) ||
+                !physical_.insert(key).second) { reject(); return false; }
             if (identity_) {
                 const auto id = capture_identity(path);
                 if (id.empty() || !physical_identities_.emplace(id, key).second) { reject(); return false; }
@@ -328,7 +350,8 @@ public:
         if (phase_ != artwork_plan_phase::building) return reject();
         try {
         const auto key = artwork_plan_path_key(path);
-        if (key.empty() || !source || !*source || !action) return reject();
+        if (key.empty() || !source || !*source || !action ||
+            !claim_spelling(key, path)) return reject();
         const bool media = physical_.find(key) != physical_.end();
         if ((slot.empty() && media) || (!slot.empty() && !media)) return reject();
         capture_version(path);

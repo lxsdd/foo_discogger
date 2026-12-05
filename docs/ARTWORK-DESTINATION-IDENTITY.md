@@ -154,3 +154,22 @@ embedded writers. The tests require the original failure, appropriate read-only
 observation, independently checked image state, unchanged precommit bytes/time
 and preserved physical FLAC metadata. These deterministic fault boundaries are
 not simulated physical storage failures and are compiled only in runner QA.
+
+## Case-preserving target spelling
+
+The conservative ASCII-folded path key is a collision key, not proof of path
+identity. The plan also binds each key to its case-preserving spelling, with
+only the supported file URI wrapper and slash direction normalized. A different
+spelling under the same folded key rejects the complete batch, even when both
+entries use the same source, slot and overwrite policy. This also applies when
+an embedded destination differs from the protected media spelling. Otherwise,
+a case-sensitive directory could contain two distinct names that the planner
+silently collapses, or an absent case variant could be lost. Exact spelling
+and compatible native evidence continue to deduplicate. Distinct Unicode,
+junction and hard-link aliases remain covered by the native evidence guards.
+
+Portable tests model equal and distinct native IDs, missing targets and
+embedded spelling mismatch, requiring zero preparation and zero dispatch.
+The shared original native fixture adds existing and absent ASCII case alias
+rejections. This conservative policy does not require enabling case-sensitive
+directories on the runner and does not claim their exhaustive qualification.

@@ -210,7 +210,7 @@ void artwork_batch_plan_cases() {
     auto action=[&](){++writes;return true;};
     assert(plan.protect_physical("C:/music/a.flac"));
     assert(plan.stage("C:/music/cover.jpg", "", "image-A", false, 0, action)==admission::added);
-    assert(plan.stage("file://C:/MUSIC/Cover.JPG", "", "image-A", false, 4, action)==admission::duplicate);
+    assert(plan.stage(R"(FILE://C:\music\cover.jpg)", "", "image-A", false, 4, action)==admission::duplicate);
     assert(plan.stage("C:/music/cover.jpg", "", "image-A", false, 4, action)==admission::duplicate);
     assert(plan.stage("C:/music/a.flac", "front", "image-A", true, 1, action)==admission::added);
     assert(plan.stage("C:/music/a.flac", "back", "image-B", true, 2, action)==admission::added);
@@ -222,6 +222,43 @@ void artwork_batch_plan_cases() {
     bool repeated=false;
     try {plan.execute([](){}, [](std::size_t){});} catch(const std::logic_error&){repeated=true;}
     assert(repeated && writes==3);
+    // Folded lexical keys are collision guards, not equality proofs.
+    // Test both same and distinct synthetic native identities as well as
+    // absent targets and a case-variant embedded destination.
+    assert(artwork_plan_path_spelling(R"(FILE://C:\Music\Cover.jpg)") ==
+           artwork_plan_path_spelling("C:/Music/Cover.jpg"));
+    assert(artwork_plan_path_spelling("C:/Music/Cover.jpg") !=
+           artwork_plan_path_spelling("C:/Music/cover.jpg"));
+    for (int mode = 0; mode < 4; ++mode) {
+        artwork_journal collision;
+        int writes_case = 0, prepares_case = 0;
+        auto native_id = [&](const char* path) -> std::string {
+            if (mode == 2) return {};
+            if (mode == 1) return std::string(path);
+            return "same-native-object";
+        };
+        auto prospective_id = [&](const char* path) -> std::string {
+            return mode == 1 ? std::string(path) : "same-prospective-object";
+        };
+        artwork_batch_plan batch(collision, native_id, prospective_id);
+        auto action_case = [&](){++writes_case; return true;};
+        auto prepare_case = [&](){++prepares_case;};
+        if (mode == 3) {
+            assert(batch.protect_physical("C:/Music/Track.flac"));
+            assert(batch.stage("C:/Music/track.flac", "front", "A", true, 0,
+                               action_case, prepare_case) == admission::rejected);
+        } else {
+            assert(batch.stage("C:/Music/Cover.jpg", "", "A", true, 0,
+                               action_case, prepare_case) == admission::added);
+            assert(batch.stage("C:/Music/cover.jpg", "", "A", true, 1,
+                               action_case, prepare_case) == admission::rejected);
+        }
+        bool denied = false;
+        try { batch.execute([](){}, [](std::size_t){}); }
+        catch (const std::logic_error&) { denied = true; }
+        assert(denied && batch.phase() == phase::rejected &&
+               writes_case == 0 && prepares_case == 0 && collision.plan_dispatched() == 0);
+    }
     // Stop before dispatch or after a partial commit; no replay of earlier work.
     for (int mode=0;mode<3;++mode) {
         artwork_journal partial;

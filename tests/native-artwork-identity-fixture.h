@@ -161,6 +161,18 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
         require(plan.stage(p(alias).c_str(), {}, "A", true, 1, action) == admission::rejected,
                 "Distinct existing sidecar alias was silently deduplicated");
     });
+    // ASCII folding used to collapse these spellings before native
+    // destination evidence could prevent silent same-source deduplication.
+    phase = "ascii-case-spelling-denial";
+    for (const auto& pair : {std::make_pair(other, directory / "OTHER.BIN"),
+                            std::make_pair(missing, directory / "MISSING.JPG")}) {
+        reject_plan([&](auto& plan, auto action) {
+            require(plan.stage(p(pair.first).c_str(), {}, "A", true, 0, action) == admission::added,
+                    "Cannot stage original ASCII spelling");
+            require(plan.stage(p(pair.second).c_str(), {}, "A", true, 1, action) == admission::rejected,
+                    "Case-folded ASCII spelling silently collapsed a destination");
+        });
+    }
     phase = "prospective-parent-evidence";
     auto destination = make_artwork_native_destination_reader();
     const auto future_unicode = directory / std::filesystem::path(L"C\u00dcVER.jpg");
