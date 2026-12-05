@@ -144,6 +144,9 @@ static void runner_qa_numbered_track_matching(metadb_handle_list_cref files) {
                 writer.m_track_mappings[0].enabled != (expected != MATCH_FAIL) ||
                 writer.m_track_mappings[0].file_index != 0)
                 throw std::runtime_error("Native explicit track-version veto failed");
+            using discogger_match_policy::review_reason;
+            if (writer.m_match_review_reason != (expected == MATCH_FAIL ? review_reason::version : review_reason::none))
+                throw std::runtime_error("Native track-version reason stale or absent");
         };
         version_case("Song (Radio Edit)", "Song [Extended Mix]", true, MATCH_FAIL);
         version_case("Song (Radio Edit)", "Song [Extended Mix]", false, MATCH_FAIL);
@@ -174,6 +177,9 @@ static void runner_qa_numbered_track_matching(metadb_handle_list_cref files) {
                 writer.m_track_mappings[0].enabled != (expected != MATCH_FAIL) ||
                 writer.m_track_mappings[0].file_index != 0)
                 throw std::runtime_error("Native existing release-ID veto failed");
+            using discogger_match_policy::review_reason;
+            if (writer.m_match_review_reason != (expected == MATCH_FAIL ? review_reason::release_id : review_reason::none))
+                throw std::runtime_error("Native release-ID reason stale or absent");
         };
         release_id_case("410998", nullptr, true, MATCH_SUCCESS);
         release_id_case("000410998", nullptr, true, MATCH_SUCCESS);
@@ -1677,6 +1683,39 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 throw std::runtime_error("Second-disc fallback row lost resolved remix identity");
         };
         check(true);
+        // Exercise the real status HWND, not a duplicate caption renderer.
+        {
+            using discogger_match_policy::review_reason;
+            const auto prior_status = writer->m_match_status;
+            const auto prior_reason = writer->m_match_review_reason;
+            writer->m_match_status = MATCH_FAIL;
+            const auto verify_reason = [&](review_reason reason, const char* expected) {
+                writer->m_match_review_reason = reason;
+                dialog.match_message_update();
+                pfc::string8 caption;
+                uGetDlgItemText(dialog.m_hWnd, IDC_STATIC_MATCH_TRACKS_MSG, caption);
+                if (std::string(caption.c_str()).find(expected) == std::string::npos)
+                    throw std::runtime_error("Native matching status reason not rendered");
+            };
+            verify_reason(review_reason::numbering, "CHECK NUMBERS");
+            verify_reason(review_reason::version, "MIX CONFLICT");
+            verify_reason(review_reason::release_id, "CHECK RELEASE ID");
+            // Manual override must hide stale automatic veto reasons.
+            dialog.match_message_update(match_manual);
+            pfc::string8 caption;
+            uGetDlgItemText(dialog.m_hWnd, IDC_STATIC_MATCH_TRACKS_MSG, caption);
+            if (!caption.equals(match_manual))
+                throw std::runtime_error("Native manual status retained automatic conflict");
+            writer->m_match_status = MATCH_SUCCESS;
+            dialog.match_message_update();
+            uGetDlgItemText(dialog.m_hWnd, IDC_STATIC_MATCH_TRACKS_MSG, caption);
+            if (std::string(caption.c_str()).find("CHECK RELEASE ID") != std::string::npos)
+                throw std::runtime_error("Native successful status retained automatic conflict");
+            writer->m_match_status = prior_status;
+            writer->m_match_review_reason = prior_reason;
+            dialog.match_message_update();
+            log_msg("DISCOGGER_NATIVE_MATCH_REVIEW_REASON_QA=PASS");
+        }
         // A changed active manual mapping must refresh the original presenter
         // even when the physical file selection is unchanged.
         writer->m_track_mappings[0].discogs_disc = 0;
@@ -2306,6 +2345,7 @@ void CTrackMatchingDialog::match_message_update(pfc::string8 local_msg) {
 		goto showwindow;
 	case MATCH_FAIL:
 		newmessage.set_string(match_failed);
+        newmessage << discogger_match_policy::review_suffix(m_tag_writer->m_match_review_reason);
 		goto showwindow;
 	case MATCH_ASSUME:
 		newmessage.set_string(match_assumed);

@@ -4,6 +4,7 @@
 #include "error_manager.h"
 #include "track_matching_utils.h"
 #include "discogger_mapping_snapshot.h"
+#include "discogger_match_policy.h"
 
 #define MATCH_NA       -1
 #define MATCH_SUCCESS   0
@@ -94,6 +95,7 @@ public:
 	PreView tag_results_mask_mode = PreView::Undef;
 
 	int m_match_status = -1;
+    discogger_match_policy::review_reason m_match_review_reason = discogger_match_policy::review_reason::none;
 
 private:
 

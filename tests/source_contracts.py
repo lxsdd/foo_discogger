@@ -3980,3 +3980,14 @@ assert 'compatible_local_release_id(release->id.c_str(), count,' in matching
 assert 'Native existing release-ID veto failed' in number_qa_source
 assert 'nullptr, nullptr, "411002", "411003"' in domain_qa
 print('PASS: existing conflicting local release identity vetoes the complete automatic mapping.')
+
+# Final automatic veto reasons are rendered only for MATCH_FAIL.
+assert 'auto reason = review_reason::none;' in match_entry
+assert 'm_match_review_reason = reason;' in match_entry
+assert 'reason = review_reason::version;' in match_entry
+assert 'reason = review_reason::release_id;' in match_entry
+assert 'review_suffix(m_tag_writer->m_match_review_reason)' in number_qa_source
+assert 'Native track-version reason stale or absent' in number_qa_source
+assert 'Native release-ID reason stale or absent' in number_qa_source
+assert 'DISCOGGER_NATIVE_MATCH_REVIEW_REASON_QA=PASS' in number_qa_source
+print('PASS: final automatic veto reasons are reset and rendered in the original matching status control.')

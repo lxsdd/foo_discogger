@@ -1,4 +1,6 @@
 #include "../discogger_duration_match.h"
+#include "../discogger_match_policy.h"
+#include <string_view>
 #include <cassert>
 #include <cstddef>
 // A single mismatched mix cannot borrow unused tolerance from other tracks.
@@ -35,6 +37,12 @@ void per_track_duration_cases() {
 
 int main() {
     per_track_duration_cases();
+    using discogger_match_policy::review_reason;
+    using discogger_match_policy::review_suffix;
+    assert(std::string_view(review_suffix(review_reason::none)).empty());
+    assert(std::string_view(review_suffix(review_reason::numbering)) == ", CHECK NUMBERS");
+    assert(std::string_view(review_suffix(review_reason::version)) == ", MIX CONFLICT");
+    assert(std::string_view(review_suffix(review_reason::release_id)) == ", CHECK RELEASE ID");
     using namespace discogger_matching;
     const int max = (std::numeric_limits<int>::max)();
     const int min = (std::numeric_limits<int>::min)();

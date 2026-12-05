@@ -101,6 +101,8 @@ void TagWriter::match_tracks() {
     // disable every approval, including those supplied by duration matching.
     track_mappings_list_type candidate;
     int status = route_discogs_track_order(candidate);
+    using discogger_match_policy::review_reason;
+    auto reason = review_reason::none;
     const auto action = discogger_match_policy::for_status(status, MATCH_SUCCESS, MATCH_ASSUME);
     if (action == discogger_match_policy::action::assume) {
         // Only an explicitly configured assumption may use list order.
@@ -120,22 +122,29 @@ void TagWriter::match_tracks() {
     }
     if ((action == discogger_match_policy::action::preserve ||
          action == discogger_match_policy::action::assume) && status != MATCH_FAIL &&
-        CONF.match_tracks_using_number && !numbered_release_hints_match(candidate))
+        CONF.match_tracks_using_number && !numbered_release_hints_match(candidate)) {
+        reason = review_reason::numbering;
         status = MATCH_FAIL;
+    }
     // Number, duration and explicitly assumed order cannot erase a known
     // different mix of the same track. Manual mapping remains available.
     if ((status == MATCH_SUCCESS || status == MATCH_ASSUME) &&
-        conflicting_track_version_hints(candidate))
+        conflicting_track_version_hints(candidate)) {
+        reason = review_reason::version;
         status = MATCH_FAIL;
+    }
     if ((status == MATCH_SUCCESS || status == MATCH_ASSUME) &&
-        !compatible_local_release_hints(candidate))
+        !compatible_local_release_hints(candidate)) {
+        reason = review_reason::release_id;
         status = MATCH_FAIL;
+    }
     if (discogger_match_policy::for_status(status, MATCH_SUCCESS, MATCH_ASSUME) ==
         discogger_match_policy::action::disable) {
         for (size_t i = 0; i < candidate.get_count(); ++i) candidate[i].enabled = false;
     }
     m_track_mappings = std::move(candidate);
     m_match_status = status;
+    m_match_review_reason = reason;
 }
 
 bool TagWriter::numbered_release_hints_match(const track_mappings_list_type& mappings) {

@@ -365,3 +365,18 @@ Portable and original native tests cover correct, padded, missing, different,
 malformed and multiple IDs, and a conflicting second file in a reversed
 unique-duration mapping. They restore synthetic metadata and do not write
 physical files. Exact CI and protected live acceptance remain separate.
+
+## Native matching status: final review reason
+
+The existing matching status now distinguishes a final number/edition-counter
+check, explicit track version conflict, or existing release-ID check. Reasons
+are bounded fixed labels, not file paths, titles, IDs or credentials. The
+first failed final guard is displayed; earlier generic matcher failures keep
+the existing status and count-mismatch behavior. No decision or write policy
+changes. Each matching attempt stages a fresh reason, and manual/successful
+status never renders a stale automatic veto label. The actual original-host
+number/version/release-ID fixtures check reason assignment and recovery, and
+the original status HWND fixture checks the rendered reason plus manual and
+success transitions. Portable coverage verifies the fixed caption mapping.
+This is a status-text improvement; interactive accessibility and clipping
+acceptance on the user's display remain separate.
