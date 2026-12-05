@@ -156,13 +156,23 @@ inline std::string without_terminal_mix_suffix_once(std::string_view title) {
     // Preserve unrecognized subtitles (e.g. " - Live"). Only a recognized
     // terminal label may change the review-only discovery base.
     constexpr std::string_view separators[] = {" - ", " – ", " — "};
+    // Resolve the rightmost separator across ALL dash spellings first.
+    // Otherwise an earlier artist/title separator could consume the title
+    // as part of a named Remix/Remaster when a later dash uses Unicode.
+    std::size_t last = std::string::npos, separator_size = 0;
     for (const auto separator : separators) {
         const auto at = lower.rfind(separator);
-        if (at == std::string::npos || at == 0) continue;
-        const std::string_view tail(lower.data() + at + separator.size(),
-                                    lower.size() - at - separator.size());
+        if (at != std::string::npos &&
+            (last == std::string::npos || at > last)) {
+            last = at;
+            separator_size = separator.size();
+        }
+    }
+    if (last != std::string::npos && last > 0) {
+        const std::string_view tail(lower.data() + last + separator_size,
+                                    lower.size() - last - separator_size);
         if (recognized_terminal_version(tail, false))
-            return trim_copy(std::string_view(clean).substr(0, at));
+            return trim_copy(std::string_view(clean).substr(0, last));
     }
     return clean;
 }
