@@ -3683,7 +3683,14 @@ assert validation.index("HARD GATE - local clean non-QA install-package readback
 assert "python scripts/qualify-component-package.py --upgrade" in validation
 assert 'str(root / "scripts/host-discogger-upgrade.py")' in package_qualifier
 assert 'old_hash != new_hash' in upgrade_host and 'history_rows(profile) == custom_history' in upgrade_host
-assert 'exercise_upgrade(exe, folders, databases, old, new, start=mapping_host)' in upgrade_host
+assert 'exercise_upgrade(exe, folders, databases, old, new, start=mapping_host, seed_mirrors=seed_mirrors)' in upgrade_host
+layout_host = (root / "scripts/host_package_layout.py").read_text(encoding="utf-8")
+assert 'native_package_layout(host, arch)' in package_host and 'native_package_layout(host, arch)' in upgrade_host
+assert 'write_seed_mirrors(seed_mirrors, data)' in package_host
+assert 'write_seed_mirrors(seed_mirrors, old)' in upgrade_host
+assert 'verify_seed_mirrors(seed_mirrors, new)' in upgrade_host
+assert 'layout_selftest()' in package_host
+assert 'alternate seed inventory must contain only the database template' in layout_host
 assert 'require(mapping_host.complete()' in upgrade_host
 assert 'DISCOGGER_TWO_BINARY_MAPPING_UPGRADE_' in upgrade_host
 assert 'inspect(proc)' in package_host and 'native mapping inspection changed module identity' in package_host
@@ -3693,6 +3700,7 @@ assert 'startup_guard_selftest()' in package_host
 assert package_host.count('timeout=15, allow_setup=False') == 2
 assert 'DISCOGGER_MAPPING_WINDOW_DIAGNOSTIC' in package_host
 assert 'DISCOGGER_STARTUP_UNKNOWN_WINDOW' in startup_guard
+assert 'DISCOGGER_STARTUP_TERMINAL_WINDOW' in startup_guard and 'diagnostic_text_allowed' in startup_guard
 assert 'unknown' in startup_guard and 'elif errors:' in startup_guard
 print("PASS: separately built pinned predecessor and actual mod archive upgrade gate wired; no public artifacts.")
 
@@ -3701,6 +3709,9 @@ import ast
 installer_assignment = next(node for node in ast.parse(package_host).body
     if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "INSTALLERS" for target in node.targets))
 package_pins = ast.literal_eval(installer_assignment.value)
+layout_assignment = next(node for node in ast.parse(layout_host).body
+    if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "COMPONENT_DIR" for target in node.targets))
+assert ast.literal_eval(layout_assignment.value) == {arch: directory for arch, (_, directory) in package_pins.items()}
 gui_script = (root / "scripts/host-discogger-gui.ps1").read_text(encoding="utf-8-sig")
 gui_pin_rows = re.findall(r"(?m)^\s*(Win32|x64) = @\{ Url='([^']+)'; Hash='([0-9A-Fa-f]+)'; PE=0x[0-9A-Fa-f]+; Dir='([^']+)' \}", gui_script)
 assert len(gui_pin_rows) == 2 and set(package_pins) == {"Win32", "x64"}

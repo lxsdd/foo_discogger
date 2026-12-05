@@ -14,6 +14,8 @@ import time
 import zipfile
 from host_startup_guard import (wait_for_ready, startup_guard_selftest,
                                 describe_native_window, is_main_title)
+from host_package_layout import (native_package_layout, write_seed_mirrors, verify_seed_mirrors,
+                                 seed_paths, layout_selftest)
 
 MEMBERS = ("foo_discogger.dll", "foo_discogs_help.html", "titleformat_help.css", "foo_discogger.dll.db")
 DB = MEMBERS[-1]
@@ -340,7 +342,8 @@ def start_and_check(exe, folders, databases, expected_dll, expect_error=False, *
             proc.wait(timeout=10)
 
 
-def exercise_profile(exe, folders, databases, data, dll_hash, start=start_and_check):
+def exercise_profile(exe, folders, databases, data, dll_hash, start=start_and_check, *, seed_mirrors=()):
+    seeds = seed_paths(folders, seed_mirrors, data)
     with tempfile.TemporaryDirectory(dir=exe.parent.parent) as fixture:
         source = Path(fixture) / DB
         source.write_bytes(data[DB])
@@ -350,13 +353,15 @@ def exercise_profile(exe, folders, databases, data, dll_hash, start=start_and_ch
     require(credit_rows(profile) == original_rows, "first-start credit definitions differ from package")
     custom_rows = add_credit(profile)
     # A reinstall/restart must not need the bundled seed when a valid profile exists.
-    for folder in folders:
-        (folder / DB).unlink()
+    for seed in seeds:
+        seed.unlink()
     print("DISCOGGER_PACKAGE_STAGE=restart_without_seed", flush=True)
     require(start(exe, folders, databases, dll_hash) == profile, "profile location changed")
     require(credit_rows(profile) == custom_rows, "existing credit definitions lost on restart")
-    for folder in folders:
-        (folder / DB).write_bytes(data[DB])
+    for seed in seeds:
+        with seed.open('xb') as stream:
+            stream.write(data[DB])
+    verify_seed_mirrors(seed_mirrors, data)
     # Simulate a missing database after a previous successful config initialization.
     # Only the disposable fixture is removed; this does not restore lost user data.
     profile.unlink()
@@ -372,6 +377,7 @@ def exercise_profile(exe, folders, databases, data, dll_hash, start=start_and_ch
     require(profile.read_bytes() == damaged, "damaged existing database overwritten")
     for folder in folders:
         require(all((folder / n).read_bytes() == data[n] for n in MEMBERS), "extracted package member changed")
+    verify_seed_mirrors(seed_mirrors, data)
 
 
 def qualify_host(arch, package, archive_hash, dll_hash, db_hash):
@@ -381,7 +387,6 @@ def qualify_host(arch, package, archive_hash, dll_hash, db_hash):
     runner = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     require(package.resolve(strict=True).is_relative_to(runner), "package outside runner temporary directory")
     data = unpack(package, archive_hash, dll_hash, db_hash)
-    _, component_dir = INSTALLERS[arch]
     installer = installer_path(runner, arch)
     no_host()
     with tempfile.TemporaryDirectory(prefix="discogger-clean-package-host-", dir=runner) as temp:
@@ -391,20 +396,20 @@ def qualify_host(arch, package, archive_hash, dll_hash, db_hash):
         require(exe.is_file(), "official host executable missing")
         require(pe_machine(exe) == (0x14C if arch == "Win32" else 0x8664), "wrong native host architecture")
         (host / "portable_mode_enabled").touch(exist_ok=True)
-        roots = (host, host / "profile")
-        folders = [p / component_dir / "foo_discogger" for p in roots]
-        databases = [p / "configuration" / DB for p in roots]
+        folders, databases, seed_mirrors = native_package_layout(host, arch)
         for p in databases:
             p.parent.mkdir(parents=True, exist_ok=True)
             require(not p.exists(), "fresh host already contains Discogger database")
         for folder in folders:
             materialize(folder, data)
-        exercise_profile(exe, folders, databases, data, dll_hash)
+        write_seed_mirrors(seed_mirrors, data)
+        exercise_profile(exe, folders, databases, data, dll_hash, seed_mirrors=seed_mirrors)
     print(f"DISCOGGER_CLEAN_PACKAGE_PROFILE_{arch}=PASS first_start restart_preservation missing_db_recovery corrupt_db_refusal")
 
 
 def selftest():
     startup_wait_selftest()
+    layout_selftest()
     # Synthetic cache fixtures: no installer downloads or executions.
     for arch, (sha, _) in INSTALLERS.items():
         require(re.fullmatch(r"[0-9a-f]{64}", sha) is not None, "invalid production installer pin: " + arch)
@@ -548,19 +553,26 @@ def selftest():
         databases[0].rmdir()
         # Exercise the actual sequence on SQLite files with a fake host boundary.
         # This is not a Windows or foobar2000 execution.
-        def fixture_cycle(label, overwrite=False, repair_corrupt=False):
+        def fixture_cycle(label, overwrite=False, repair_corrupt=False, single=False):
             cycle = root / label
             host = cycle / "host"
             host.mkdir(parents=True)
-            folders = [host / "user-components" / "foo_discogger"]
-            databases = [host / "configuration" / DB]
-            databases[0].parent.mkdir()
+            mirrors = []
+            if single:
+                folders, databases, mirrors = native_package_layout(host, "Win32")
+            else:
+                folders = [host / "user-components" / "foo_discogger"]
+                databases = [host / "configuration" / DB]
+            for db in databases:
+                db.parent.mkdir(parents=True, exist_ok=True)
             materialize(folders[0], data)
+            write_seed_mirrors(mirrors, data)
             observed = []
             def fake_start(exe, dirs, dbs, dll_hash, expect_error=False):
                 assert exe == host / "foobar2000.exe" and dirs == folders and dbs == databases
                 assert dll_hash == expected[1]
-                destination, source = dbs[0], dirs[0] / DB
+                destination, source = (dbs[1], mirrors[0] / DB) if single else (dbs[0], dirs[0] / DB)
+                require(len(list(host.rglob(MEMBERS[0]))) == 1, "duplicate simulated package DLL")
                 observed.append((destination.exists(), source.exists(), expect_error))
                 if expect_error:
                     assert destination.read_bytes() == b"synthetic invalid database"
@@ -572,12 +584,15 @@ def selftest():
                 elif overwrite:
                     destination.write_bytes(data[DB])
                 return destination
-            exercise_profile(host / "foobar2000.exe", folders, databases, data, expected[1], start=fake_start)
+            exercise_profile(host / "foobar2000.exe", folders, databases, data, expected[1], start=fake_start, seed_mirrors=mirrors)
             assert observed == [(False, True, False), (True, False, False),
                                 (False, True, False), (True, True, True)]
         fixture_cycle("positive-cycle")
+        fixture_cycle("single-archive-crossed-profile", single=True)
         for name, changes in (("reset-profile", {"overwrite": True}),
-                              ("replace-damaged", {"repair_corrupt": True})):
+                              ("replace-damaged", {"repair_corrupt": True}),
+                              ("single-reset", {"overwrite": True, "single": True}),
+                              ("single-replace-damaged", {"repair_corrupt": True, "single": True})):
             try:
                 fixture_cycle(name, **changes)
             except RuntimeError:

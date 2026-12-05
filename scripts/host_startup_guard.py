@@ -22,6 +22,16 @@ def is_main_title(title):
                         flags=re.IGNORECASE) is not None
 
 
+def diagnostic_text_allowed(kind, style):
+    """Only labels, buttons and non-password read-only edit/richedit text."""
+    kind = kind.casefold()
+    if kind in ('static', 'button'):
+        return True
+    if kind == 'edit' or kind.startswith('richedit'):
+        return style is not None and bool(style & 0x0800) and not bool(style & 0x0020)
+    return False
+
+
 def describe_native_window(pid, hwnd, title):
     """Best-effort, bounded, read-only diagnostic; no edits or button clicks."""
     prefix = f"title={title[:160]!r}"
@@ -34,8 +44,14 @@ def describe_native_window(pid, hwnd, title):
         u.GetWindowThreadProcessId.restype = w.DWORD
         u.IsWindowVisible.argtypes = [w.HWND]
         u.IsWindowVisible.restype = w.BOOL
+        u.IsChild.argtypes = [w.HWND, w.HWND]
+        u.IsChild.restype = w.BOOL
         u.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
         u.GetClassNameW.restype = ctypes.c_int
+        u.GetWindowLongW.argtypes = [w.HWND, ctypes.c_int]
+        u.GetWindowLongW.restype = w.LONG
+        u.GetDlgCtrlID.argtypes = [w.HWND]
+        u.GetDlgCtrlID.restype = ctypes.c_int
         u.EnumChildWindows.argtypes = [w.HWND, callback, w.LPARAM]
         u.EnumChildWindows.restype = w.BOOL
         u.SendMessageTimeoutW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM,
@@ -53,31 +69,41 @@ def describe_native_window(pid, hwnd, title):
         if not owned_visible(hwnd):
             return prefix + ' body=window disappeared or ownership changed'
         kind = cls(hwnd)
-        labels = []
+        controls = []
         visited = reads = 0
 
         @callback
         def collect(h, _):
             nonlocal visited, reads
             visited += 1
-            if visited > 64 or reads >= 4:
+            if visited > 64:
                 return False
-            # Only visible static text of this process. No edit fields or
-            # arbitrary control data; at most 4 bounded reads.
-            if not owned_visible(h) or cls(h).casefold() != 'static':
+            if not owned_visible(h) or not u.IsChild(hwnd, h):
                 return True
-            reads += 1
-            buf = ctypes.create_unicode_buffer(513)
-            count = ctypes.c_size_t()
-            if u.SendMessageTimeoutW(h, 0x000D, len(buf), ctypes.addressof(buf),
-                                     2, 200, ctypes.byref(count)) and buf.value:
-                labels.append(buf.value[:512])
+            control_kind = cls(h)
+            ctypes.set_last_error(0)
+            style = u.GetWindowLongW(h, -16)  # GWL_STYLE, 32-bit on both architectures
+            if style == 0 and ctypes.get_last_error():
+                style = None
+            record = {'class': control_kind, 'id': u.GetDlgCtrlID(h)}
+            if reads < 12 and diagnostic_text_allowed(control_kind, style):
+                reads += 1
+                buf = ctypes.create_unicode_buffer(513)
+                count = ctypes.c_size_t()
+                if u.SendMessageTimeoutW(h, 0x000D, len(buf), ctypes.addressof(buf),
+                                         2, 200, ctypes.byref(count)) and owned_visible(h) and u.IsChild(hwnd, h):
+                    # No editable input, password field, arbitrary control or
+                    # user media is read. Bounded static/read-only labels only.
+                    record['text'] = buf.value[:512]
+                else:
+                    record['text_unavailable'] = True
+            controls.append(record)
             return True
 
         u.EnumChildWindows(hwnd, collect, 0)
         if not owned_visible(hwnd):
             return prefix + ' body=window disappeared during observation'
-        return f'{prefix} class={kind!r} static_text={labels!r}'
+        return f'{prefix} class={kind!r} controls={controls!r}'
     except Exception as exc:
         return prefix + f' body=unavailable ({type(exc).__name__})'
 
@@ -138,6 +164,10 @@ def wait_for_ready(proc, databases, expect_error, *, windows, close_window,
             ready_since = ready_window = None
         time.sleep(0.25)
     if unknown:
+        # The first snapshot may precede creation of the dialog body. Retry
+        # at the terminal refusal, never dismiss it.
+        for h, title in unknown[:4]:
+            print('DISCOGGER_STARTUP_TERMINAL_WINDOW ' + describe(proc.pid, h, title), flush=True)
         raise RuntimeError('unexpected native startup modal: ' + repr([title for _, title in unknown]))
     raise RuntimeError('appearance setup still blocks native host' if appearance_pending else 'expected native startup state not observed')
 
@@ -187,7 +217,8 @@ def startup_guard_selftest():
             else:
                 require(expected is None and result == 'db' and now >= minimum, 'false readiness success')
         require(closed == list(expected_closed), 'unexpected automatic dismissal')
-        require(reports == list(expected_reports), 'missing or repeated diagnostic')
+        terminal = [(h, title) for h, title in view(now) if title != main[1] and title not in (setup[1], error[1])] if expected and expected.startswith('unexpected native startup modal:') else []
+        require(reports == list(expected_reports) + terminal[:4], 'missing or repeated diagnostic')
         cases += 1
 
     scenario(lambda t: [main])
@@ -205,6 +236,9 @@ def startup_guard_selftest():
     scenario(lambda t: [main], enabled=lambda t: t >= 3, minimum=5)
     scenario(lambda t: [main], enabled=lambda t: False, expected='expected native startup state not observed')
     scenario(lambda t: [main] if t < 1 else [(15, main[1])], minimum=3)
+    for kind, style, allowed in (('Static', 0, True), ('Button', None, True), ('Edit', 0x0800, True), ('RichEdit20W', 0x0800, True), ('RICHEDIT50W', 0x0800, True), ('Edit', 0, False), ('Edit', None, False), ('Edit', 0x0820, False), ('RichEdit20W', 0x0820, False), ('ComboBox', 0x0800, False), ('custom', 0x0800, False)):
+        require(diagnostic_text_allowed(kind, style) == allowed, 'unsafe diagnostic text policy')
+    print('PASS: diagnostic text policy (11 cases; no mutable input or password read)')
     print(f'PASS: strict native startup readiness ({cases} unknown-modal/identity/late-setup cases)')
     return cases
 

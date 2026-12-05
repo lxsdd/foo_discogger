@@ -87,13 +87,14 @@ def verify_members(folder, data):
                 (folder / name).read_bytes() == data[name] for name in MEMBERS), 'extracted package member changed')
 
 
-def replace_members(folders, old, new):
+def replace_members(folders, old, new, *, seed_mirrors=()):
     # Only the disposable package installation, never a profile database.
     # Validate all layouts before replacing either of them.
     for folder in folders:
         verify_members(folder, old)
-    for folder in folders:
-        for name in MEMBERS:
+    package_host.seed_paths(folders, seed_mirrors, old)
+    for folder, names in [(folder, MEMBERS) for folder in folders] + [(mirror, (DB,)) for mirror in seed_mirrors]:
+        for name in names:
             path = folder / name
             with tempfile.NamedTemporaryFile(dir=folder, prefix='.upgrade-', delete=False) as stream:
                 stage = Path(stream.name)
@@ -103,10 +104,12 @@ def replace_members(folders, old, new):
                 os.replace(stage, path)
             finally:
                 stage.unlink(missing_ok=True)
+    for folder in folders:
         verify_members(folder, new)
+    package_host.verify_seed_mirrors(seed_mirrors, new)
 
 
-def exercise_upgrade(exe, folders, databases, old, new, *, start=package_host.start_and_check, guard=package_host.no_host):
+def exercise_upgrade(exe, folders, databases, old, new, *, start=package_host.start_and_check, guard=package_host.no_host, seed_mirrors=()):
     require(set(old) == set(new) == set(MEMBERS), 'wrong upgrade member inventory')
     old_hash, new_hash = digest(old[MEMBERS[0]]), digest(new[MEMBERS[0]])
     require(old_hash != new_hash, 'predecessor and mod DLL are identical')
@@ -114,6 +117,7 @@ def exercise_upgrade(exe, folders, databases, old, new, *, start=package_host.st
     require(package_host.observed_database(databases) is None, 'upgrade requires a fresh disposable profile')
     for folder in folders:
         package_host.materialize(folder, old)
+    package_host.write_seed_mirrors(seed_mirrors, old)
     # Actual old DLL initializes the profile; no pre-seeding of user state.
     print('DISCOGGER_UPGRADE_STAGE=predecessor_first_start', flush=True)
     profile = start(exe, folders, databases, old_hash)
@@ -131,7 +135,7 @@ def exercise_upgrade(exe, folders, databases, old, new, *, start=package_host.st
             'predecessor lost synthetic user state')
     guard()
     before = digest(profile.read_bytes())
-    replace_members(folders, old, new)
+    replace_members(folders, old, new, seed_mirrors=seed_mirrors)
     require(digest(profile.read_bytes()) == before, 'package replacement modified profile before startup')
     print('DISCOGGER_UPGRADE_STAGE=mod_first_start', flush=True)
     require(start(exe, folders, databases, new_hash) == profile, 'upgrade profile relocated')
@@ -145,6 +149,7 @@ def exercise_upgrade(exe, folders, databases, old, new, *, start=package_host.st
     require(package_host.observed_database(databases) == profile, 'upgrade database identity changed')
     for folder in folders:
         verify_members(folder, new)
+    package_host.verify_seed_mirrors(seed_mirrors, new)
 
 
 def version(path):
@@ -170,7 +175,6 @@ def main(arch, package, archive_hash, dll_hash, db_hash):
     new = package_host.unpack(package, archive_hash, dll_hash, db_hash)
     clean_dll(new[MEMBERS[0]], arch)
     require(version(old_folder / MEMBERS[0]) == BASE_VERSION, 'incorrect predecessor version resource')
-    _, component_dir = package_host.INSTALLERS[arch]
     installer = package_host.installer_path(runner, arch)
     package_host.no_host()
     with tempfile.TemporaryDirectory(prefix='discogger-two-binary-upgrade-', dir=runner) as temp:
@@ -184,15 +188,13 @@ def main(arch, package, archive_hash, dll_hash, db_hash):
         exe = host / 'foobar2000.exe'
         require(exe.is_file() and package_host.pe_machine(exe) == MACHINES[arch], 'wrong original host executable')
         (host / 'portable_mode_enabled').touch(exist_ok=True)
-        roots = [host, host / 'profile']
-        folders = [p / component_dir / 'foo_discogger' for p in roots]
-        databases = [p / 'configuration' / DB for p in roots]
+        folders, databases, seed_mirrors = package_host.native_package_layout(host, arch)
         for db in databases:
             db.parent.mkdir(parents=True, exist_ok=True)
         mapping_root = root / "mapping-evidence"
         mapping_root.mkdir()
         mapping_host = MappingUpgradeHost(package_host, mapping_root, digest(old[MEMBERS[0]]), digest(new[MEMBERS[0]]))
-        exercise_upgrade(exe, folders, databases, old, new, start=mapping_host)
+        exercise_upgrade(exe, folders, databases, old, new, start=mapping_host, seed_mirrors=seed_mirrors)
         require(mapping_host.complete(), "incomplete two-binary mapping qualification")
     print(f'DISCOGGER_TWO_BINARY_MAPPING_UPGRADE_{arch}=PASS four_fresh_exports exact_dlls restart_preservation', flush=True)
     print(f'DISCOGGER_TWO_BINARY_DATABASE_UPGRADE_{arch}=PASS predecessor={BASE_SHA} mod={os.environ["GITHUB_SHA"]} credits_and_history_preserved')
@@ -222,9 +224,15 @@ def selftest():
             db.execute('INSERT INTO def_credit VALUES(1,"seed",NULL,NULL,"x")')
             db.execute('CREATE TABLE history_releases(id INTEGER PRIMARY KEY,release_id INT,title TEXT,date TEXT,cmd_id INT,cmd_text TEXT,artist_id INT,artist_name TEXT)')
             db.commit()
+        updated_seed = root / 'updated-seed.db'
+        updated_seed.write_bytes(seed.read_bytes())
+        with closing(sqlite3.connect(updated_seed)) as db:
+            db.execute('UPDATE def_credit SET name=? WHERE id=1', ('updated seed',))
+            db.commit()
+        require(updated_seed.read_bytes() != seed.read_bytes(), 'synthetic upgrade seeds must differ')
         for arch in MACHINES:
             old = {name:(seed.read_bytes() if name==DB else image(arch,b'old') if name==MEMBERS[0] else b'old resource') for name in MEMBERS}
-            new = {name:(seed.read_bytes() if name==DB else image(arch,b'new') if name==MEMBERS[0] else b'new resource') for name in MEMBERS}
+            new = {name:(updated_seed.read_bytes() if name==DB else image(arch,b'new') if name==MEMBERS[0] else b'new resource') for name in MEMBERS}
             folder = root / arch / 'members'
             package_host.materialize(folder, old)
             metadata = {'source_sha':BASE_SHA,'source_tree':BASE_TREE,'version':BASE_VERSION,'architecture':arch,'clean_nonqa':True,'members':{n:digest(old[n]) for n in MEMBERS}}
@@ -238,19 +246,29 @@ def selftest():
             (folder/MEMBERS[1]).write_bytes(b'tampered')
             reject(lambda: exact_inventory(folder,metadata,arch),'predecessor member hash mismatch')
             (folder/MEMBERS[1]).write_bytes(old[MEMBERS[1]])
-            def run(label, fault=None, module_root=0, database_root=1):
+            def run(label, fault=None, module_root=0, database_root=1, single=False):
                 host = root / arch / label / 'host'; host.mkdir(parents=True)
-                roots = (host,host/'profile')
-                folders = [p/'user-components'/'foo_discogger' for p in roots]
-                databases = [p/'configuration'/DB for p in roots]
+                mirrors = []
+                if single:
+                    folders, databases, mirrors = package_host.native_package_layout(host, arch)
+                else:
+                    roots = (host,host/'profile')
+                    folders = [p/'user-components'/'foo_discogger' for p in roots]
+                    databases = [p/'configuration'/DB for p in roots]
                 for db in databases: db.parent.mkdir(parents=True)
                 observed = []
                 def start(exe, dirs, dbs, dll_hash):
                     profile = dbs[database_root]; observed.append(dll_hash)
                     assert dirs==folders and dbs==databases
-                    source=dirs[module_root]
-                    assert digest((source/MEMBERS[0]).read_bytes())==dll_hash
-                    if not profile.exists(): profile.write_bytes((source/DB).read_bytes())
+                    source=dirs[0] if single else dirs[module_root]
+                    require(digest((source/MEMBERS[0]).read_bytes())==dll_hash, 'wrong simulated loaded DLL')
+                    if single:
+                        require(len(list(host.rglob(MEMBERS[0]))) == 1, 'duplicate simulated upgrade DLL')
+                        package_host.verify_seed_mirrors(mirrors, old if len(observed)<=2 else new)
+                    seed_source = mirrors[0] if single and profile.parent.parent != source.parent.parent else source
+                    if not profile.exists(): profile.write_bytes((seed_source/DB).read_bytes())
+                    if single and len(observed)==2 and fault=='seed-tampered': (mirrors[0]/DB).write_bytes(b'tampered')
+                    if single and len(observed)==2 and fault=='seed-extra-dll': (mirrors[0]/MEMBERS[0]).write_bytes(old[MEMBERS[0]])
                     if len(observed)==3 and fault=='reset': profile.write_bytes((source/DB).read_bytes())
                     if len(observed)==3 and fault=='history':
                         with closing(sqlite3.connect(profile)) as db: db.execute('DELETE FROM history_releases'); db.commit()
@@ -263,15 +281,18 @@ def selftest():
                         destination=dbs[1-database_root]; profile.rename(destination); return destination
                     if len(observed)==4 and fault=='restart': profile.write_bytes((source/DB).read_bytes())
                     return profile
-                exercise_upgrade(host/'foobar2000.exe',folders,databases,old,old if fault=='same' else new,start=start,guard=lambda:None)
+                exercise_upgrade(host/'foobar2000.exe',folders,databases,old,old if fault=='same' else new,start=start,guard=lambda:None,seed_mirrors=mirrors)
                 assert observed==[digest(old[MEMBERS[0]])]*2+[digest(new[MEMBERS[0]])]*2
             for i in range(2):
                 for j in range(2): run(f'positive-{i}-{j}',module_root=i,database_root=j)
+            for j in range(2): run(f'single-positive-{j}', database_root=j, single=True)
+            reject(lambda: run('single-seed-tampered', 'seed-tampered', single=True), 'alternate seed readback mismatch')
+            reject(lambda: run('single-seed-extra-dll', 'seed-extra-dll', single=True), 'only the database template')
             for fault, expected in [('reset','upgrade lost'),('history','upgrade lost'),('credit','upgrade lost'),('relocate','upgrade profile relocated'),('restart','mod restart lost'),('same','identical')]:
                 reject(lambda:run(fault,fault),expected)
             for row in HISTORY:
                 reject(lambda:run('lost-'+row[3],row[3]),'upgrade lost')
-    print('PASS: two-binary upgrade rehearsal, 8 positive/20 negative sequence cases, four real history families, pinned manifest and DLL rejection (simulated host boundary)')
+    print('PASS: two-binary upgrade rehearsal, 12 positive/24 negative sequence cases, four real history families, pinned manifest and DLL rejection (simulated host boundary)')
 
 
 if __name__ == '__main__':
