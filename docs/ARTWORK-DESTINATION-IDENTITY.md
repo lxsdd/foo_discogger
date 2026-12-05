@@ -173,3 +173,21 @@ embedded spelling mismatch, requiring zero preparation and zero dispatch.
 The shared original native fixture adds existing and absent ASCII case alias
 rejections. This conservative policy does not require enabling case-sensitive
 directories on the runner and does not claim their exhaustive qualification.
+
+## File/parent hierarchy conflicts
+
+A complete artwork batch cannot contain a file target that another target
+requires as a directory. The folded lexical map rejects either admission order
+at a component boundary (including protected media). The native prospective
+reader also checks missing-name ancestor relationships below the same verified
+existing parent identity using Windows ordinal case-insensitive comparison.
+This covers missing directory chains reached through a junction or Unicode
+case alias; the check does not confuse similarly prefixed sibling names.
+Rejection is terminal, before preparation, marker creation or any dispatch.
+
+Portable regressions cover both orders, nested and case-variant names, and a
+positive sibling-prefix case. The shared native fixture checks both orders
+through real junctions and Unicode spellings, and verifies that rejected
+prospective entries remain absent. Existing parents and files are still
+validated separately. This does not claim a lock against later external
+filesystem changes.

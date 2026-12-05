@@ -198,6 +198,34 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
                     "Prospective destination alias admitted twice");
         });
     }
+    // The first missing file could also be used as a parent through a
+    // junction or a different Unicode spelling. Neither order may dispatch.
+    phase = "prospective-file-parent-denial";
+    const auto nested_under_file = junction / std::filesystem::path(L"c\u00fcver.JPG") / "deep" / "front.jpg";
+    for (const auto& pair : {std::make_pair(future_unicode, nested_under_file),
+                             std::make_pair(nested_under_file, future_unicode),
+                             std::make_pair(missing, missing / "front.jpg"),
+                             std::make_pair(missing / "front.jpg", missing)}) {
+        reject_plan([&](auto& plan, auto action) {
+            require(plan.stage(p(pair.first).c_str(), {}, "A", true, 0, action) == admission::added,
+                    "Cannot stage original prospective hierarchy");
+            bool denied = false;
+            try {
+                denied = plan.stage(p(pair.second).c_str(), {}, "B", true, 1, action) == admission::rejected;
+            } catch (const artwork_identity_error&) { denied = true; }
+            require(denied, "Prospective file/parent conflict admitted");
+        });
+        check(!std::filesystem::exists(pair.first) && !std::filesystem::exists(pair.second),
+              "Rejected hierarchy created a prospective entry");
+    }
+    // Distinct names with a common prefix are not ancestor collisions.
+    phase = "prospective-prefix-positive-evidence";
+    {
+        auto reader = make_artwork_native_destination_reader();
+        const auto prefix_peer = junction / std::filesystem::path(L"c\u00fcver.JPG2") / "front.jpg";
+        check(reader(p(future_unicode).c_str()) != reader(p(prefix_peer).c_str()),
+              "Distinct prospective prefix names collided");
+    }
     phase = "missing-media-denial";
     {
         artwork_journal journal;

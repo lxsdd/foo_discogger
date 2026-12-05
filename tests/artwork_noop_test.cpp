@@ -259,6 +259,31 @@ void artwork_batch_plan_cases() {
         assert(denied && batch.phase() == phase::rejected &&
                writes_case == 0 && prepares_case == 0 && collision.plan_dispatched() == 0);
     }
+    // A future file cannot also be a future parent directory.
+    // Test both orders, nested paths and case-folded components; siblings
+    // with a common string prefix must remain independent.
+    for (int mode = 0; mode < 4; ++mode) {
+        artwork_journal hierarchy;
+        artwork_batch_plan batch(hierarchy);
+        int writes_tree = 0, prepares_tree = 0;
+        auto action_tree = [&](){++writes_tree; return true;};
+        auto prepare_tree = [&](){++prepares_tree;};
+        const char* first = mode == 0 ? "C:/art/cover.jpg" :
+                            mode == 1 ? "C:/art/cover.jpg/deep/front.jpg" :
+                            mode == 2 ? "C:/ART/COVER.JPG" : "C:/art/cover.jpg";
+        const char* second = mode == 0 ? "C:/art/cover.jpg/deep/front.jpg" :
+                             mode == 1 ? "C:/art/cover.jpg" :
+                             mode == 2 ? "C:/art/cover.jpg/front.jpg" : "C:/art/cover.jpg2/front.jpg";
+        assert(batch.stage(first, "", "A", true, 0, action_tree, prepare_tree) == admission::added);
+        const auto status = batch.stage(second, "", "B", true, 1, action_tree, prepare_tree);
+        assert(status == (mode == 3 ? admission::added : admission::rejected));
+        bool denied = false;
+        try { batch.execute([](){}, [](std::size_t){}); }
+        catch (const std::logic_error&) { denied = true; }
+        assert(denied == (mode != 3));
+        assert(writes_tree == (mode == 3 ? 2 : 0) && prepares_tree == writes_tree);
+        assert(hierarchy.plan_dispatched() == static_cast<std::size_t>(writes_tree));
+    }
     // Stop before dispatch or after a partial commit; no replay of earlier work.
     for (int mode=0;mode<3;++mode) {
         artwork_journal partial;

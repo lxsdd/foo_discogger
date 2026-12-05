@@ -289,8 +289,22 @@ class artwork_batch_plan {
     bool claim_spelling(const std::string& key, const char* path) {
         const auto spelling = artwork_plan_path_spelling(path);
         if (spelling.empty()) return false;
-        const auto admitted = target_spellings_.emplace(key, spelling);
-        return admitted.second || admitted.first->second == spelling;
+        const auto existing = target_spellings_.find(key);
+        if (existing != target_spellings_.end()) return existing->second == spelling;
+        // A planned file cannot also serve as a directory for another
+        // destination. Check both orders, with component boundaries.
+        for (auto split = key.find('\\'); split != std::string::npos;
+             split = key.find('\\', split + 1)) {
+            if (target_spellings_.find(key.substr(0, split)) != target_spellings_.end())
+                return false;
+        }
+        const auto directory_prefix = key + '\\';
+        const auto child = target_spellings_.lower_bound(directory_prefix);
+        if (child != target_spellings_.end() &&
+            child->first.compare(0, directory_prefix.size(), directory_prefix) == 0)
+            return false;
+        target_spellings_.emplace(key, spelling);
+        return true;
     }
     std::string capture_version(const char* path) {
         if (!version_) return {};

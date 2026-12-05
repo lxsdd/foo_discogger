@@ -39,6 +39,16 @@ class artwork_native_identity_reader {
         for (auto& ch : wide) if (ch == L'/') ch = L'\\';
         return wide;
     }
+    // The prospective names below share one verified existing parent ID.
+    // Compare only complete path components, using the same ordinal Windows
+    // case rule as destination equality. Lengths are UTF-16 code units.
+    static bool missing_ancestor(const std::wstring& parent, const std::wstring& child) {
+        if (parent.size() >= child.size() || child[parent.size()] != L'\\') return false;
+        const int length = static_cast<int>(parent.size());
+        const int compared = CompareStringOrdinal(parent.c_str(), length, child.c_str(), length, TRUE);
+        if (!compared) throw artwork_identity_error("Cannot compare prospective artwork parent names.");
+        return compared == CSTR_EQUAL;
+    }
     std::string object_identity(HANDLE raw, const BY_HANDLE_FILE_INFORMATION& basic) {
         // FILE_ID_INFO ABI (FileIdInfo = 18). The local layout also compiles
         // with the product's Windows 7 SDK target; no global WINVER change.
@@ -117,6 +127,8 @@ public:
                     const int compared = CompareStringOrdinal(name.first.c_str(), -1, remaining.c_str(), -1, TRUE);
                     if (!compared) throw artwork_identity_error("Cannot compare prospective artwork destination names.");
                     if (compared == CSTR_EQUAL) return name.second;
+                    if (missing_ancestor(name.first, remaining) || missing_ancestor(remaining, name.first))
+                        throw artwork_identity_error("Artwork file is also a planned parent directory; no writer authorized.");
                 }
                 const auto token = "missing-entry:" + std::to_string(++next_missing_);
                 names.emplace_back(remaining, token);
