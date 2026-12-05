@@ -3683,6 +3683,10 @@ assert validation.index("HARD GATE - local clean non-QA install-package readback
 assert "python scripts/qualify-component-package.py --upgrade" in validation
 assert 'str(root / "scripts/host-discogger-upgrade.py")' in package_qualifier
 assert 'old_hash != new_hash' in upgrade_host and 'history_rows(profile) == custom_history' in upgrade_host
+assert 'exercise_upgrade(exe, folders, databases, old, new, start=mapping_host)' in upgrade_host
+assert 'require(mapping_host.complete()' in upgrade_host
+assert 'DISCOGGER_TWO_BINARY_MAPPING_UPGRADE_' in upgrade_host
+assert 'inspect(proc)' in package_host and 'native mapping inspection changed module identity' in package_host
 print("PASS: separately built pinned predecessor and actual mod archive upgrade gate wired; no public artifacts.")
 
 # Both native test harnesses must agree on the exact pinned host installers.

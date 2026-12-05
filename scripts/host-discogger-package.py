@@ -316,8 +316,9 @@ def startup_wait_selftest():
     print(f"PASS: original package startup wait loop ({cases} delayed-modal/ready/fail-closed cases)")
 
 
-def start_and_check(exe, folders, databases, expected_dll, expect_error=False):
+def start_and_check(exe, folders, databases, expected_dll, expect_error=False, *, inspect=None):
     no_host()
+    require(inspect is None or not expect_error, "cannot inspect expected-error host")
     prior_database = observed_database(databases)
     if expect_error:
         require(prior_database is not None, "missing damaged database fixture")
@@ -332,6 +333,12 @@ def start_and_check(exe, folders, databases, expected_dll, expect_error=False):
         require(installed is not None, "missing portable profile database")
         require(prior_database is None or installed == prior_database, "profile database relocated")
         print(f"DISCOGGER_PACKAGE_LAYOUT module_root={module_index} database_root={databases.index(installed)} expected_error={expect_error}", flush=True)
+        if inspect is not None:
+            inspect(proc)
+            require(proc.poll() is None, "native host exited during mapping inspection")
+            modules = ps(f"(Get-Process -Id {proc.pid}).Modules | Where-Object {{$_.ModuleName -ieq 'foo_discogger.dll'}} | ForEach-Object {{$_.FileName}}")
+            require(verified_loaded_module(modules, folders, expected_dll) == module_index, "native mapping inspection changed module identity")
+            require(observed_database(databases) == installed, "native mapping inspection changed profile identity")
         subprocess.run([str(exe), "/exit"], cwd=exe.parent, check=True, timeout=20)
         require(proc.wait(timeout=25) == 0, "native host did not shut down cleanly")
         no_host()

@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from mapping_upgrade_host import MappingUpgradeHost
 
 spec = importlib.util.spec_from_file_location('package_host', Path(__file__).with_name('host-discogger-package.py'))
 package_host = importlib.util.module_from_spec(spec)
@@ -188,11 +189,20 @@ def main(arch, package, archive_hash, dll_hash, db_hash):
         databases = [p / 'configuration' / DB for p in roots]
         for db in databases:
             db.parent.mkdir(parents=True, exist_ok=True)
-        exercise_upgrade(exe, folders, databases, old, new)
+        mapping_root = root / "mapping-evidence"
+        mapping_root.mkdir()
+        mapping_host = MappingUpgradeHost(package_host, mapping_root, digest(old[MEMBERS[0]]), digest(new[MEMBERS[0]]))
+        exercise_upgrade(exe, folders, databases, old, new, start=mapping_host)
+        require(mapping_host.complete(), "incomplete two-binary mapping qualification")
+    print(f'DISCOGGER_TWO_BINARY_MAPPING_UPGRADE_{arch}=PASS four_fresh_exports exact_dlls restart_preservation', flush=True)
     print(f'DISCOGGER_TWO_BINARY_DATABASE_UPGRADE_{arch}=PASS predecessor={BASE_SHA} mod={os.environ["GITHUB_SHA"]} credits_and_history_preserved')
 
 
 def selftest():
+    import unittest
+    suite = unittest.defaultTestLoader.discover(str(Path(__file__).parent), pattern="test_mapping_upgrade_*.py")
+    require(suite.countTestCases() >= 13, "missing mapping upgrade regressions")
+    require(unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful(), "mapping upgrade regressions failed")
     def image(arch, marker=b''):
         data = bytearray(512)
         data[:2] = b'MZ'; struct.pack_into('<I', data,60,128); data[128:132] = b'PE\0\0'
