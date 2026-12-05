@@ -203,7 +203,7 @@ def main(arch, package, archive_hash, dll_hash, db_hash):
 def selftest():
     import unittest
     suite = unittest.defaultTestLoader.discover(str(Path(__file__).parent), pattern="test_mapping_upgrade_*.py")
-    require(suite.countTestCases() >= 59, "missing mapping upgrade regressions")
+    require(suite.countTestCases() >= 70, "missing mapping upgrade regressions")
     require(unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful(), "mapping upgrade regressions failed")
     def image(arch, marker=b''):
         data = bytearray(512)

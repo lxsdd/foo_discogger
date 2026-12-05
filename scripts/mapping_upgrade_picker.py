@@ -17,6 +17,7 @@ class Field:
     ancestry: tuple  # immediate parent first, excluding the verified picker
     usable: bool
     ancestors: tuple = ()  # native handles; empty in classic layout
+    ancestor_ids: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -25,16 +26,25 @@ class Target:
     button: int
     layout: str
     ancestors: tuple = ()
+    ancestor_ids: tuple = ()
 
 
 def field_layout(f):
     chain = tuple(x.casefold() for x in f.ancestry)
+    if any('search' in x for x in chain):
+        return None
     if f.cid == 0x480 and not chain:
         return 'classic'
     if (f.cid == 1001 and chain[:1] == ('combobox',)
             and 'directuihwnd' in chain and 'duiviewwndclassname' in chain
             and not any('search' in x for x in chain)):
         return 'shell'
+    # cmb13 (dlgs.h, 0x47c) is the documented Explorer filename combo.
+    # Its Edit child may have a different ID than the modern Shell edit.
+    if chain[:1] == ('combobox',) and len(f.ancestor_ids) == len(chain):
+        if f.ancestor_ids[0] == 0x47c or (chain[:2] == ('combobox', 'comboboxex32')
+                and f.ancestor_ids[1] == 0x47c):
+            return 'filename-combo'
     return None
 
 
@@ -66,6 +76,7 @@ class NativeFilePicker:
         self.d, self.u, self.picker, self.owner, self.title = dialog, dialog.u, picker, owner, title
         self.last_target = None
         self.entered_path = None
+        self.field_diagnostics = []
         self.callback = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
         for name, args, restype in (
             ('EnumChildWindows', [w.HWND, self.callback, w.LPARAM], w.BOOL),
@@ -111,9 +122,7 @@ class NativeFilePicker:
         if (self.child_class(h) or '').casefold() != 'edit':
             return None
         cid = u.GetDlgCtrlID(h)
-        if cid not in (0x480, 1001):
-            return None
-        chain, ancestors = [], []
+        chain, ancestors, ancestor_ids = [], [], []
         parent = u.GetParent(h)
         while parent != p:
             require(len(chain) < 16 and parent not in ancestors, 'unsafe filename edit ancestry')
@@ -122,8 +131,11 @@ class NativeFilePicker:
                 return None  # disappeared/reparented before selection
             chain.append(kind)
             ancestors.append(parent)
+            ancestor_ids.append(u.GetDlgCtrlID(parent))
             parent = u.GetParent(parent)
-        f = Field(h, cid, tuple(chain), False, tuple(ancestors))
+        f = Field(h, cid, tuple(chain), False, tuple(ancestors), tuple(ancestor_ids))
+        if len(self.field_diagnostics) < 32:
+            self.field_diagnostics.append((cid, tuple(zip(chain, ancestor_ids)), bool(d.owned(h))))
         if not field_layout(f):
             return None  # unrelated edit, including search/autocomplete
         # Ownership is mandatory for every matching filename candidate and
@@ -134,10 +146,11 @@ class NativeFilePicker:
         style = u.GetWindowLongW(h, -16)
         require(style != 0 or not c.get_last_error(), 'filename edit style unavailable')
         usable = u.IsWindowVisible(h) and u.IsWindowEnabled(h) and not style & 0x0820
-        return Field(h, cid, tuple(chain), bool(usable), tuple(ancestors))
+        return Field(h, cid, tuple(chain), bool(usable), tuple(ancestors), tuple(ancestor_ids))
 
     def fields(self):
         u, p = self.u, self.picker
+        self.field_diagnostics = []
         handles = []
         @self.callback
         def visit(h, _):
@@ -150,16 +163,31 @@ class NativeFilePicker:
         # The selected candidate is re-resolved at every action boundary.
         return [f for h in handles if (f := self.field(h)) is not None]
 
+    def initial_fields(self):
+        # A visible top-level HWND can precede its filename child controls.
+        # Wait only before any action, never on ambiguity or an ownership error.
+        def ready():
+            self.identity()
+            fields = self.fields()
+            require(len(fields) <= 1, 'missing or ambiguous native filename edit')
+            return fields if fields and fields[0].usable else None
+        return self.d.wait(ready, 'initial native filename control', 5)
+
     def snapshot(self):
         self.identity()
-        fields = self.fields()
-        edit, layout = resolve_field(fields)
-        selected = next(f for f in fields if f.hwnd == edit)
-        button = self.d.control(self.picker, 1, 'Button')
-        self.identity()
-        require(self.field(edit) == selected, 'filename edit changed')
-        self.last_target = Target(edit, button, layout, selected.ancestors)
-        return self.last_target
+        try:
+            fields = self.initial_fields() if self.last_target is None else self.fields()
+            edit, layout = resolve_field(fields)
+            selected = next(f for f in fields if f.hwnd == edit)
+            button = self.d.control(self.picker, 1, 'Button')
+            self.identity()
+            require(self.field(edit) == selected, 'filename edit changed')
+            self.last_target = Target(edit, button, layout, selected.ancestors, selected.ancestor_ids)
+            return self.last_target
+        except RuntimeError:
+            print('DISCOGGER_PICKER_FIELDS title=' + repr(self.title) +
+                  ' edit_inventory=' + repr(self.field_diagnostics), flush=True)
+            raise
 
     def check_edit(self, edit):
         self.identity()
@@ -167,6 +195,7 @@ class NativeFilePicker:
         target = self.last_target
         require(target is not None and edit == target.edit and f is not None and f.usable
                 and field_layout(f) == target.layout and f.ancestors == target.ancestors
+                and f.ancestor_ids == target.ancestor_ids
                 and self.d.owned(edit), 'unsafe filename edit action')
 
     def enter_path(self, edit, path):

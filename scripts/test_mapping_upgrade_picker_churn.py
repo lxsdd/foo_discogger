@@ -75,8 +75,10 @@ class FakeDialog:
             raise RuntimeError('invalid confirmation control')
         return 8
     def click(self,h): self.u.actions.append(('confirm',h)); self.u.nodes.pop(2)
-    def wait(self,test,label):
-        if not test(): raise RuntimeError(label)
+    def wait(self,test,label,timeout=15):
+        value = test()
+        if not value: raise RuntimeError(label)
+        return value
 
 
 class ChurnTests(unittest.TestCase):
@@ -86,6 +88,7 @@ class ChurnTests(unittest.TestCase):
         self.p.u, self.p.d, self.p.picker, self.p.owner, self.p.title = self.u, FakeDialog(self.u), 2, 1, 'Save to file...'
         self.p.callback = lambda f: f
         self.p.last_target = self.p.entered_path = None
+        self.p.field_diagnostics = []
         def enter(edit, path):
             self.u.actions.append(('write', edit)); self.u.value = path
             self.u.after_write()
@@ -168,5 +171,85 @@ class ChurnTests(unittest.TestCase):
         self.u.extra=[7]
         with self.assertRaisesRegex(RuntimeError,'duplicate file picker descendant'): self.submit()
         self.assertEqual(self.u.actions,[])
+
+    def test_documented_filename_combo(self):
+        self.u.nodes[6]=Window('ComboBox',2,0x47c)
+        self.u.nodes[7]=Window('Edit',6,0)
+        self.assertEqual(self.submit(),'filename-combo')
+        self.assertIn(('confirm',8),self.u.actions)
+    def test_documented_filename_comboex(self):
+        self.u.nodes[5]=Window('ComboBoxEx32',2,0x47c)
+        self.u.nodes[7]=Window('Edit',6,0)
+        self.assertEqual(self.submit(),'filename-combo')
+    def test_combo_wrong_id_refused(self):
+        self.u.nodes[6]=Window('ComboBox',2,0x47b)
+        self.u.nodes[7]=Window('Edit',6,0)
+        with self.assertRaisesRegex(RuntimeError,'initial native filename control'): self.submit()
+        self.assertEqual(self.u.actions,[])
+    def test_combo_in_search_branch_refused(self):
+        self.u.nodes[5]=Window('SearchEditBoxWrapperClass',2)
+        self.u.nodes[6]=Window('ComboBox',5,0x47c)
+        self.u.nodes[7]=Window('Edit',6,0)
+        with self.assertRaisesRegex(RuntimeError,'initial native filename control'): self.submit()
+        self.assertEqual(self.u.actions,[])
+    def test_combo_foreign_ancestor_refused(self):
+        self.u.nodes[6]=Window('ComboBox',2,0x47c,owned=False)
+        self.u.nodes[7]=Window('Edit',6,0)
+        with self.assertRaisesRegex(RuntimeError,'foreign or changed'): self.submit()
+        self.assertEqual(self.u.actions,[])
+    def test_combo_id_changes_after_write(self):
+        self.u.nodes[6]=Window('ComboBox',2,0x47c)
+        self.u.nodes[7]=Window('Edit',6,0)
+        self.u.after_write=lambda:setattr(self.u.nodes[6],'cid',0x47b)
+        with self.assertRaisesRegex(RuntimeError,'missing or ambiguous'): self.submit()
+        self.assert_no_confirm()
+    def test_initial_child_not_yet_created(self):
+        field=self.u.nodes.pop(7)
+        original=self.p.d.wait
+        def delayed(test,label,timeout=15):
+            if label == 'initial native filename control':
+                self.assertEqual(timeout,5)
+                self.assertIsNone(test())
+                self.assertEqual(self.u.actions,[])
+                self.u.nodes[7]=field
+            return original(test,label,timeout)
+        self.p.d.wait=delayed
+        self.assertEqual(self.submit(),'shell')
+    def test_initial_child_not_yet_enabled(self):
+        self.u.nodes[7].enabled=False
+        original=self.p.d.wait
+        def delayed(test,label,timeout=15):
+            if label == 'initial native filename control':
+                self.assertIsNone(test())
+                self.assertEqual(self.u.actions,[])
+                self.u.nodes[7].enabled=True
+            return original(test,label,timeout)
+        self.p.d.wait=delayed
+        self.assertEqual(self.submit(),'shell')
+    def test_initial_duplicate_not_retried(self):
+        self.u.nodes[70]=Window('Edit',6,1001)
+        calls=[]
+        def wait(test,label,timeout=15):
+            calls.append(label)
+            return test()
+        self.p.d.wait=wait
+        with self.assertRaisesRegex(RuntimeError,'missing or ambiguous'):self.submit()
+        self.assertEqual(calls,['initial native filename control'])
+        self.assertEqual(self.u.actions,[])
+    def test_loss_after_write_not_retried(self):
+        self.u.after_write=lambda:self.u.nodes.pop(7)
+        original=self.p.d.wait
+        calls=[]
+        def wait(test,label,timeout=15):
+            calls.append(label)
+            return original(test,label,timeout)
+        self.p.d.wait=wait
+        with self.assertRaisesRegex(RuntimeError,'missing or ambiguous'):self.submit()
+        self.assertEqual(calls,['initial native filename control'])
+        self.assert_no_confirm()
+    def test_shell_ancestor_id_change_blocks_confirmation(self):
+        self.u.after_write=lambda:setattr(self.u.nodes[6],'cid',999)
+        with self.assertRaisesRegex(RuntimeError,'target changed'):self.submit()
+        self.assert_no_confirm()
 
 if __name__ == '__main__': unittest.main()

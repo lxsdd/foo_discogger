@@ -3732,7 +3732,11 @@ assert "GetSaveFileNameW if save else dlg.GetOpenFileNameW" in picker_preflight
 assert "verify_receipt(value,path)" in picker_preflight
 assert "DISCOGGER_MAPPING_EXPORT_MISSING" in mapping_host_adapter
 assert "python scripts/host-mapping-picker-preflight.py" in validation.split("  windows-baseline:", 1)[1].split("  windows-native-unit:", 1)[0]
-assert "suite.countTestCases() >= 59" in upgrade_host
+assert "f.ancestor_ids == target.ancestor_ids" in mapping_picker
+assert "f.ancestor_ids[0] == 0x47c" in mapping_picker
+assert "self.initial_fields() if self.last_target is None else self.fields()" in mapping_picker
+assert "DISCOGGER_PICKER_FIELDS" in mapping_picker
+assert "suite.countTestCases() >= 70" in upgrade_host
 assert 'unknown' in startup_guard and 'elif errors:' in startup_guard
 print("PASS: separately built pinned predecessor and actual mod archive upgrade gate wired; no public artifacts.")
 
