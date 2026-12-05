@@ -9,6 +9,7 @@
 #include "discogger_result_alignment.h"
 #include "discogger_number_match.h"
 #include "discogger_match_policy.h"
+#include "discogger_search_fallback.h"
 #include <set>
 
 
@@ -120,6 +121,11 @@ void TagWriter::match_tracks() {
          action == discogger_match_policy::action::assume) && status != MATCH_FAIL &&
         CONF.match_tracks_using_number && !numbered_release_hints_match(candidate))
         status = MATCH_FAIL;
+    // Number, duration and explicitly assumed order cannot erase a known
+    // different mix of the same track. Manual mapping remains available.
+    if ((status == MATCH_SUCCESS || status == MATCH_ASSUME) &&
+        conflicting_track_version_hints(candidate))
+        status = MATCH_FAIL;
     if (discogger_match_policy::for_status(status, MATCH_SUCCESS, MATCH_ASSUME) ==
         discogger_match_policy::action::disable) {
         for (size_t i = 0; i < candidate.get_count(); ++i) candidate[i].enabled = false;
@@ -170,6 +176,29 @@ bool TagWriter::numbered_release_hints_match(const track_mappings_list_type& map
         if (!total_matches("TOTALTRACKS", false) || !total_matches("TOTALDISCS", true)) return false;
     }
     return true;
+}
+
+bool TagWriter::conflicting_track_version_hints(const track_mappings_list_type& mappings) {
+    if (!m_finfo_manager) return true;
+    const size_t files = m_finfo_manager->items.get_count();
+    for (size_t i = 0; i < mappings.get_count(); ++i) {
+        const auto& mapping = mappings[i];
+        if (!mapping.enabled || !valid_enabled_track_mapping(release, mapping, files))
+            return true;
+        const auto& item = m_finfo_manager->items[mapping.file_index];
+        if (!item) return true;
+        file_info_impl info;
+        // An unavailable or absent TITLE is not explicit version evidence.
+        if (!item->get_info(info)) continue;
+        const auto& track = release->discs[mapping.discogs_disc]->tracks[mapping.discogs_track];
+        const size_t titles = info.meta_get_count_by_name("TITLE");
+        for (size_t j = 0; j < titles; ++j) {
+            const char* value = info.meta_get("TITLE", j);
+            if (value && discogger_search::explicit_track_version_conflict(value, track->title.c_str()))
+                return true;
+        }
+    }
+    return false;
 }
 
 int TagWriter::route_discogs_track_order(track_mappings_list_type &mappings) {

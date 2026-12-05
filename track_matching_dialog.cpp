@@ -123,6 +123,35 @@ static void runner_qa_numbered_track_matching(metadb_handle_list_cref files) {
         CONF.assume_tracks_sorted = false;
         check(nullptr, nullptr, MATCH_FAIL);
         check("1", "1", MATCH_SUCCESS); // Recovery after rejected/absent input.
+        // Equal numbers and explicit assumed order cannot override a known mix conflict.
+        const auto version_case = [&](const char* local, const char* remote, bool numbered,
+                                      int expected, const char* additional = nullptr) {
+            CONF.match_tracks_using_number = numbered;
+            CONF.assume_tracks_sorted = true;
+            track->title = remote;
+            file_info_impl info = original;
+            for (const char* field : {"TITLE", "TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS"})
+                info.meta_remove_field(field);
+            if (local) info.meta_set("TITLE", local);
+            if (additional) info.meta_add("TITLE", additional);
+            if (numbered) info.meta_set("TRACKNUMBER", "1");
+            hint(info);
+            file_info_impl actual;
+            if (!files[0]->get_info(actual) || !file_info::g_is_meta_equal(info, actual))
+                throw std::runtime_error("Native track-version snapshot was not applied");
+            writer.match_tracks();
+            if (writer.m_match_status != expected || writer.m_track_mappings.get_count() != 1 ||
+                writer.m_track_mappings[0].enabled != (expected != MATCH_FAIL) ||
+                writer.m_track_mappings[0].file_index != 0)
+                throw std::runtime_error("Native explicit track-version veto failed");
+        };
+        version_case("Song (Radio Edit)", "Song [Extended Mix]", true, MATCH_FAIL);
+        version_case("Song (Radio Edit)", "Song [Extended Mix]", false, MATCH_FAIL);
+        version_case("Song (2025 Remaster)", "Song (2026 Remaster)", true, MATCH_FAIL);
+        version_case("Song (Extended Mix)", "Song [Extended Mix]", true, MATCH_FAIL, "Song (Radio Edit)");
+        version_case("Song (Extended Mix)", "Song [Extended Mix]", true, MATCH_SUCCESS);
+        version_case("Song", "Song [Extended Mix]", false, MATCH_ASSUME);
+        version_case(nullptr, "Song [Extended Mix]", true, MATCH_SUCCESS);
     } catch (...) {
         hint(original);
         throw;
@@ -505,7 +534,8 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
     release->discs.append_single(disc);
     TagWriter writer(std::make_shared<file_info_manager>(selected), release);
     const auto check = [&](double a, double b, int main_a, int main_b, int hidden_a, int hidden_b,
-                           int expected, bool reversed = false, bool assumption = true, bool duration = true) {
+                           int expected, bool reversed = false, bool assumption = true, bool duration = true,
+                           const char* local_version = nullptr, const char* remote_version = nullptr) {
         CONF.match_tracks_using_duration = duration;
         CONF.match_tracks_using_number = false;
         CONF.assume_tracks_sorted = assumption;
@@ -516,10 +546,12 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         for (size_t i = 0; i < 2; ++i) {
             disc->tracks[i]->discogs_duration_seconds = main[i];
             disc->tracks[i]->discogs_hidden_duration_seconds = hidden[i];
+            disc->tracks[i]->title = remote_version && i == (reversed ? 1u : 0u) ? remote_version : "";
             auto& info = expected_info[i];
             info = original;
-            for (const char* field : {"TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS"})
+            for (const char* field : {"TITLE", "TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS"})
                 info.meta_remove_field(field);
+            if (i == 0 && local_version) info.meta_set("TITLE", local_version);
             info.set_length(lengths[i]);
             hints->add_hint_forced(selected[i], info, stats, true);
         }
@@ -576,6 +608,13 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         check(120, 180, 0, 180, 120, 0, MATCH_SUCCESS);
         check(120, 180, 0, 0, 120, 180, MATCH_ASSUME);
         check(120, 180, -1, 180, 0, 0, MATCH_ASSUME, false, true, false);
+        // Same duration (including reversed mappings), but different explicit mix.
+        check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, true,
+              "Song (Radio Edit)", "Song (Extended Mix)");
+        check(180, 120, 120, 180, 0, 0, MATCH_FAIL, true, true, true,
+              "Song (Radio Edit)", "Song [Extended Mix]");
+        check(180, 120, 120, 180, 0, 0, MATCH_SUCCESS, true, true, true,
+              "Song (Extended Mix)", "Song [Extended Mix]");
         check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS);
     } catch (...) {
         restore();

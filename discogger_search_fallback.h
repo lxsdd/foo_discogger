@@ -286,6 +286,18 @@ inline std::string explicit_release_version(std::string_view title) {
     const auto base = without_terminal_mix_suffix(clean);
     return fold_title_words(std::string_view(clean).substr(base.size()));
 }
+// Negative track evidence only. Both titles must explicitly name different
+// recognized versions of the same normalized base. Missing or unrelated
+// titles remain outside this veto; equal versions never approve a mapping.
+inline bool explicit_track_version_conflict(std::string_view file_title,
+        std::string_view release_title) {
+    const auto file_version = explicit_release_version(file_title);
+    const auto release_version = explicit_release_version(release_title);
+    if (file_version.empty() || release_version.empty() || file_version == release_version)
+        return false;
+    const auto base = fold_title_words(without_terminal_mix_suffix(file_title));
+    return base.size() >= 3 && base == fold_title_words(without_terminal_mix_suffix(release_title));
+}
 inline bool release_title_fields_match(std::string_view requested,
         std::string_view result, bool require_version) {
     const auto needle = fold_title_words(without_terminal_mix_suffix(requested));

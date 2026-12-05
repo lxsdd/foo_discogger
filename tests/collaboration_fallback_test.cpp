@@ -553,6 +553,18 @@ int main() {
     assert(!sufficient_original_release_title("Producer feat. Guest", "Song Remix", "Guest - Song Remix"));
     assert(sufficient_original_release_title("Other", "Song (John Remix)", "Song - John Remix"));
     assert(sufficient_original_release_title("Artist", "Artist - Part Two", "Artist - Part Two"));
+    // The title check is a veto, not a new positive matching route.
+    assert(explicit_track_version_conflict("Song (Radio Edit)", "Song [Extended Mix]"));
+    assert(explicit_track_version_conflict("Song (John Remix)", "Song - Jane Remix"));
+    assert(explicit_track_version_conflict("Song (2025 Remaster)", "Song [2026 Remaster]"));
+    assert(explicit_track_version_conflict("Café (Extended Mix) [Remastered]", "Cafe (Radio Edit) [Remastered]"));
+    assert(!explicit_track_version_conflict("Song (Extended Mix)", "Song [extended mix]"));
+    assert(!explicit_track_version_conflict("Song", "Song (Extended Mix)"));
+    assert(!explicit_track_version_conflict("", "Song (Extended Mix)"));
+    assert(!explicit_track_version_conflict("Different Song (Radio Edit)", "Song (Extended Mix)"));
+    assert(!explicit_track_version_conflict("Song (Live)", "Song (Extended Mix)"));
+    assert(!explicit_track_version_conflict("Song Remix", "Song Remaster"));
+    assert(!explicit_track_version_conflict("EP (Radio Edit)", "EP (Extended Mix)"));
     const auto exact_version_plan = build_fallback_plan("Artist", "Song (Extended Mix)", "");
     assert(exact_version_plan.size() == 3 && exact_version_plan[0].release_title_filter == "Song (Extended Mix)");
     assert(exact_version_plan[1].release_title_filter == "Song" && exact_version_plan[2].q == "Song");

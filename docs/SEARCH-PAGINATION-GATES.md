@@ -298,3 +298,23 @@ review-only status. Portable and original native tests cover literal Remix,
 Remaster, Remastered titles, stacked explicit labels, three dash styles,
 conflicting versions/credits and standalone title forms. No identity or write
 authorization is inferred.
+
+## Explicit conflicting track versions
+
+After existing duration, numbering and explicitly assumed order matching, check
+the actual mapped local TITLE value(s) against the selected ReleaseTrack title.
+Different recognized explicit descriptors of the same normalized substantive
+base veto the whole automatic candidate, including reversed duration mapping.
+This is only negative evidence: equal, missing, unrelated or unrecognized title
+text does not authorize or change a mapping on its own. No new positive matching
+route, metadata change, or automatic release identity approval is introduced.
+An explicit contradiction takes precedence over the existing assumption option;
+manual review remains available. The shared discovery descriptor vocabulary is
+bounded and not a comprehensive semantic version ontology; equivalent but
+differently worded versions may conservatively require review.
+Portable tests cover version/credit syntax and negative-only evidence; the
+original TagWriter fixtures exercise numeric, assumption and duration routes,
+multiple local TITLE values, reversed mappings, recovery, absent title and exact
+version compatibility. They use synthetic metadata hints, restore the original
+snapshot, and do not write files. Exact CI and protected live acceptance remain
+separate.

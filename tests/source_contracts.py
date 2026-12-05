@@ -3954,3 +3954,11 @@ assert 'discogger_search::plausible_original_release_group_title(' not in amt_se
 assert 'Native concrete edition discovery gate failed.' in native_fallback
 assert 'DISCOGGER_NATIVE_EXPLICIT_EDITION_DISCOVERY_QA=PASS' in native_fallback
 print('PASS: named edition requires concrete matching version evidence to end optional discovery; original rows and bounded review-only fallback preserved.')
+
+# Explicit contradictory track versions veto all existing automatic routes.
+assert 'conflicting_track_version_hints(candidate)' in match_entry
+assert match_entry.index('conflicting_track_version_hints(candidate)') < match_entry.index('candidate[i].enabled = false;')
+assert 'discogger_search::explicit_track_version_conflict(value, track->title.c_str())' in matching
+assert 'Native explicit track-version veto failed' in number_qa_source
+assert '"Song (Radio Edit)", "Song [Extended Mix]"' in domain_qa
+print('PASS: explicit different versions of the same track cannot inherit automatic mapping approval.')
