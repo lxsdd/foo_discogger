@@ -2878,6 +2878,15 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
         discogger_search::sufficient_original_release_title("Artist", "Song (Extended Mix) [Remastered]", "Artist - Song (Extended Mix)") ||
         !discogger_search::sufficient_original_release_title("Artist", "Song (Extended Mix) [Remastered]", "Artist - Song [Extended Mix] (Remastered)"))
         throw std::runtime_error("Native explicit edition discovery gate failed.");
+    if (!discogger_search::sufficient_original_release_title("Artist", "Song (Club Mix)", "Artist - Song [Club Mix]") ||
+        !discogger_search::sufficient_original_release_title("Artist", "Song (Original Version)", "Artist - Song - Original Version") ||
+        !discogger_search::sufficient_original_release_title("Artist", "Song (Remastered 2026)", "Artist - Song - Remastered 2026") ||
+        discogger_search::sufficient_original_release_title("Artist", "Song (Remastered 2026)", "Artist - Song [Remastered 2025]") ||
+        discogger_search::sufficient_original_release_title("Other", "Song (Club Mix)", "Song - Song [Club Mix]") ||
+        !discogger_search::sufficient_original_release_title("Song", "Song (Club Mix)", "Song - Song [Club Mix]") ||
+        !discogger_search::sufficient_original_release_title("Other", "Song - Part Two", "Song - Part Two") ||
+        !discogger_search::sufficient_original_release_title("Other", "Song (Club Mix)", "Song - Club Mix"))
+        throw std::runtime_error("Native version syntax and artist-credit discovery gate failed.");
     log_msg("DISCOGGER_NATIVE_EXPLICIT_EDITION_DISCOVERY_QA=PASS");
     log_msg("DISCOGGER_NATIVE_COLLAB_PRIMARY_CREDIT_QA=PASS");
     const size_t previous_mode = m_query_mode;

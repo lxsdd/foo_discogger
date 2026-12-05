@@ -120,66 +120,48 @@ inline std::string release_discovery_artist(std::string_view artist) {
 }
 // Only strip a *recognized, terminal* version descriptor. Preserve the
 // user's exact title and version for all later track matching and tagging.
+// Keep the same known descriptors across parentheses, brackets and spaced
+// dashes. Named remixes/remasters are bounded; bare dash "Remix" and
+// "Remaster" remain ambiguous titles rather than stripped descriptors.
+inline bool recognized_terminal_version(std::string_view inner, bool bracketed) {
+    constexpr std::string_view known[] = {
+        "dj version", "extended mix", "extended version", "original mix",
+        "radio edit", "club mix", "extended remix", "instrumental mix",
+        "dub mix", "original version", "deluxe edition", "special edition",
+        "remastered"
+    };
+    for (const auto version : known)
+        if (inner == version) return true;
+    if (inner.size() > 77) return false;
+    const auto ends = [](std::string_view value, std::string_view suffix) {
+        return value.size() > suffix.size() &&
+            value.substr(value.size() - suffix.size()) == suffix;
+    };
+    return (bracketed && (inner == "remix" || inner == "remaster")) ||
+        ends(inner, " remix") || ends(inner, " remaster") ||
+        (inner.size() > 11 && inner.substr(0, 11) == "remastered ");
+}
 inline std::string without_terminal_mix_suffix_once(std::string_view title) {
     const std::string clean = trim_copy(title);
     const std::string lower = ascii_lower(clean);
-    constexpr std::string_view suffixes[] = {
-        " (dj version)", " (extended mix)", " (extended version)",
-        " (original mix)", " (radio edit)", " (club mix)",
-        " (extended remix)", " (instrumental mix)", " (dub mix)",
-        " (original version)", " [original mix]", " [extended version]",
-        " [dj version]", " [extended mix]", " [radio edit]",
-        " - extended mix", " - original mix", " - radio edit",
-        " - club mix", " - extended remix", " (deluxe edition)",
-        " [deluxe edition]", " (special edition)", " [special edition]",
-        " (remastered)", " [remastered]"
-    };
-    for (const auto suffix : suffixes) {
-        if (lower.size() > suffix.size() && lower.compare(
-            lower.size() - suffix.size(), suffix.size(), suffix) == 0)
-            return trim_copy(std::string_view(clean).substr(0, clean.size() - suffix.size()));
-    }
-    // Artist-named remixes and year-labelled remasters are useful bounded
-    // discovery hints, not exact release identities. Keep other parentheses.
     if (lower.size() > 5 && (lower.back() == ')' || lower.back() == ']')) {
         const auto open = lower.rfind(lower.back() == ')' ? " (" : " [");
-        if (open != std::string::npos && open > 0 &&
-            lower.size() - open <= 80) {
+        if (open != std::string::npos && open > 0) {
             const std::string_view inner(lower.data() + open + 2,
                                          lower.size() - open - 3);
-            const auto ends = [](std::string_view value, std::string_view suffix) {
-                return value.size() > suffix.size() &&
-                    value.substr(value.size() - suffix.size()) == suffix;
-            };
-            if (inner == "remix" || inner == "remaster" ||
-                ends(inner, " remix") || ends(inner, " remaster") ||
-                (inner.size() > 11 && inner.substr(0, 11) == "remastered ")) {
+            if (recognized_terminal_version(inner, true))
                 return trim_copy(std::string_view(clean).substr(0, open));
-            }
         }
     }
-    // Discogs and user tags also use Unicode en/em dashes as version
-    // separators. Strip only a recognized terminal descriptor; never
-    // discard an arbitrary subtitle such as " - Live".
+    // Preserve unrecognized subtitles (e.g. " - Live"). Only a recognized
+    // terminal label may change the review-only discovery base.
     constexpr std::string_view separators[] = {" - ", " – ", " — "};
-    constexpr std::string_view terminal_versions[] = {
-        "extended mix", "original mix", "radio edit", "club mix",
-        "extended remix", "instrumental mix", "dub mix", "dj version",
-        "deluxe edition", "special edition", "remastered"
-    };
     for (const auto separator : separators) {
         const auto at = lower.rfind(separator);
         if (at == std::string::npos || at == 0) continue;
         const std::string_view tail(lower.data() + at + separator.size(),
                                     lower.size() - at - separator.size());
-        bool recognized = false;
-        for (const auto version : terminal_versions)
-            if (tail == version) { recognized = true; break; }
-        if (!recognized &&
-            ((tail.size() > 6 && tail.substr(tail.size() - 6) == " remix") ||
-             (tail.size() > 9 && tail.substr(tail.size() - 9) == " remaster")))
-recognized = true;
-        if (recognized)
+        if (recognized_terminal_version(tail, false))
             return trim_copy(std::string_view(clean).substr(0, at));
     }
     return clean;
@@ -336,20 +318,24 @@ inline bool plausible_release_title(std::string_view requested, std::string_view
 inline bool plausible_original_release_title(
     std::string_view artist, std::string_view title, std::string_view result) {
     if (!plausible_release_title(title, result)) return false;
+    const auto requested_base = without_terminal_mix_suffix(title);
+    const auto result_base = without_terminal_mix_suffix(result);
+    // Compare the entire normalized title before interpreting a delimiter
+    // as an artist prefix. A prefix equal to the requested title is not
+    // enough: "Song - Song" still has an explicit potentially wrong credit.
+    if (fold_title_words(requested_base) == fold_title_words(result_base))
+        return true;
     std::size_t separator_at = std::string_view::npos;
     for (const auto separator : {std::string_view(" - "),
                                  std::string_view(" – "),
                                  std::string_view(" — ")}) {
-        const auto at = result.find(separator);
+        const auto at = result_base.find(separator);
         if (at != std::string_view::npos &&
             (separator_at == std::string_view::npos || at < separator_at))
             separator_at = at;
     }
     if (separator_at == std::string_view::npos) return true;
-    const auto prefix = trim_copy(result.substr(0, separator_at));
-    // "Only You - Extended Mix" has no artist prefix; do not misclassify
-    // the title itself as a conflicting artist credit.
-    if (plausible_release_title(title, prefix)) return true;
+    const auto prefix = trim_copy(std::string_view(result_base).substr(0, separator_at));
     const auto credited = fold_title_words(prefix);
     const auto requested = fold_title_words(artist);
     if (credited.empty() || requested.empty() || credited == requested)

@@ -509,6 +509,30 @@ int main() {
     assert(sufficient_original_release_group_title("Artist", "Song", "Artist - Song", no_children, title_of));
     assert(!sufficient_original_release_group_title("Artist", "Song (Extended Mix)", "Different Compilation", no_children, title_of));
     assert(!sufficient_original_release_group_title("Artist", "Song (Extended Mix)", "Artist - Song", std::vector<std::string_view>{"Other - Song (Extended Mix)"}, title_of));
+    // Equal descriptor syntax across brackets and dashes, including the
+    // uncommon labels previously recognized only in parentheses.
+    for (const auto label : {"Club Mix", "Dub Mix", "Instrumental Mix",
+                             "Extended Remix", "Original Version", "Extended Version",
+                             "2026 Remaster", "Remastered 2026"}) {
+        const std::string v(label);
+        const std::string requested = "Song (" + v + ")";
+        assert(without_terminal_mix_suffix("Song [" + v + "]") == "Song");
+        assert(without_terminal_mix_suffix("Song – " + v) == "Song");
+        assert(sufficient_original_release_title("Artist", requested, "Artist - Song [" + v + "]"));
+        assert(sufficient_original_release_title("Artist", requested, "Artist - Song — " + v));
+        assert(!sufficient_original_release_title("Artist", requested, "Artist - Song"));
+    }
+    assert(without_terminal_mix_suffix("Song - Remix") == "Song - Remix");
+    assert(without_terminal_mix_suffix("Song [Live]") == "Song [Live]");
+    assert(without_terminal_mix_suffix("Song - Live") == "Song - Live");
+    assert(without_terminal_mix_suffix("Song (" + std::string(80, 'a') + " Remix)") != "Song");
+    assert(!sufficient_original_release_title("Other", "Song", "Song - Song"));
+    assert(!sufficient_original_release_title("Other", "Song (Club Mix)", "Song - Song [Club Mix]"));
+    assert(sufficient_original_release_title("Song", "Song (Club Mix)", "Song - Song [Club Mix]"));
+    assert(sufficient_original_release_title("Other", "Song (Club Mix)", "Song - Club Mix"));
+    assert(sufficient_original_release_title("Other", "Song - Part Two", "Song - Part Two"));
+    assert(!sufficient_original_release_title("Other", "Song - Part Two", "Wrong - Song - Part Two"));
+    assert(!sufficient_original_release_title("Artist", "Song (Remastered 2026)", "Artist - Song [Remastered 2025]"));
     const auto exact_version_plan = build_fallback_plan("Artist", "Song (Extended Mix)", "");
     assert(exact_version_plan.size() == 3 && exact_version_plan[0].release_title_filter == "Song (Extended Mix)");
     assert(exact_version_plan[1].release_title_filter == "Song" && exact_version_plan[2].q == "Song");

@@ -267,3 +267,17 @@ Portable and original native parser/group fixtures exercise bare, conflicting,
 matching, stacked and differently punctuated recognized version labels,
 master-only results, and concrete child evidence. Protected live search
 acceptance remains separate.
+
+## Consistent version syntax and explicit artist credit
+
+The discovery-only suffix recognizer uses one bounded descriptor vocabulary for
+parentheses, brackets and spaced ASCII/Unicode dashes. Club, dub, instrumental
+and original/extended version labels and named remasters no longer depend on
+which of these delimiters the provider chose. Distinct version text remains
+incompatible; arbitrary subtitles and bare dash Remix/Remaster remain intact.
+The artist-credit check now first compares the complete stripped title, then
+checks any explicit prefix. A repeated title such as Song - Song must not
+hide a conflicting artist. The original source tags, candidate rows, search
+budget and review-only status remain untouched. Portable and original native
+regressions exercise recognized and unrecognized labels, conflicting years,
+wrong credits, title-only and delimiter-containing titles. Exact CI is separate.
