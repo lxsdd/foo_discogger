@@ -54,6 +54,58 @@ bool artwork_stream_matches(
     return true;
 }
 
+// A bounded, operation-local sample. Never persist image bytes or use this as
+// overwrite authorization. Equal image bytes do not attest whole-file identity.
+enum class artwork_sample_state { unavailable, absent, present };
+struct artwork_sample {
+    artwork_sample_state state = artwork_sample_state::unavailable;
+    std::vector<unsigned char> bytes;
+};
+inline constexpr std::size_t artwork_sample_limit = 16u * 1024u * 1024u;
+inline artwork_sample artwork_absent_sample() { return {artwork_sample_state::absent, {}}; }
+template<class ReadChunk>
+artwork_sample artwork_capture_sample(std::size_t size, ReadChunk&& read) {
+    if (size > artwork_sample_limit) return {};
+    artwork_sample result{artwork_sample_state::present, std::vector<unsigned char>(size)};
+    std::size_t offset = 0;
+    while (offset < size) {
+        const auto remaining = size - offset;
+        const auto count = remaining < 16384u ? remaining : std::size_t{16384};
+        if (read(result.bytes.data() + offset, count) != count) return {};
+        offset += count;
+    }
+    return result;
+}
+inline artwork_sample artwork_capture_memory(const void* data, std::size_t size) {
+    if (size && !data) return {};
+    std::size_t offset = 0;
+    return artwork_capture_sample(size, [&](void* dest, std::size_t count) {
+        std::memcpy(dest, static_cast<const unsigned char*>(data) + offset, count);
+        offset += count;
+        return count;
+    });
+}
+template<class Read>
+artwork_sample artwork_try_sample(Read&& read) noexcept {
+    try { return read(); } catch (...) { return {}; }
+}
+// A second independent read following a failed writer is diagnostic only.
+// Never change the commit receipt, clear the review latch, or replay a write.
+enum class artwork_failure_observation { not_attempted, unavailable, desired_bytes,
+    sampled_prior_bytes, sampled_prior_absence, now_absent, other_bytes };
+inline artwork_failure_observation artwork_classify_failure(const artwork_sample& before,
+        const artwork_sample& after, const void* desired, std::size_t desired_size) noexcept {
+    using sample = artwork_sample_state;
+    using observation = artwork_failure_observation;
+    if (after.state == sample::unavailable) return observation::unavailable;
+    if (after.state == sample::absent) return before.state == sample::absent
+        ? observation::sampled_prior_absence : observation::now_absent;
+    if (desired && desired_size && after.bytes.size() == desired_size &&
+        std::memcmp(after.bytes.data(), desired, desired_size) == 0) return observation::desired_bytes;
+    if (before.state == sample::present && after.bytes == before.bytes) return observation::sampled_prior_bytes;
+    return observation::other_bytes;
+}
+
 // An operation-local receipt never retries or claims rollback. It is recorded
 // before a writer can modify the destination, and updated without allocation.
 enum class artwork_receipt_state {
@@ -63,7 +115,32 @@ struct artwork_receipt {
     std::string kind;
     std::string target;
     artwork_receipt_state state = artwork_receipt_state::preflight;
+    artwork_failure_observation observation = artwork_failure_observation::not_attempted;
 };
+template<class Read>
+void artwork_observe_failed_write(artwork_receipt* receipt, const artwork_sample& before,
+        const void* desired, std::size_t desired_size, Read&& read) noexcept {
+    using state = artwork_receipt_state;
+    using observation = artwork_failure_observation;
+    if (!receipt || (receipt->state != state::mutation_started && receipt->state != state::commit_returned) ||
+        receipt->observation != observation::not_attempted) return;
+    const auto after = artwork_try_sample(std::forward<Read>(read));
+    receipt->observation = artwork_classify_failure(before, after, desired, desired_size);
+}
+inline const char* artwork_observation_label(artwork_failure_observation value) noexcept {
+    using observation = artwork_failure_observation;
+    switch (value) {
+    case observation::desired_bytes: return "subsequent read matched requested image bytes; original failure remains";
+    case observation::sampled_prior_bytes: return "subsequent read matched sampled pre-write image bytes; not whole-file rollback";
+    case observation::sampled_prior_absence: return "reader again reported image absent";
+    case observation::now_absent: return "subsequent reader reported image absent";
+    case observation::other_bytes: return "subsequent read found other image bytes; inspect target";
+    case observation::unavailable: return "subsequent image observation unavailable";
+    case observation::not_attempted: return "no subsequent image observation";
+    }
+    return "subsequent image observation unavailable";
+}
+
 // Lexical Windows path equivalence, not a filesystem alias resolver. Never
 // use it to authorize an overwrite. Same source requires exact nonempty URL.
 enum class artwork_sidecar_claim { first, same_source, conflict };
@@ -442,6 +519,8 @@ inline std::string artwork_failure_report(const artwork_journal& journal) {
             report += "\n - ";
             report += artwork_report_field(entry.kind) + ": " + artwork_report_target(entry.target) +
                       " [" + artwork_state_label(entry.state) + "]";
+            if (priority && entry.observation != artwork_failure_observation::not_attempted)
+                report += " [" + std::string(artwork_observation_label(entry.observation)) + "]";
             ++shown;
         }
     }

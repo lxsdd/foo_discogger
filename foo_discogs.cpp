@@ -852,6 +852,16 @@ void foo_discogs::fetch_image(MemoryBlock &buffer, Image_ptr &image, abort_callb
 	}
 }
 
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+// Runner-only fault boundaries. The native fixtures own these on the calling
+// thread; production builds contain neither the hooks nor the injected errors.
+enum class artwork_qa_failure_point { none, before_sdk_write, after_sdk_commit };
+static thread_local artwork_qa_failure_point artwork_qa_failure = artwork_qa_failure_point::none;
+static void artwork_qa_maybe_fail(artwork_qa_failure_point point) {
+    if (artwork_qa_failure == point) throw std::runtime_error("synthetic artwork writer interruption");
+}
+#endif
+
 void foo_discogs::write_image(const MemoryBlock &buffer, const pfc::string8 &full_path, abort_callback &p_abort,
                               discogger_write_safety::artwork_journal* journal) {
     auto* receipt = journal ? &journal->begin("sidecar", full_path.get_ptr()) : nullptr;
@@ -873,23 +883,62 @@ void foo_discogs::write_image(const MemoryBlock &buffer, const pfc::string8 &ful
                 static_cast<std::size_t>(previous_len), buffer.get_ptr(), buffer.get_count(),
                 [&](void* dst, std::size_t size) { return previous->read(dst, size, p_abort); });
     };
+    using namespace discogger_write_safety;
+    artwork_sample before;
+    // Sample at most 16 MiB, from a newly opened reader that leaves scope
+    // before SDK mutation. The sample is advisory, never write authorization.
+    const auto sample_sidecar = [&]() -> artwork_sample {
+        p_abort.check();
+        if (!fs->exists(full_path.get_ptr(), p_abort)) return artwork_absent_sample();
+        service_ptr_t<file> reader;
+        foobar2000_io::filesystem::g_open_read(reader, full_path.get_ptr(), p_abort);
+        const auto length = reader->get_size(p_abort);
+        if (length == foobar2000_io::filesize_invalid || length > artwork_sample_limit) return {};
+        auto sampled = artwork_capture_sample(static_cast<std::size_t>(length),
+            [&](void* dest, std::size_t count) { return reader->read(dest, count, p_abort); });
+        // Do not present a changing-length read as a complete sample.
+        if (reader->get_size(p_abort) != length) return {};
+        p_abort.check();
+        return sampled;
+    };
+    const auto observe_failure = [&]() noexcept {
+        artwork_observe_failed_write(receipt, before, buffer.get_ptr(), buffer.get_count(), sample_sidecar);
+    };
     try {
         const auto outcome = discogger_write_safety::commit_artwork_with_readback([&]() {
             if (fs->exists(full_path.get_ptr(), p_abort) && matches_on_disk()) {
                 return false; // Exact no-op, preserves file and timestamp.
             }
+            if (receipt) {
+                try { before = sample_sidecar(); }
+                catch (const exception_aborted&) { throw; }
+                catch (...) { /* advisory pre-write sample unavailable */ }
+            }
             p_abort.check();
             discogger_write_safety::artwork_mutation_started(receipt);
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+            artwork_qa_maybe_fail(artwork_qa_failure_point::before_sdk_write);
+#endif
             fs->rewrite_file(full_path.get_ptr(), p_abort, 10.0, buffer.get_ptr(), buffer.get_count());
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+            artwork_qa_maybe_fail(artwork_qa_failure_point::after_sdk_commit);
+#endif
             return true;
         }, matches_on_disk, receipt);
         if (outcome == discogger_write_safety::artwork_commit_result::unverified) {
             throw foo_discogs_exception("Sidecar artwork readback differs after commit. Inspect the file before retrying; no rollback was performed.");
         }
+    } catch (const exception_aborted&) {
+        // Cancellation must not start another read.
+        throw;
     } catch (const foobar2000_io::exception_io &e) {
+        observe_failure();
         foo_discogs_exception ex;
         ex << "Error updating or verifying artwork file \"" << full_path << "\" [" << e.what() << "]. Inspect the file before retrying.";
         throw ex;
+    } catch (...) {
+        observe_failure();
+        throw; // preserve the original error, including a failed readback
     }
 }
 
@@ -916,40 +965,75 @@ void foo_discogs::embed_image(const MemoryBlock &buffer, metadb_handle_ptr item,
     }
     static_api_ptr_t<file_lock_manager> api;
     file_lock_ptr lock = api->acquire_write(item->get_path(), p_abort);
-    const auto outcome = discogger_write_safety::commit_artwork_with_readback([&]() {
-        album_art_editor_instance_ptr editor = album_art_editor_v2::g_open(nullptr, item->get_path(), p_abort);
-        album_art_data_ptr previous;
-        try {
-            previous = editor->query(embed_guid, p_abort);
-        } catch (const exception_album_art_not_found&) {
-            // Missing picture is different from a failed read of an existing picture.
+    using namespace discogger_write_safety;
+    artwork_sample before;
+    // Keep the existing SDK lock across the failure observation. The scope of
+    // the mutating editor ends before a fresh verifier can inspect its slot.
+    try {
+        const auto outcome = discogger_write_safety::commit_artwork_with_readback([&]() {
+            album_art_editor_instance_ptr editor = album_art_editor_v2::g_open(nullptr, item->get_path(), p_abort);
+            album_art_data_ptr previous;
+            try {
+                previous = editor->query(embed_guid, p_abort);
+            } catch (const exception_album_art_not_found&) {
+                // Missing picture is different from a failed read of an existing picture.
+            }
+            if (previous.is_valid() &&
+                discogger_write_safety::artwork_bytes_equal(
+                    previous->data(), previous->size(), buffer.get_ptr(), buffer.get_count())) {
+                return false; // Exact no-op, no remove/set/commit.
+            }
+            if (receipt) {
+                before = previous.is_valid()
+                    ? artwork_try_sample([&] { return artwork_capture_memory(previous->data(), previous->size()); })
+                    : artwork_absent_sample();
+            }
+            p_abort.check();
+            album_art_data_ptr data = album_art_data_impl::g_create(buffer.get_ptr(), buffer.get_count());
+            discogger_write_safety::artwork_mutation_started(receipt);
+    #if defined(DISCOGGER_RUNNER_MEDIA_QA)
+            artwork_qa_maybe_fail(artwork_qa_failure_point::before_sdk_write);
+    #endif
+            editor->remove(embed_guid);
+            editor->set(embed_guid, data, p_abort);
+            editor->commit(p_abort);
+    #if defined(DISCOGGER_RUNNER_MEDIA_QA)
+            artwork_qa_maybe_fail(artwork_qa_failure_point::after_sdk_commit);
+    #endif
+            return true;
+        }, [&]() {
+            // The mutating editor has left scope. Reopen under the same file lock
+            // instead of trusting the editor's buffered state after commit.
+            album_art_editor_instance_ptr verifier = album_art_editor_v2::g_open(nullptr, item->get_path(), p_abort);
+            try {
+                album_art_data_ptr actual = verifier->query(embed_guid, p_abort);
+                return actual.is_valid() && discogger_write_safety::artwork_bytes_equal(
+                    actual->data(), actual->size(), buffer.get_ptr(), buffer.get_count());
+            } catch (const exception_album_art_not_found&) {
+                return false;
+            }
+        }, receipt);
+        if (outcome == discogger_write_safety::artwork_commit_result::unverified) {
+            throw foo_discogs_exception("Embedded artwork readback differs after commit. Inspect the physical file before retrying; no rollback was performed.");
         }
-        if (previous.is_valid() &&
-            discogger_write_safety::artwork_bytes_equal(
-                previous->data(), previous->size(), buffer.get_ptr(), buffer.get_count())) {
-            return false; // Exact no-op, no remove/set/commit.
-        }
-        p_abort.check();
-        album_art_data_ptr data = album_art_data_impl::g_create(buffer.get_ptr(), buffer.get_count());
-        discogger_write_safety::artwork_mutation_started(receipt);
-        editor->remove(embed_guid);
-        editor->set(embed_guid, data, p_abort);
-        editor->commit(p_abort);
-        return true;
-    }, [&]() {
-        // The mutating editor has left scope. Reopen under the same file lock
-        // instead of trusting the editor's buffered state after commit.
-        album_art_editor_instance_ptr verifier = album_art_editor_v2::g_open(nullptr, item->get_path(), p_abort);
-        try {
-            album_art_data_ptr actual = verifier->query(embed_guid, p_abort);
-            return actual.is_valid() && discogger_write_safety::artwork_bytes_equal(
-                actual->data(), actual->size(), buffer.get_ptr(), buffer.get_count());
-        } catch (const exception_album_art_not_found&) {
-            return false;
-        }
-    }, receipt);
-    if (outcome == discogger_write_safety::artwork_commit_result::unverified) {
-        throw foo_discogs_exception("Embedded artwork readback differs after commit. Inspect the physical file before retrying; no rollback was performed.");
+    } catch (const exception_aborted&) {
+        throw; // no extra SDK reads after cancellation
+    } catch (...) {
+        artwork_observe_failed_write(receipt, before, buffer.get_ptr(), buffer.get_count(),
+            [&]() -> artwork_sample {
+                p_abort.check();
+                album_art_editor_instance_ptr reader =
+                    album_art_editor_v2::g_open(nullptr, item->get_path(), p_abort);
+                try {
+                    const auto actual = reader->query(embed_guid, p_abort);
+                    p_abort.check();
+                    if (!actual.is_valid()) return {};
+                    return artwork_capture_memory(actual->data(), actual->size());
+                } catch (const exception_album_art_not_found&) {
+                    return artwork_absent_sample();
+                }
+            });
+        throw;
     }
 }
 

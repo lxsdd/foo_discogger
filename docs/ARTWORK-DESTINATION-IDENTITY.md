@@ -126,3 +126,31 @@ state, cancellation, writer/refresh/retirement failure, empty and successful
 plans. These are conservative interruption detection, not a persisted list of
 affected media, crash-proof filesystem transaction, power-loss guarantee,
 automatic retry, rollback or protection against unrelated external writers.
+
+## Read-only observation after a failed writer
+
+For an actual non-noop write with an operation journal, keep an optional
+operation-local sample of at most 16 MiB of the preceding image (or observed
+absence). Sidecar sampling uses bounded reads from a separate SDK reader;
+embedded sampling copies the queried slot while holding the existing SDK
+write lock. Unavailable samples are not write authorization. A cancellation
+before mutation is propagated, not converted into permission to write.
+
+If a mutation-attempted or commit-returned writer fails other than by explicit
+cancellation, make at most one independent diagnostic read, with cancellation
+checks. Distinguish requested image bytes, sampled prior image bytes, reported
+absence, other bytes and unavailable evidence. The original error and commit
+receipt remain unchanged; even exact requested bytes cannot turn a failed SDK
+call into success. No retry, restoration, deletion, or additional write is
+performed by this read. No sample bytes are persisted or reported. The profile
+interruption marker and fresh-request review remain unchanged. This is image
+slot observation, not whole-file verification, proof of rollback, or protection
+against concurrent external mutation. Large, short, or failed reads remain
+unavailable rather than unbounded memory or false equality.
+
+Synthetic original-host tests inject exceptions immediately before the SDK
+mutation and immediately after successful SDK commit for both sidecar and
+embedded writers. The tests require the original failure, appropriate read-only
+observation, independently checked image state, unchanged precommit bytes/time
+and preserved physical FLAC metadata. These deterministic fault boundaries are
+not simulated physical storage failures and are compiled only in runner QA.

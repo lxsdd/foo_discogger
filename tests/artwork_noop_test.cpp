@@ -670,7 +670,80 @@ void artwork_restart_boundary_cases() {
     assert(restarted.approve_new_request([&](const char*) { ++calls; return true; }, true) && calls == 3);
 }
 
+void artwork_failure_observation_cases() {
+    using namespace discogger_write_safety;
+    using observation = artwork_failure_observation;
+    using state = artwork_receipt_state;
+    const std::string old = "original-image", desired = "requested-image", other = "unexpected-image";
+    const auto capture = [](const std::string& value) { return artwork_capture_memory(value.data(), value.size()); };
+    const auto prior = capture(old);
+    const auto absent = artwork_absent_sample();
+    const auto check = [&](const artwork_sample& before, const artwork_sample& after, observation expected) {
+        assert(artwork_classify_failure(before, after, desired.data(), desired.size()) == expected);
+    };
+    check(prior, capture(desired), observation::desired_bytes);
+    check(prior, capture(old), observation::sampled_prior_bytes);
+    check(prior, capture(other), observation::other_bytes);
+    check(prior, absent, observation::now_absent);
+    check(absent, absent, observation::sampled_prior_absence);
+    check({}, absent, observation::now_absent);
+    check({}, capture(desired), observation::desired_bytes);
+    check(prior, {}, observation::unavailable);
+    check(capture(""), capture(""), observation::sampled_prior_bytes);
+    check(absent, capture(""), observation::other_bytes);
+    int calls = 0;
+    assert(artwork_capture_sample(artwork_sample_limit + 1, [&](void*, std::size_t n) { ++calls; return n; }).state == artwork_sample_state::unavailable);
+    assert(calls == 0);
+    assert(artwork_capture_memory(nullptr, 1).state == artwork_sample_state::unavailable);
+    assert(artwork_capture_memory(nullptr, 0).state == artwork_sample_state::present);
+    const auto short_read = artwork_capture_sample(8, [&](void*, std::size_t n) { ++calls; return n - 1; });
+    assert(calls == 1 && short_read.state == artwork_sample_state::unavailable);
+    const std::string large(40000, 'a');
+    std::size_t offset = 0;
+    const auto chunked = artwork_capture_sample(large.size(), [&](void* dst, std::size_t n) {
+        assert(n <= 16384 && n <= large.size() - offset);
+        std::memcpy(dst, large.data() + offset, n); offset += n; return n;
+    });
+    assert(offset == large.size() && chunked.bytes == capture(large).bytes);
+    for (const auto initial : {state::preflight, state::mutation_started, state::commit_returned, state::verified, state::unchanged, state::skipped_existing}) {
+        artwork_journal journal;
+        auto& receipt = journal.begin("sidecar", "C:/synthetic.jpg");
+        receipt.state = initial;
+        int reads = 0;
+        auto read = [&] { ++reads; return capture(desired); };
+        artwork_observe_failed_write(&receipt, prior, desired.data(), desired.size(), read);
+        artwork_observe_failed_write(&receipt, prior, desired.data(), desired.size(), read);
+        artwork_observe_failed_write(nullptr, prior, desired.data(), desired.size(), read);
+        const bool uncertain = initial == state::mutation_started || initial == state::commit_returned;
+        assert(reads == (uncertain ? 1 : 0));
+        assert(receipt.state == initial);
+        assert(receipt.observation == (uncertain ? observation::desired_bytes : observation::not_attempted));
+        const auto report = artwork_failure_report(journal);
+        assert((report.find("original failure remains") != std::string::npos) == uncertain);
+        assert(report.find(desired) == std::string::npos && report.find(old) == std::string::npos);
+    }
+    artwork_receipt uncertain{"embedded", "C:/synthetic.flac", state::mutation_started};
+    artwork_observe_failed_write(&uncertain, prior, desired.data(), desired.size(), []() -> artwork_sample {
+        throw std::runtime_error("read failed or cancelled");
+    });
+    assert(uncertain.state == state::mutation_started && uncertain.observation == observation::unavailable);
+    // The failed writer remains failed even when the new reader sees desired bytes.
+    artwork_receipt failed{"sidecar", "C:/synthetic.jpg"};
+    int commits = 0;
+    bool original_error = false;
+    try {
+        try {
+            commit_artwork_with_readback([&]() -> bool { artwork_mutation_started(&failed); ++commits; throw std::runtime_error("original error"); }, [] { return true; }, &failed);
+        } catch (...) {
+            artwork_observe_failed_write(&failed, prior, desired.data(), desired.size(), [&] { return capture(desired); });
+            throw;
+        }
+    } catch (const std::runtime_error& e) { original_error = std::string(e.what()) == "original error"; }
+    assert(original_error && commits == 1 && failed.state == state::mutation_started && failed.observation == observation::desired_bytes);
+}
+
 int main() {
+    artwork_failure_observation_cases();
     artwork_restart_boundary_cases();
     artwork_recovery_review_cases();
     artwork_terminal_provider_lifetime_cases();

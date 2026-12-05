@@ -302,6 +302,10 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings) {
         }
         const size_t selected = discogger_matching::unique_nearest_unclaimed(deltas, claimed);
         if (selected == static_cast<size_t>(-1) || selected >= positions.size()) return MATCH_FAIL;
+        // An album-wide tolerance must not hide a single conflicting mix.
+        // Partial missing or zero-length evidence cannot approve a track.
+        if (!discogger_matching::track_duration_admissible(file_length, track_lengths[selected]))
+            return MATCH_FAIL;
         if (!discogger_matching::add_duration_difference(
                 static_cast<size_t>(deltas[selected]), max_delta, total_delta)) return MATCH_FAIL;
         claimed[selected] = true;

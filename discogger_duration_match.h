@@ -85,6 +85,15 @@ inline bool duration_difference(int left, int right, int& difference) noexcept {
     return true;
 }
 
+// Zero means missing evidence, not a zero-second match. Do not let an
+// otherwise good album absorb a different mix's individual duration error.
+// Retain the existing five-second tolerance as a per-track maximum.
+inline bool track_duration_admissible(int file_length, int release_length) noexcept {
+    int difference = 0;
+    return file_length > 0 && release_length > 0 &&
+        duration_difference(file_length, release_length, difference) && difference <= 5;
+}
+
 inline bool duration_budget(std::size_t count, std::size_t& budget) noexcept {
     if (count > (std::numeric_limits<std::size_t>::max)() / 5) return false;
     budget = count * 5;

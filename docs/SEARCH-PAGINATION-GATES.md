@@ -225,3 +225,26 @@ cached as a successful empty result. A valid zero-folder response is an empty
 collection. Portable C++17, Windows MSVC x86/x64 and production-path source
 contracts cover positive and negative cases. No authenticated Discogs live
 provider, music/tag/CUE writes or real foobar GUI acceptance is claimed.
+
+## Per-track duration confidence
+
+The original duration matcher allowed an aggregate difference of five seconds
+times the number of selected tracks. A single conflicting edit could therefore
+borrow the remaining tolerance of an otherwise matching album. A uniquely
+closest unclaimed track now also requires two positive rounded durations and
+an absolute difference of at most five seconds. The existing aggregate check,
+unique nearest-track check, ambiguity denial and independent track-number and
+release-total constraints remain. A present mixed unknown/zero duration is
+not positive match evidence; the all-main-duration-absent policy remains
+inapplicable and retains the existing explicitly configured alternative
+routes. Valid positive combined hidden durations are not discarded. A failed
+duration candidate disables automatic approvals, leaving manual review.
+The five-second maximum is a conservative matching policy, not proof of
+release, edition or mix identity.
+
+Portable tests exercise positive boundaries, zero/negative and overflow
+evidence, fractional rounding, and a 59-second mismatch that fits a 12-track
+aggregate budget. The original native TagWriter/metadata-hint fixture adds
+the same-direction and reversed failures, positive hidden-duration evidence,
+and a successful match after rejection. All use synthetic data; the exact
+native CI and protected live acceptance remain separate.

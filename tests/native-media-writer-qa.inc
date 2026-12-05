@@ -1031,6 +1031,35 @@ void run_disposable_sidecar_artwork_qa() {
             const auto utf8 = discogger_native_identity_qa::utf8_path(path);
             g_discogs->write_image(data, pfc::string8(utf8.c_str()), abort);
         });
+    qa_sidecar_artwork_stage = "failed-writer-observation";
+    {
+        using observation = discogger_write_safety::artwork_failure_observation;
+        for (const auto point : {artwork_qa_failure_point::before_sdk_write, artwork_qa_failure_point::after_sdk_commit}) {
+            const bool after_commit = point == artwork_qa_failure_point::after_sdk_commit;
+            const auto target = folder / (after_commit ? "observation-post-commit.jpg" : "observation-pre-commit.jpg");
+            if (std::filesystem::exists(target)) throw std::runtime_error("Observation fixture exists");
+            discogger_native_identity_qa::write(target, original);
+            const auto time = std::filesystem::last_write_time(target);
+            const pfc::string8 target_path(discogger_native_identity_qa::utf8_path(target).c_str());
+            discogger_write_safety::artwork_journal journal;
+            bool failed = false;
+            {
+                struct fault_scope {
+                    explicit fault_scope(artwork_qa_failure_point value) { artwork_qa_failure = value; }
+                    ~fault_scope() { artwork_qa_failure = artwork_qa_failure_point::none; }
+                } fault(point);
+                try { g_discogs->write_image(replacement_buffer, target_path, abort, &journal); }
+                catch (const std::runtime_error& e) { failed = std::string(e.what()) == "synthetic artwork writer interruption"; }
+            }
+            const auto expected = after_commit ? observation::desired_bytes : observation::sampled_prior_bytes;
+            if (!failed || journal.entries().size() != 1 ||
+                journal.entries()[0].state != receipt_state::mutation_started ||
+                journal.entries()[0].observation != expected ||
+                discogger_native_identity_qa::read(target) != (after_commit ? replacement : original) ||
+                (!after_commit && std::filesystem::last_write_time(target) != time))
+                throw std::runtime_error("Actual sidecar writer interruption observation did not preserve original failure");
+        }
+    }
     qa_sidecar_artwork_stage = "evidence";
     std::ofstream out(marker);
     if (!out) throw std::runtime_error("Cannot record sidecar artwork QA.");
@@ -1038,6 +1067,7 @@ void run_disposable_sidecar_artwork_qa() {
     out << "NATIVE_IDENTITIES=PASS checks=" << identity_checks << "\n";
     out << "PREPARED_BATCH=PASS checks=" << prepared_checks << "\n";
     out << "PARTIAL_REVIEW_FRESH_PLAN=PASS\n";
+    out << "SIDECAR_FAILURE_OBSERVATION=PASS checks=2\n";
     out.flush();
     if (!out) throw std::runtime_error("Cannot flush sidecar artwork QA.");
 }
@@ -1301,11 +1331,64 @@ void run_disposable_embedded_artwork_qa() {
             raw_file()==before&&std::filesystem::last_write_time(flac)==time,
             "Invalid original icon conversion partially wrote mixed artwork");
     }
+    qa_embedded_artwork_stage = "failed-writer-observation";
+    {
+        using observation = discogger_write_safety::artwork_failure_observation;
+        for (const auto point : {artwork_qa_failure_point::before_sdk_write, artwork_qa_failure_point::after_sdk_commit}) {
+            const bool after_commit = point == artwork_qa_failure_point::after_sdk_commit;
+            const auto target = folder / (after_commit ? "observation-post-commit.flac" : "observation-pre-commit.flac");
+            if (std::filesystem::exists(target)) throw std::runtime_error("Observation fixture exists");
+            // Start with the actual original synthetic FLAC, whose back slot
+            // was absent; retain the front artwork and all physical metadata.
+            discogger_native_identity_qa::write(target, original_bytes);
+            const auto time = std::filesystem::last_write_time(target);
+            const auto target_url = "file://" + discogger_native_identity_qa::utf8_path(target);
+            const auto target_item = metadb::get()->handle_create(target_url.c_str(), 0);
+            if (!target_item || target_item->get_subsong_index() != 0)
+                throw std::runtime_error("No physical observation fixture handle");
+            discogger_write_safety::artwork_journal journal;
+            bool failed = false;
+            {
+                struct fault_scope {
+                    explicit fault_scope(artwork_qa_failure_point value) { artwork_qa_failure = value; }
+                    ~fault_scope() { artwork_qa_failure = artwork_qa_failure_point::none; }
+                } fault(point);
+                try { g_discogs->embed_image(picture, target_item, album_art_ids::cover_back, abort, &journal); }
+                catch (const std::runtime_error& e) { failed = std::string(e.what()) == "synthetic artwork writer interruption"; }
+            }
+            const auto expected = after_commit ? observation::desired_bytes : observation::sampled_prior_absence;
+            if (!failed || journal.entries().size() != 1 ||
+                journal.entries()[0].state != receipt_state::mutation_started ||
+                journal.entries()[0].observation != expected)
+                throw std::runtime_error("Actual embedded writer interruption observation did not preserve original failure");
+            {
+                album_art_editor_instance_ptr editor = album_art_editor_v2::g_open(nullptr, target_item->get_path(), abort);
+                auto first = editor->query(album_art_ids::cover_front, abort);
+                if (!first.is_valid() || !discogger_write_safety::artwork_bytes_equal(first->data(), first->size(), picture.get_ptr(), picture.get_count()))
+                    throw std::runtime_error("Failure observation changed existing front artwork");
+                bool back_present = false;
+                try {
+                    const auto back = editor->query(album_art_ids::cover_back, abort);
+                    back_present = back.is_valid() && discogger_write_safety::artwork_bytes_equal(back->data(), back->size(), picture.get_ptr(), picture.get_count());
+                    if (!back_present) throw std::runtime_error("Unexpected embedded failure observation bytes");
+                } catch (const exception_album_art_not_found&) {}
+                if (back_present != after_commit) throw std::runtime_error("Embedded failure observation disagreed with fresh reader");
+            }
+            file_info_impl after;
+            { service_ptr_t<input_info_reader> reader; input_entry::g_open_for_info_read(reader, nullptr, target_item->get_path(), abort); reader->get_info(0, after, abort); }
+            if (!file_info::g_is_meta_equal(physical_before, after) ||
+                !replaygain_info::g_equal(physical_before.get_replaygain(), after.get_replaygain()) ||
+                (!after_commit && (discogger_native_identity_qa::read(target) != original_bytes ||
+                    std::filesystem::last_write_time(target) != time)))
+                throw std::runtime_error("Embedded failure observation changed physical metadata or precommit fixture");
+        }
+    }
     qa_embedded_artwork_stage = "evidence";
     std::ofstream out(marker);
     if (!out) throw std::runtime_error("Cannot record embedded artwork QA.");
     out << "FRONT_NOOP=PASS\nBACK_ADDED=PASS\nBACK_NOOP=PASS\nEMPTY=DENIED\nMETA=UNCHANGED\nINVALID_TARGETS=DENIED\nREQUEST_SNAPSHOT=PASS\nRECEIPTS=PASS\nEMBEDDED_PLAN_ZERO_WRITES=PASS\n";
     out << "PREPARED_EMBEDDED=PASS checks=" << prepared_embedded_checks << "\n";
+    out << "EMBEDDED_FAILURE_OBSERVATION=PASS checks=2\n";
     out.flush();
     if (!out) throw std::runtime_error("Cannot flush embedded artwork QA.");
 }

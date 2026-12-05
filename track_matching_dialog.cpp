@@ -549,7 +549,19 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         check(180, 120, 120, 180, 0, 0, MATCH_SUCCESS, true);
         check(150, 195, 120, 180, 30, 15, MATCH_SUCCESS);
         check(125, 185, 120, 180, 0, 0, MATCH_SUCCESS);
+        // Individual disagreement cannot borrow the remaining album budget.
+        check(125, 180, 120, 180, 0, 0, MATCH_SUCCESS);
+        check(115, 180, 120, 180, 0, 0, MATCH_SUCCESS);
+        check(126, 180, 120, 180, 0, 0, MATCH_FAIL);
+        check(114, 180, 120, 180, 0, 0, MATCH_FAIL);
+        check(180, 126, 120, 180, 0, 0, MATCH_FAIL, true);
         check(126, 185, 120, 180, 0, 0, MATCH_FAIL);
+        // A missing duration or rounded zero is not positive match evidence.
+        check(1, 180, 0, 180, 0, 0, MATCH_FAIL);
+        check(0, 180, 1, 180, 0, 0, MATCH_FAIL);
+        check(0.49, 180, 1, 180, 0, 0, MATCH_FAIL);
+        check(3, 180, 0, 180, 3, 0, MATCH_SUCCESS);
+        check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS);
         check(120, 180, -1, 180, 0, 0, MATCH_FAIL);
         check(120, 180, 120, 180, -1, 0, MATCH_FAIL);
         check(120, 180, min, 180, 0, 0, MATCH_FAIL);

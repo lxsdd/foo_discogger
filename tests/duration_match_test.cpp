@@ -1,7 +1,40 @@
 #include "../discogger_duration_match.h"
 #include <cassert>
 #include <cstddef>
+// A single mismatched mix cannot borrow unused tolerance from other tracks.
+void per_track_duration_cases() {
+    using namespace discogger_matching;
+    const int maximum = (std::numeric_limits<int>::max)();
+    const int minimum = (std::numeric_limits<int>::min)();
+    assert(track_duration_admissible(120, 120));
+    assert(track_duration_admissible(125, 120));
+    assert(track_duration_admissible(115, 120));
+    assert(track_duration_admissible(1, 6));
+    assert(!track_duration_admissible(126, 120));
+    assert(!track_duration_admissible(114, 120));
+    assert(!track_duration_admissible(0, 0));
+    assert(!track_duration_admissible(0, 1));
+    assert(!track_duration_admissible(1, 0));
+    assert(!track_duration_admissible(-1, 1));
+    assert(!track_duration_admissible(1, -1));
+    assert(!track_duration_admissible(minimum, maximum));
+    assert(!track_duration_admissible(maximum, minimum));
+    assert(track_duration_admissible(maximum, maximum - 5));
+    assert(!track_duration_admissible(maximum, maximum - 6));
+    std::size_t budget = 0, total = 0;
+    assert(duration_budget(12, budget) && budget == 60);
+    // Legacy aggregate alone admits this 59-second discrepancy.
+    assert(add_duration_difference(59, budget, total));
+    assert(!track_duration_admissible(239, 180));
+    assert(!track_duration_admissible(180, 239));
+    int length = 0;
+    assert(combined_duration(0, 120, length) && track_duration_admissible(120, length));
+    assert(rounded_duration(0.49, length) && !track_duration_admissible(length, 1));
+    assert(rounded_duration(0.5, length) && track_duration_admissible(length, 1));
+}
+
 int main() {
+    per_track_duration_cases();
     using namespace discogger_matching;
     const int max = (std::numeric_limits<int>::max)();
     const int min = (std::numeric_limits<int>::min)();

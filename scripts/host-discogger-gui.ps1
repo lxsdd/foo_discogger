@@ -975,7 +975,7 @@ FILE "synthetic-side-b.wav" WAVE
             # C++ text-mode output is CRLF on Windows; compare logical lines,
             # not a hard-coded LF byte sequence.
             $proof=@(Get-Content -LiteralPath $sidecarMarker)
-            if($proof.Count -eq 10 -and
+            if($proof.Count -eq 11 -and
                $proof[0] -ceq 'NOOP=PASS' -and
                $proof[1] -ceq 'REPLACE=PASS' -and
                $proof[2] -ceq 'EMPTY=DENIED' -and
@@ -985,7 +985,8 @@ FILE "synthetic-side-b.wav" WAVE
                $proof[6] -ceq 'BATCH_PLAN_NOOP=PASS' -and
                $proof[7] -cmatch '^NATIVE_IDENTITIES=PASS checks=([1-9][0-9]+)$' -and
                $proof[8] -ceq 'PREPARED_BATCH=PASS checks=5' -and
-               $proof[9] -ceq 'PARTIAL_REVIEW_FRESH_PLAN=PASS'){
+               $proof[9] -ceq 'PARTIAL_REVIEW_FRESH_PLAN=PASS' -and
+               $proof[10] -ceq 'SIDECAR_FAILURE_OBSERVATION=PASS checks=2'){
                 $sidecarPassed=$true;break
             }
             throw 'Malformed runner-local sidecar success marker.'
@@ -1018,7 +1019,7 @@ FILE "synthetic-side-b.wav" WAVE
         }
         if(Test-Path -LiteralPath $embeddedMarker -PathType Leaf){
             $proof=@(Get-Content -LiteralPath $embeddedMarker)
-            if($proof.Count -eq 10 -and
+            if($proof.Count -eq 11 -and
                $proof[0] -ceq 'FRONT_NOOP=PASS' -and
                $proof[1] -ceq 'BACK_ADDED=PASS' -and
                $proof[2] -ceq 'BACK_NOOP=PASS' -and
@@ -1028,7 +1029,8 @@ FILE "synthetic-side-b.wav" WAVE
                $proof[6] -ceq 'REQUEST_SNAPSHOT=PASS' -and
                $proof[7] -ceq 'RECEIPTS=PASS' -and
                $proof[8] -ceq 'EMBEDDED_PLAN_ZERO_WRITES=PASS' -and
-               $proof[9] -ceq 'PREPARED_EMBEDDED=PASS checks=4'){
+               $proof[9] -ceq 'PREPARED_EMBEDDED=PASS checks=4' -and
+               $proof[10] -ceq 'EMBEDDED_FAILURE_OBSERVATION=PASS checks=2'){
                 $embeddedPassed=$true;break
             }
             throw 'Malformed runner-local embedded success marker.'

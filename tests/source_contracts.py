@@ -3904,3 +3904,39 @@ assert 'artwork_restart_boundary_cases();' in (root / 'tests/artwork_noop_test.c
 assert 'phase = "restart-marker";' in identity_fixture
 assert 'DISCOGGER_ARTWORK_RESTART_PROCESS=PASS' in (root / 'tests/artwork_identity_native_test.cpp').read_text(encoding='utf-8-sig')
 print('PASS: durable empty restart marker, exclusive ownership, first-dispatch boundary, review and native process test wired.')
+
+# A failed writer may get one independent read-only diagnostic; it must never
+# be promoted to successful commit or overwrite authorization. Cancellation
+# bypasses diagnostic reads and the existing plan/restart gate stays intact.
+assert 'artwork_sample_limit = 16u * 1024u * 1024u' in identity_plan_source
+assert 'receipt->observation = artwork_classify_failure(' in identity_plan_source
+assert 'receipt->observation != observation::not_attempted' in identity_plan_source
+assert 'artwork_failure_observation_cases();' in (root / 'tests/artwork_noop_test.cpp').read_text(encoding='utf-8-sig')
+assert 'artwork_observe_failed_write(receipt, before,' in sidecar
+assert 'artwork_observe_failed_write(receipt, before,' in embedded
+assert 'catch (const exception_aborted&)' in sidecar and 'catch (const exception_aborted&)' in embedded
+assert sidecar.index('before = sample_sidecar();') < sidecar.index('artwork_mutation_started(receipt)')
+assert embedded.index('artwork_capture_memory(previous->data(), previous->size())') < embedded.index('artwork_mutation_started(receipt)')
+for proof in ('SIDECAR_FAILURE_OBSERVATION=PASS checks=2', 'EMBEDDED_FAILURE_OBSERVATION=PASS checks=2'):
+    assert proof in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+    assert proof in (root / 'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
+print('PASS: bounded, read-only observation after uncertain artwork writer failures; original failure and recovery gate preserved.')
+
+# A valid nearest candidate still needs positive per-track duration evidence.
+duration_source = (root / 'discogger_duration_match.h').read_text(encoding='utf-8-sig')
+assert 'file_length > 0 && release_length > 0' in duration_source
+assert 'duration_difference(file_length, release_length, difference) && difference <= 5;' in duration_source
+assert duration_route.index('unique_nearest_unclaimed(deltas, claimed)') < duration_route.index('track_duration_admissible(file_length, track_lengths[selected])') < duration_route.index('claimed[selected] = true;')
+assert 'if (!known_duration) return MATCH_NA;' in duration_route
+assert 'per_track_duration_cases();' in (root / 'tests/duration_match_test.cpp').read_text(encoding='utf-8-sig')
+for expected in ('check(125, 180, 120, 180, 0, 0, MATCH_SUCCESS)',
+                 'check(115, 180, 120, 180, 0, 0, MATCH_SUCCESS)',
+                 'check(126, 180, 120, 180, 0, 0, MATCH_FAIL)',
+                 'check(114, 180, 120, 180, 0, 0, MATCH_FAIL)',
+                 'check(180, 126, 120, 180, 0, 0, MATCH_FAIL, true)',
+                 'check(1, 180, 0, 180, 0, 0, MATCH_FAIL)',
+                 'check(0, 180, 1, 180, 0, 0, MATCH_FAIL)',
+                 'check(0.49, 180, 1, 180, 0, 0, MATCH_FAIL)',
+                 'check(3, 180, 0, 180, 3, 0, MATCH_SUCCESS)'):
+    assert expected in domain_qa, expected
+print('PASS: per-track positive duration evidence and five-second ceiling before automatic mapping approval.')
