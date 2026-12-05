@@ -248,3 +248,22 @@ aggregate budget. The original native TagWriter/metadata-hint fixture adds
 the same-direction and reversed failures, positive hidden-duration evidence,
 and a successful match after rejection. All use synthetic data; the exact
 native CI and protected live acceptance remain separate.
+
+## Explicit version discovery sufficiency
+
+A plausible original search result with an unsuffixed title used to suppress
+the dedicated optional release-title queries even for an explicitly named
+extended mix, remix, radio edit or remaster. Separate review plausibility from
+search-stop evidence. When the existing bounded suffix recognizer identifies
+a requested version, only a concrete release with the same normalized version
+descriptor and plausible artist/title may suppress fallback. A master title
+alone cannot supply edition evidence; its actual parsed children may. Keep
+original results and their provenance. Unqualified titles retain the existing
+heuristic, and unrecognized suffixes are not stripped. Preserve the three-query
+ceiling, exact version first, separate UTF-8 fields, provider-error and abort
+handling. This does not certify identity or authorize writes: two releases
+with identical version text may still represent different editions.
+Portable and original native parser/group fixtures exercise bare, conflicting,
+matching, stacked and differently punctuated recognized version labels,
+master-only results, and concrete child evidence. Protected live search
+acceptance remains separate.

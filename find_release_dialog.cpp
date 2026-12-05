@@ -2209,6 +2209,21 @@ static void runner_qa_native_search_preview_fields() {
             "Only You", grouped_master->title.c_str(),
             grouped_master->sub_releases, grouped_title))
         throw std::runtime_error("Native grouped version original-result fallback gate failed.");
+    // The production parser's grouped concrete edition may end a named-mix
+    // search; a matching master title alone must not. Keep all parsed rows.
+    if (!discogger_search::sufficient_original_release_group_title(
+            "", "A New Day (Extended Mix)", grouped_master->title.c_str(),
+            grouped_master->sub_releases, grouped_title) ||
+        discogger_search::sufficient_original_release_group_title(
+            "", "A New Day (Radio Edit)", "A New Day (Radio Edit)",
+            grouped_master->sub_releases, grouped_title) ||
+        discogger_search::sufficient_original_release_group_title(
+            "", "A New Day (Extended Mix)", "A New Day (Extended Mix)",
+            std::vector<Release_ptr>{}, grouped_title) ||
+        !discogger_search::sufficient_original_release_group_title(
+            "", "Compilation", grouped_master->title.c_str(),
+            grouped_master->sub_releases, grouped_title))
+        throw std::runtime_error("Native concrete edition discovery gate failed.");
     // Malformed provider identities must be rejected before cache lookups:
     // no phantom master, child, or standalone release may reach the UI.
     Artist_ptr invalid_artist = std::make_shared<Artist>("991997");
@@ -2854,6 +2869,16 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
             "Kyau & Albert x Maywave", "1000 Years (DJ Version)",
             "Kyau & Albert - 1000 Years (Radio Edit)"))
         throw std::runtime_error("Native collaboration primary-credit discovery gate failed.");
+    if (!discogger_search::plausible_original_release_title("Artist", "Song (Extended Mix)", "Artist - Song") ||
+        discogger_search::sufficient_original_release_title("Artist", "Song (Extended Mix)", "Artist - Song") ||
+        discogger_search::sufficient_original_release_title("Artist", "Song (Extended Mix)", "Artist - Song (Radio Edit)") ||
+        discogger_search::sufficient_original_release_title("Other", "Song (Extended Mix)", "Artist - Song (Extended Mix)") ||
+        !discogger_search::sufficient_original_release_title("Artist", "Song (Extended Mix)", "Artist - Song [Extended Mix]") ||
+        !discogger_search::sufficient_original_release_title("Artist", "Song", "Artist - Song (Radio Edit)") ||
+        discogger_search::sufficient_original_release_title("Artist", "Song (Extended Mix) [Remastered]", "Artist - Song (Extended Mix)") ||
+        !discogger_search::sufficient_original_release_title("Artist", "Song (Extended Mix) [Remastered]", "Artist - Song [Extended Mix] (Remastered)"))
+        throw std::runtime_error("Native explicit edition discovery gate failed.");
+    log_msg("DISCOGGER_NATIVE_EXPLICIT_EDITION_DISCOVERY_QA=PASS");
     log_msg("DISCOGGER_NATIVE_COLLAB_PRIMARY_CREDIT_QA=PASS");
     const size_t previous_mode = m_query_mode;
     m_query_mode = SearchMode::AT; // exercise the real advanced-search auto-preview path

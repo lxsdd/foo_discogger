@@ -860,8 +860,9 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
 
     // A nonempty structured response is not necessarily a usable release:
     // e.g. a broad artist query can return only unrelated release titles.
-    // Preserve plausible structured matches; otherwise offer at most three
-    // bounded, review-only discovery queries. Never auto-approve a fallback.
+    // Preserve all structured matches; otherwise offer at most three bounded,
+    // review-only discovery queries if no sufficiently specific hit exists.
+    // A named mix requires matching version evidence on a concrete release.
     const auto& original_artist = qdm_search_query.at("artist=").first;
     const auto& release_title = qdm_search_query.at("title=").first;
     const auto& original_track = qdm_search_query.at("track=").first;
@@ -870,7 +871,7 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
     bool original_title_plausible = false;
     if (original_has_candidates) {
         for (const auto& master : fake_artist->master_releases) {
-            if (master && discogger_search::plausible_original_release_group_title(
+            if (master && discogger_search::sufficient_original_release_group_title(
                     original_artist, release_title, master->title.c_str(), master->sub_releases,
                     [](const Release_ptr& child) -> std::string_view {
                         return child ? std::string_view(child->title.c_str())
@@ -882,7 +883,7 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
         }
         if (!original_title_plausible) {
             for (const auto& release : fake_artist->releases) {
-                if (release && discogger_search::plausible_original_release_title(
+                if (release && discogger_search::sufficient_original_release_title(
                         original_artist, release_title, release->title.c_str())) {
                     original_title_plausible = true;
                     break;
@@ -922,7 +923,7 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
             if (!budget.begin()) break;
 
             pfc::string8 status(original_has_candidates
-                ? "No plausible release-title match: " : "No exact result: ");
+                ? "No sufficiently specific release-title match: " : "No exact result: ");
             status << candidate.label.c_str();
             p_status.set_item(status);
             pfc::string8 fallback_url("https://api.discogs.com/database/search");

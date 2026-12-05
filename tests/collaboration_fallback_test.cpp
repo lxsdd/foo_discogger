@@ -483,5 +483,34 @@ int main() {
     if (!outcome.requires_error(failed_empty.exact.size() + failed_empty.other.size()))
         failed_empty.publish(previous_exact, previous_other);
     assert(previous_exact.empty() && previous_other == std::vector<int>{303});
+    // A bare title remains reviewable, but must not end named-edition discovery.
+    assert(plausible_original_release_title("Artist", "Song (Extended Mix)", "Artist - Song"));
+    assert(!sufficient_original_release_title("Artist", "Song (Extended Mix)", "Artist - Song"));
+    assert(!sufficient_original_release_title("Artist", "Song (Extended Mix)", "Artist - Song (Radio Edit)"));
+    assert(!sufficient_original_release_title("Different", "Song (Extended Mix)", "Artist - Song (Extended Mix)"));
+    assert(sufficient_original_release_title("Artist", "Song (Extended Mix)", "Artist - Song [extended mix]"));
+    assert(sufficient_original_release_title("Artist", "Song (Extended Mix)", "Artist — Song – Extended Mix"));
+    assert(sufficient_original_release_title("Artist", "Song", "Artist - Song (Radio Edit)"));
+    assert(!sufficient_original_release_title("Artist", "Song (John Smith Remix)", "Artist - Song (Jane Smith Remix)"));
+    assert(sufficient_original_release_title("Artist", "Song (John Smith Remix)", "Artist - Song [John Smith Remix]"));
+    assert(!sufficient_original_release_title("Artist", "Song (Extended Mix) [Remastered]", "Artist - Song (Extended Mix)"));
+    assert(sufficient_original_release_title("Artist", "Song (Extended Mix) [Remastered]", "Artist - Song [Extended Mix] (Remastered)"));
+    assert(!sufficient_original_release_title("Artist", "Song (2026 Remaster)", "Artist - Song (2025 Remaster)"));
+    assert(sufficient_original_release_title("Artist", "Song (2026 Remaster)", "Artist - Song [2026 Remaster]"));
+    assert(!sufficient_original_release_title("Artist", "Song (Live)", "Artist - Song"));
+    assert(sufficient_original_release_title("Artist", "Song (Live)", "Artist - Song (Live)"));
+    const auto title_of = [](std::string_view value) { return value; };
+    const std::vector<std::string_view> no_children;
+    const std::vector<std::string_view> bare_children{"Artist - Song", "Artist - Song (Radio Edit)"};
+    const std::vector<std::string_view> exact_children{"", "Artist - Song", "Artist - Song [Extended Mix]"};
+    assert(!sufficient_original_release_group_title("Artist", "Song (Extended Mix)", "Artist - Song (Extended Mix)", no_children, title_of));
+    assert(!sufficient_original_release_group_title("Artist", "Song (Extended Mix)", "Artist - Song (Extended Mix)", bare_children, title_of));
+    assert(sufficient_original_release_group_title("Artist", "Song (Extended Mix)", "Different Compilation", exact_children, title_of));
+    assert(sufficient_original_release_group_title("Artist", "Song", "Artist - Song", no_children, title_of));
+    assert(!sufficient_original_release_group_title("Artist", "Song (Extended Mix)", "Different Compilation", no_children, title_of));
+    assert(!sufficient_original_release_group_title("Artist", "Song (Extended Mix)", "Artist - Song", std::vector<std::string_view>{"Other - Song (Extended Mix)"}, title_of));
+    const auto exact_version_plan = build_fallback_plan("Artist", "Song (Extended Mix)", "");
+    assert(exact_version_plan.size() == 3 && exact_version_plan[0].release_title_filter == "Song (Extended Mix)");
+    assert(exact_version_plan[1].release_title_filter == "Song" && exact_version_plan[2].q == "Song");
     return 0;
 }

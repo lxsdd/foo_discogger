@@ -445,8 +445,8 @@ assert "budget.stop();" in fallback_loop
 assert "budget.observe(have_new_candidates);" in fallback_loop
 assert "used_broad_fallback = true;" in fallback_loop
 assert "const bool original_has_candidates =" in amt_search
-assert "discogger_search::plausible_original_release_title(" in amt_search
-assert "discogger_search::plausible_original_release_group_title(" in amt_search
+assert "discogger_search::sufficient_original_release_title(" in amt_search
+assert "discogger_search::sufficient_original_release_group_title(" in amt_search
 assert "original_artist, release_title, master->title.c_str()" in amt_search
 assert "original_artist, release_title, release->title.c_str()" in amt_search
 assert "master->sub_releases" in amt_search
@@ -3940,3 +3940,14 @@ for expected in ('check(125, 180, 120, 180, 0, 0, MATCH_SUCCESS)',
                  'check(3, 180, 0, 180, 3, 0, MATCH_SUCCESS)'):
     assert expected in domain_qa, expected
 print('PASS: per-track positive duration evidence and five-second ceiling before automatic mapping approval.')
+
+# Plausibility and concrete-version sufficiency are deliberately distinct.
+assert 'requested.empty() || requested == explicit_release_version(result)' in plan
+assert 'if (!plausible_original_release_title(artist, title, result)) return false;' in plan
+assert 'if (explicit_release_version(title).empty() &&' in plan
+assert 'if (sufficient_original_release_title(artist, title, title_of(child))) return true;' in plan
+assert 'discogger_search::plausible_original_release_title(' not in amt_search
+assert 'discogger_search::plausible_original_release_group_title(' not in amt_search
+assert 'Native concrete edition discovery gate failed.' in native_fallback
+assert 'DISCOGGER_NATIVE_EXPLICIT_EDITION_DISCOVERY_QA=PASS' in native_fallback
+print('PASS: named edition requires concrete matching version evidence to end optional discovery; original rows and bounded review-only fallback preserved.')

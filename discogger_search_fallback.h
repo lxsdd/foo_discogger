@@ -393,6 +393,32 @@ inline bool plausible_release_group_title(
     return false;
 }
 
+// A plausible original result is useful for review, but cannot end the
+// optional search for an explicitly named mix unless the concrete release
+// itself carries that version. A master is not a particular edition.
+// Retain legacy title plausibility for unqualified queries.
+inline std::string explicit_release_version(std::string_view title) {
+    const auto clean = trim_copy(title);
+    const auto base = without_terminal_mix_suffix(clean);
+    return fold_title_words(std::string_view(clean).substr(base.size()));
+}
+inline bool sufficient_original_release_title(std::string_view artist,
+        std::string_view title, std::string_view result) {
+    if (!plausible_original_release_title(artist, title, result)) return false;
+    const auto requested = explicit_release_version(title);
+    return requested.empty() || requested == explicit_release_version(result);
+}
+template <typename Children, typename ChildTitle>
+inline bool sufficient_original_release_group_title(std::string_view artist,
+        std::string_view title, std::string_view master_title,
+        const Children& children, ChildTitle title_of) {
+    if (explicit_release_version(title).empty() &&
+        sufficient_original_release_title(artist, title, master_title)) return true;
+    for (const auto& child : children)
+        if (sufficient_original_release_title(artist, title, title_of(child))) return true;
+    return false;
+}
+
 struct fallback_candidate {
     std::string label;
     std::string q;
