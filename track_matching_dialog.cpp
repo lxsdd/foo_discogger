@@ -3,6 +3,7 @@
 #include <gdiplus.h>
 #include <filesystem> //makeBuffer
 #include <limits>
+#include <algorithm>
 
 #include "SDK\imageViewer.h"
 #include "libPPUI\clipboard.h"
@@ -43,6 +44,22 @@ static cfgDialogPosition cfg_dialog_position_track_matching_dlg(guid_cfg_dialog_
 // physical file's artist; exercise that production helper in native QA.
 pfc::string8 file_info_get_artist_name(file_info_impl finfo, metadb_handle_ptr item);
 
+namespace {
+// Reserve a separate submenu header ID; child commands must not collide
+// with MusicBrainz or the other form commands, even on large compilations.
+enum matching_form_menu_id : UINT {
+    ID_URL_DC_INFO = 1000, ID_URL_LC_INFO, ID_URL_RELEASE, ID_URL_MASTER_RELEASE,
+    ID_URL_ARTIST, ID_URL_ARTISTS_HEADER,
+    ID_URL_ARTISTS, ID_URL_MB_REL = 1100, ID_URL_MB_RELGRP, ID_URL_MB_COVERS, ID_URL_MB_ARTIST
+};
+constexpr size_t matching_artist_menu_limit = ID_URL_MB_REL - ID_URL_ARTISTS;
+// The original popup owns its submenus. Release on every return/exception,
+// including the runner-only inspection of actual native menu objects.
+struct matching_menu_owner {
+    HMENU value;
+    ~matching_menu_owner() { if (value) DestroyMenu(value); }
+};
+}
 // The context-menu summary and native fixtures use the same read-only
 // snapshot of every selected handle, independent of automatic mapping.
 static discogger_search::local_release_summary matching_local_release_summary(metadb_handle_list_cref files) {
@@ -1746,6 +1763,87 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
             dialog.match_message_update();
             log_msg("DISCOGGER_NATIVE_MATCH_REVIEW_REASON_QA=PASS");
         }
+        // Inspect the actual HMENU built by the production keyboard/context
+        // handler without entering its modal popup loop or executing commands.
+        {
+            const auto saved_artists = release->artists;
+            const auto saved_master = release->master_id;
+            const auto saved_items = manager->items;
+            auto restore_menu_source = [&] {
+                dialog.m_test_context_menu_inspect = {};
+                release->artists = saved_artists;
+                release->master_id = saved_master;
+                manager->items = saved_items;
+            };
+            auto menu_check = [&](bool empty, bool master, bool primary, size_t children) {
+                size_t inspected = 0;
+                dialog.m_test_context_menu_inspect = [&](HMENU menu) {
+                    ++inspected;
+                    const auto enabled = [&](UINT id) {
+                        const UINT flags = GetMenuState(menu, id, MF_BYCOMMAND);
+                        if (flags == static_cast<UINT>(-1))
+                            throw std::runtime_error("Native matching menu command missing");
+                        return !(flags & (MF_DISABLED | MF_GRAYED));
+                    };
+                    wchar_t caption[256] = {};
+                    if (!GetMenuStringW(menu, ID_URL_LC_INFO, caption, 256, MF_BYCOMMAND) ||
+                        enabled(ID_URL_LC_INFO) ||
+                        (empty && std::wstring(caption) != L"Files Release Id: no files") ||
+                        !enabled(ID_URL_RELEASE) ||
+                        enabled(ID_URL_MASTER_RELEASE) != master ||
+                        enabled(ID_URL_ARTIST) != primary)
+                        throw std::runtime_error("Native matching menu identity or enabled state wrong");
+                    MENUITEMINFO item = {};
+                    item.cbSize = sizeof(item);
+                    item.fMask = MIIM_SUBMENU;
+                    if (children) {
+                        if (!GetMenuItemInfo(menu, ID_URL_ARTISTS_HEADER, FALSE, &item) ||
+                            !item.hSubMenu || GetMenuItemCount(item.hSubMenu) != static_cast<int>(children) ||
+                            GetMenuItemID(item.hSubMenu, 0) != ID_URL_ARTISTS ||
+                            GetMenuItemID(item.hSubMenu, static_cast<int>(children - 1)) >= ID_URL_MB_REL)
+                            throw std::runtime_error("Native matching artist submenu ID partition wrong");
+                    } else if (GetMenuItemInfo(menu, ID_URL_ARTISTS_HEADER, FALSE, &item)) {
+                        throw std::runtime_error("Native matching menu offered unexpected artists");
+                    }
+                };
+                BOOL handled = FALSE;
+                dialog.OnContextMenu(WM_CONTEXTMENU, reinterpret_cast<WPARAM>(dialog.m_hWnd), -1, handled);
+                dialog.m_test_context_menu_inspect = {};
+                if (!handled || inspected != 1)
+                    throw std::runtime_error("Native keyboard matching menu was not built");
+            };
+            try {
+                release->artists.force_reset();
+                release->master_id = "0";
+                manager->items.remove_all();
+                menu_check(true, false, false, 0);
+                manager->items = saved_items;
+                release->master_id = "000123";
+                auto artist = std::make_shared<Artist>("000456");
+                artist->name = "Synthetic artist";
+                auto credit = std::make_shared<ReleaseArtist>("456", artist);
+                release->artists.append_single(credit);
+                release->artists.append_single(credit); // deduplicated
+                menu_check(false, true, true, 0);
+                release->artists.force_reset();
+                Artist_ptr absent;
+                release->artists.append_single(std::make_shared<ReleaseArtist>("0", absent));
+                release->artists.append_single(credit);
+                menu_check(false, true, false, 1);
+                for (size_t i = 0; i < matching_artist_menu_limit + 5; ++i) {
+                    const auto id = std::to_string(10000 + i);
+                    auto extra = std::make_shared<Artist>(id.c_str());
+                    extra->name = "Synthetic compilation artist";
+                    release->artists.append_single(std::make_shared<ReleaseArtist>(id.c_str(), extra));
+                }
+                menu_check(false, true, false, matching_artist_menu_limit);
+            } catch (...) {
+                restore_menu_source();
+                throw;
+            }
+            restore_menu_source();
+            log_msg("DISCOGGER_NATIVE_MATCH_CONTEXT_MENU_QA=PASS");
+        }
         // A changed active manual mapping must refresh the original presenter
         // even when the physical file selection is unchanged.
         writer->m_track_mappings[0].discogs_disc = 0;
@@ -3075,7 +3173,8 @@ bool CTrackMatchingDialog::context_menu_form(HWND wnd, LPARAM lParamPos) {
         const auto id = discogger_search::canonical_release_id(credit->full_artist->id.c_str());
         if (id.empty()) continue;
         if (!i) artist_id = id.c_str();
-        if (std::none_of(vartists.begin(), vartists.end(), [&](const auto& entry) { return entry.first == id; }))
+        if (vartists.size() < matching_artist_menu_limit &&
+            std::none_of(vartists.begin(), vartists.end(), [&](const auto& entry) { return entry.first == id; }))
             vartists.emplace_back(id, credit->full_artist->name.c_str());
     }
     const bool is_multiartist = vartists.size() > 1 ||
@@ -3099,10 +3198,9 @@ bool CTrackMatchingDialog::context_menu_form(HWND wnd, LPARAM lParamPos) {
 
 	try {
 
-		enum { ID_URL_DC_INFO = 1000, ID_URL_LC_INFO, ID_URL_RELEASE, ID_URL_MASTER_RELEASE, ID_URL_ARTIST, ID_URL_ARTISTS,
-			ID_URL_MB_REL = 1100, ID_URL_MB_RELGRP, ID_URL_MB_COVERS, ID_URL_MB_ARTIST };
-
-		HMENU menu = CreatePopupMenu();
+        matching_menu_owner menu_owner{CreatePopupMenu()};
+        HMENU menu = menu_owner.value;
+        if (!menu) return false;
 
 		uAppendMenu(menu, MF_STRING | (!is_enabled() ? MF_DISABLED | MF_GRAYED : 0), ID_PREVIEW_CMD_BACK, "&Back");
 		uAppendMenu(menu, MF_STRING | (!is_enabled() || bva_as_ma ? MF_DISABLED | MF_GRAYED : 0), ID_PREVIEW_CMD_PREVIEW, "&Preview");
@@ -3122,7 +3220,20 @@ bool CTrackMatchingDialog::context_menu_form(HWND wnd, LPARAM lParamPos) {
 		uAppendMenu(menu, MF_STRING | (!hasMasterRelease ? MF_DISABLED | MF_GRAYED : 0), ID_URL_MASTER_RELEASE , "Web mas&ter release page");
 		uAppendMenu(menu, MF_STRING | (!hasArtist ? MF_DISABLED | MF_GRAYED | MF_GRAYED : 0), ID_URL_ARTIST , "Web &artist page");
 		if (is_multiartist) {
-			build_sub_menu(menu, ID_URL_ARTISTS, vartists, _T("Web release artist&s page"), 16);
+            matching_menu_owner submenu{CreatePopupMenu()};
+            if (!submenu.value) return false;
+            for (size_t i = 0; i < vartists.size(); ++i)
+                uAppendMenu(submenu.value, MF_STRING, ID_URL_ARTISTS + i, vartists[i].second.c_str());
+            MENUITEMINFO info = {};
+            TCHAR title[] = _T("Web release artist&s page");
+            info.cbSize = sizeof(info);
+            info.fMask = MIIM_SUBMENU | MIIM_STRING | MIIM_ID;
+            info.hSubMenu = submenu.value;
+            info.dwTypeData = title;
+            info.wID = ID_URL_ARTISTS_HEADER;
+            if (!InsertMenuItem(menu, static_cast<UINT>(GetMenuItemCount(menu)), TRUE, &info))
+                return false;
+            submenu.value = nullptr; // Ownership transferred to the parent.
 		}
 		if (!(CONF.skip_mng_flag & SkipMng::BRAINZ_ID_FETCH)) {
 			uAppendMenu(menu, MF_SEPARATOR, 0, 0);
@@ -3146,8 +3257,15 @@ bool CTrackMatchingDialog::context_menu_form(HWND wnd, LPARAM lParamPos) {
 
 		uAppendMenu(menu, MF_STRING | (!is_enabled() || bva_as_ma ? MF_DISABLED | MF_GRAYED : 0), ID_PREVIEW_CMD_WRITE_TAGS, "&Write tags");
 
-		int cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD, point.x, point.y, 0, core_api::get_main_window(), 0);
-		DestroyMenu(menu);
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+        if (m_test_context_menu_inspect) {
+            m_test_context_menu_inspect(menu);
+            return true; // Never dispatch commands or open a browser in QA.
+        }
+#endif
+        int cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD, point.x, point.y, 0, m_hWnd, 0);
+        DestroyMenu(menu);
+        menu_owner.value = nullptr;
 		pfc::string8 url;
 
 		switch (cmd)
@@ -3204,7 +3322,12 @@ bool CTrackMatchingDialog::context_menu_form(HWND wnd, LPARAM lParamPos) {
 
 		if (url.get_length()) display_url(url);
 	}
-	catch (...) {};
+    catch (...) {
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+        if (m_test_context_menu_inspect) throw;
+#endif
+        return false;
+    }
 
 	return true;
 }

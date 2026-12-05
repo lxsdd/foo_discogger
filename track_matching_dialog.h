@@ -1,6 +1,9 @@
 #pragma once
 #include "discogger_preview_ownership.h"
 #include "resource.h"
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+#include <functional>
+#endif
 
 #include "libPPUI/CListControlOwnerData.h"
 #include "helpers/DarkMode.h"
@@ -55,6 +58,7 @@ public:
     static void test_selection_recovery(HWND owner, metadb_handle_list_cref files);
 private:
     bool m_test_selection_only = false;
+    std::function<void(HMENU)> m_test_context_menu_inspect;
 public:
 #endif
 	// constructor

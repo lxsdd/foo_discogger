@@ -395,3 +395,16 @@ This does not change write approval or permit automatic edition correction.
 Portable summary tests and original native synthetic metadata-hint fixtures
 cover the same selection helper, including a conflicting later file.
 Interactive popup navigation and screen-layout acceptance remain separate.
+
+### Original native menu object qualification
+
+The matching form keyboard context handler now has a runner-only inspection
+boundary before its modal popup/command dispatch. The original host fixture
+uses the actual Win32 HMENU to check disabled local information, valid/absent
+master and artist commands, empty selection, duplicate/missing artist credits
+and the bounded submenu command range on a large synthetic compilation.
+Submenu header and child commands have distinct IDs; the first 94 unique valid
+artist entries fit before the MusicBrainz command range. The parent owns any
+successfully attached submenu, and native handles are released on error.
+This fixture does not open a browser, invoke a write command or simulate human
+popup interaction. Interactive focus and DPI/visual acceptance remain separate.

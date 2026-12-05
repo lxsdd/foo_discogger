@@ -4002,3 +4002,12 @@ assert 'if (!credit || !credit->full_artist) continue;' in form_menu
 assert 'static_cast<size_t>(cmd - ID_URL_ARTISTS) < vartists.size()' in form_menu
 assert 'Native matching selection release summary failed' in number_qa_source
 print('PASS: matching context menu summarizes all selected release IDs and validates Discogs navigation identities.')
+
+# Inspect actual native popup objects through the existing keyboard handler.
+assert 'matching_artist_menu_limit = ID_URL_MB_REL - ID_URL_ARTISTS' in number_qa_source
+assert 'matching_menu_owner menu_owner{CreatePopupMenu()}' in form_menu
+assert 'm_test_context_menu_inspect(menu)' in form_menu
+assert 'GetMenuItemID(item.hSubMenu' in number_qa_source
+assert 'dialog.OnContextMenu(WM_CONTEXTMENU' in number_qa_source
+assert 'DISCOGGER_NATIVE_MATCH_CONTEXT_MENU_QA=PASS' in number_qa_source
+print('PASS: native matching menu ownership, command partitions and keyboard construction fixture.')
