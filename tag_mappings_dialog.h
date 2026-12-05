@@ -1,6 +1,7 @@
 #pragma once
 #include "resource.h"
 #include <filesystem>
+#include <memory>
 #include "helpers/DarkMode.h"
 
 #include "libPPUI/PaintUtils.h"
@@ -210,7 +211,9 @@ public:
 	LRESULT OnEditHLText(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
 	LRESULT OnDefaults(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
 	LRESULT OnImport(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
-	bool ImportJSON(std::filesystem::path os_file, tag_mapping_list_type & out_tag_mapping);
+    static bool StageMappingImport(const std::filesystem::path& path,
+        const tag_mapping_list_type& existing, bool append,
+        std::unique_ptr<tag_mapping_list_type>& output);
 	LRESULT OnExport(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
 	bool ExportJSON(std::filesystem::path os_file);
 	LRESULT OnBtnRemoveTag(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);

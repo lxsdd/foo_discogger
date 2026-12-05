@@ -3,6 +3,7 @@
 // disposable profile, not a second implementation of configuration migration.
 #include "conf.h"
 #include "tags.h"
+#include "tag_mappings_dialog.h"
 #include "utils_path.h"
 #include <algorithm>
 #include <stdexcept>
@@ -105,6 +106,76 @@ void run_native_profile_migration_qa() {
     tag_mapping_entry custom(pfc::createGUID(), "QA_CUSTOM_FIELD", true, false,
         false, false, false, "%RELEASE_YEAR% / %RELEASE_COUNTRY%");
     mappings.push_back(custom);
+    // The production import staging path uses real native mapping objects.
+    // All fixture bytes live inside this disposable runner directory.
+    {
+        const auto json_path = folder / "qa-tag-mapping-import.tm";
+        const auto binary_path = folder / "qa-tag-mapping-legacy.tm";
+        const auto guid = std::string(pfc::print_guid(custom.guid_tag).c_str());
+        const auto make_json = [&](const std::string& name, const std::string& id) {
+            return std::string("{\"guid\":\"") + id + "\",\"name\":\"" + name +
+                "\",\"script\":\"%RELEASE_YEAR% / %RELEASE_COUNTRY%\",\"write\":\"1\",\"update\":\"0\"," +
+                "\"freeze write\":\"0\",\"freeze update\":\"0\",\"freeze name\":\"0\",\"multivalue\":\"0\"}";
+        };
+        const auto row = make_json("QA_CUSTOM_FIELD", guid);
+        tag_mapping_list_type existing;
+        existing.add_item(custom);
+        auto output = std::make_unique<tag_mapping_list_type>();
+        output->add_item(custom);
+        auto* original_output = output.get();
+        const auto write_json = [&](const std::string& data) {
+            std::ofstream out(json_path, std::ios::binary | std::ios::trunc);
+            out.write(data.data(), data.size());
+            profile_qa_require(static_cast<bool>(out), "mapping fixture write failed");
+        };
+        for (const auto& bad : {std::string("[]"), std::string("{}"), "[" + row + ",null]",
+                "[" + row + "," + row + "]", "[" + row,
+                "[" + make_json("QA_CUSTOM_FIELD", "00000000-0000-0000-0000-000000000000") + "]",
+                "[" + make_json("", guid) + "]", "[{\"guid\":\"" + guid + "\",\"name\":\"QA_CUSTOM_FIELD\"}]",
+                "[" + row.substr(0, row.size()-1) + ",\"write\":\"0\"}]"}) {
+            write_json(bad);
+            profile_qa_require(!CTagMappingDialog::StageMappingImport(json_path, existing, false, output) &&
+                output.get() == original_output && output->get_count() == 1 &&
+                output->get_item(0).equals(custom) && existing.get_item(0).equals(custom),
+                "rejected native mapping import changed prior output");
+        }
+        write_json("[" + make_json("CONFLICT", guid) + "]");
+        profile_qa_require(!CTagMappingDialog::StageMappingImport(json_path, existing, true, output) &&
+            output.get() == original_output, "conflicting append replaced existing mapping");
+        write_json("[" + row + "]");
+        profile_qa_require(CTagMappingDialog::StageMappingImport(json_path, existing, true, output) &&
+            output->get_count() == 1 && output->get_item(0).equals(custom), "identical native append was not a no-op");
+        const auto another = std::string(pfc::print_guid(pfc::createGUID()).c_str());
+        write_json("[" + make_json("QA_SECOND", another) + "]");
+        profile_qa_require(CTagMappingDialog::StageMappingImport(json_path, existing, true, output) &&
+            output->get_count() == 2 && output->get_item(0).equals(custom) &&
+            output->get_item(1).tag_name.equals("QA_SECOND"), "native append did not preserve existing mapping");
+        profile_qa_require(CTagMappingDialog::StageMappingImport(json_path, existing, false, output) &&
+            output->get_count() == 1 && output->get_item(0).tag_name.equals("QA_SECOND"),
+            "native replacement did not publish complete mapping");
+        // Verify the legacy framing against bytes emitted by the actual SDK
+        // serializer and original tag_mapping_entry stream overload.
+        {
+            service_ptr_t<file> stream;
+            abort_callback_impl abort;
+            const auto path = binary_path.u8string();
+            foobar2000_io::filesystem::g_open(stream, path.c_str(), foobar2000_io::filesystem::open_mode_write_new, abort);
+            stream_writer_formatter<false> writer(*stream.get_ptr(), abort);
+            writer << custom;
+        }
+        profile_qa_require(CTagMappingDialog::StageMappingImport(binary_path, existing, false, output) &&
+            output->get_count() == 1 && output->get_item(0).equals(custom),
+            "original SDK legacy mapping import mismatch");
+        auto* legacy_output = output.get();
+        const auto size = fs::file_size(binary_path);
+        fs::resize_file(binary_path, size - 1);
+        profile_qa_require(!CTagMappingDialog::StageMappingImport(binary_path, existing, false, output) &&
+            output.get() == legacy_output && output->get_item(0).equals(custom),
+            "truncated original SDK mapping altered output");
+        fs::remove(json_path);
+        fs::remove(binary_path);
+        log_msg("DISCOGGER_NATIVE_TAG_MAPPING_IMPORT_QA=PASS");
+    }
     auto verify_mappings = [&]() {
         auto actual = cfg_tag_mappings.get();
         profile_qa_require(actual.size() == mappings.size(), "tag mapping count changed");

@@ -1,6 +1,10 @@
 #include "stdafx.h"
 #include <fcntl.h>
 #include <io.h>
+#include <fstream>
+#include <memory>
+#include <cstring>
+#include "discogger_mapping_snapshot.h"
 
 #include "helpers/DarkMode.h"
 
@@ -356,151 +360,148 @@ LRESULT CTagMappingDialog::OnDefaults(WORD /*wNotifyCode*/, WORD wID, HWND /*hWn
 	return FALSE;
 }
 
+namespace {
+using namespace discogger_mapping;
+bool valid_utf8_mapping_text(const std::string& text) {
+    // Jansson validates UTF-8 without changing bytes. Do not retain a
+    // JSON object or a reference to an imported temporary string.
+    json_t* value = json_string(text.c_str());
+    if (!value) return false;
+    json_decref(value);
+    return text.find('\0') == std::string::npos;
+}
+bool import_json_rows(const std::string& bytes, std::vector<tag_mapping_entry>& rows) {
+    json_error_t error = {};
+    auto view = std::string_view(bytes);
+    if (view.substr(0, 3) == "\xEF\xBB\xBF") view.remove_prefix(3);
+    const auto release_json = [](json_t* v) { if (v) json_decref(v); };
+    std::unique_ptr<json_t, decltype(release_json)> root(
+        json_loadb(view.data(), view.size(), JSON_REJECT_DUPLICATES, &error), release_json);
+    if (!root || !json_is_array(root.get()) || !json_array_size(root.get()) ||
+        json_array_size(root.get()) > max_import_rows) return false;
+    std::vector<tag_mapping_entry> staged;
+    for (size_t i = 0; i < json_array_size(root.get()); ++i) {
+        auto* obj = json_array_get(root.get(), i);
+        if (!json_is_object(obj)) return false;
+        const auto string_field = [&](const char* name) {
+            return json_string_value(json_object_get(obj, name));
+        };
+        const auto guid = string_field("guid");
+        const auto name = string_field("name");
+        const auto script = string_field("script");
+        if (!guid || !mapping_guid_shape(guid) || !name || !valid_mapping_name(name) ||
+            !script || std::strlen(script) > max_mapping_script) return false;
+        const auto id = pfc::GUID_from_text(pfc::string8(guid));
+        if (pfc::guid_equal(id, pfc::guid_null)) return false;
+        std::array<bool, 5> flags{};
+        const char* labels[] = {"write", "update", "freeze write", "freeze update", "freeze name"};
+        for (size_t j = 0; j < flags.size(); ++j) {
+            const auto v = string_field(labels[j]);
+            if (!v || (std::strcmp(v, "0") && std::strcmp(v, "1"))) return false;
+            flags[j] = v[0] == '1';
+        }
+        // Historical exports include this derived value; older files can
+        // omit it. Always derive the live setting from the current profile.
+        if (json_object_get(obj, "multivalue")) {
+            const auto value = string_field("multivalue");
+            if (!value || (std::strcmp(value, "0") && std::strcmp(value, "1"))) return false;
+        }
+        const size_t expected_fields = json_object_get(obj, "multivalue") ? 9 : 8;
+        if (json_object_size(obj) != expected_fields) return false;
+        staged.emplace_back(id, name, flags[0], flags[1], flags[2], flags[3], flags[4], script);
+    }
+    rows.swap(staged);
+    return true;
+}
+bool import_legacy_rows(const std::string& bytes, std::vector<tag_mapping_entry>& rows) {
+    std::vector<legacy_mapping_row> decoded;
+    if (!parse_legacy_mapping_rows(bytes, decoded)) return false;
+    std::vector<tag_mapping_entry> staged;
+    for (const auto& row : decoded) {
+        if (!valid_utf8_mapping_text(row.name) || !valid_utf8_mapping_text(row.script)) return false;
+        auto id = row.guid.empty() ? pfc::guid_null : pfc::GUID_from_text(pfc::string8(row.guid.c_str()));
+        // The original pre-GUID and all-zero legacy rows acquire a fresh
+        // identity. Modern JSON never permits an absent/null identity.
+        if (pfc::guid_equal(id, pfc::guid_null)) id = pfc::createGUID();
+        const auto& f = row.flags;
+        staged.emplace_back(id, row.name.c_str(), f[0], f[1], f[2], f[3], f[4], row.script.c_str());
+    }
+    rows.swap(staged);
+    return true;
+}
+}
+
+bool CTagMappingDialog::StageMappingImport(const std::filesystem::path& path,
+        const tag_mapping_list_type& existing, bool append,
+        std::unique_ptr<tag_mapping_list_type>& output) {
+    try {
+        // Read a single bounded snapshot: no reopen, partial commit or
+        // fallback from a malformed modern JSON document to binary.
+        std::ifstream input(path, std::ios::binary | std::ios::ate);
+        if (!input) return false;
+        const auto size = input.tellg();
+        if (size <= 0 || size > static_cast<std::streamoff>(max_import_bytes)) return false;
+        std::string bytes(static_cast<size_t>(size), '\0');
+        input.seekg(0);
+        if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+            input.peek() != std::char_traits<char>::eof()) return false;
+        std::vector<tag_mapping_entry> incoming;
+        if (has_legacy_mapping_prefix(bytes)) {
+            if (!import_legacy_rows(bytes, incoming)) return false;
+        } else if (!import_json_rows(bytes, incoming)) return false;
+        std::vector<tag_mapping_entry> current, merged;
+        if (append) {
+            if (existing.get_count() > max_import_rows) return false;
+            for (size_t i = 0; i < existing.get_count(); ++i)
+                current.push_back(existing.get_item_ref(i));
+        }
+        const auto key = [](const tag_mapping_entry& entry) {
+            if (pfc::guid_equal(entry.guid_tag, pfc::guid_null)) return std::string();
+            return std::string(pfc::print_guid(entry.guid_tag).c_str());
+        };
+        const auto equal = [](const tag_mapping_entry& a, const tag_mapping_entry& b) {
+            return pfc::guid_equal(a.guid_tag, b.guid_tag) &&
+                !std::strcmp(a.tag_name.c_str(), b.tag_name.c_str()) &&
+                !std::strcmp(static_cast<const char*>(a.formatting_script),
+                             static_cast<const char*>(b.formatting_script)) &&
+                a.enable_write == b.enable_write && a.enable_update == b.enable_update &&
+                a.freeze_write == b.freeze_write && a.freeze_update == b.freeze_update &&
+                a.freeze_tag_name == b.freeze_tag_name;
+        };
+        if (!stage_import(current, incoming, append, key, equal, merged)) return false;
+        auto replacement = std::make_unique<tag_mapping_list_type>();
+        for (const auto& row : merged) replacement->add_item(row);
+        output.swap(replacement);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
 LRESULT CTagMappingDialog::OnImport(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
-
-	LRESULT RES = FALSE;
-
-	//todo: merge
-	pfc::string8 title = wID ? "Append from file..." : "Import from file...";
-
-	std::wstring wfilename;
-	pfc::stringcvt::string_wide_from_utf8 wtext(title.get_ptr());
-
-	const TCHAR wfilter[255] = L"Tag Mapping Files (*.tm)\0*.tm\0All Files (*.*)\0*.*\0";
-
-	if (!OpenImportDlg(m_hWnd, (LPCTSTR)const_cast<wchar_t*>(wtext.get_ptr()), wfilter, wfilename)) {
-
-		return FALSE;
-	}
-
-	service_ptr_t<file> f;
-	abort_callback_impl p_abort;
-
-	try {
-		char fullpath[MAX_PATH] = "";
-		pfc::stringcvt::convert_wide_to_utf8(fullpath, MAX_PATH, wfilename.c_str(), MAX_PATH);
-
-		foobar2000_io::filesystem::g_open(f, fullpath, foobar2000_io::filesystem::open_mode_read, p_abort);
-
-		try {
-			p_abort.check();
-		}
-		catch (exception_aborted) {
-			return FALSE;
-		}
-
-		stream_reader_formatter<false> srf(*f.get_ptr(), p_abort);
-
-		bool deleted = false;
-
-		tag_mapping_list_type tmp_tag_mapping;
-		bool res = ImportJSON(wfilename, tmp_tag_mapping);
-		RES = (BOOL)res;
-
-		if (!res) {
-
-			// try v23
-
-			tag_mapping_entry* buf = new tag_mapping_entry();
-
-			try {
-
-				while (!f->is_eof(p_abort)) {
-					srf >> *buf;
-					if (!deleted && !wID) {
-						m_ptag_map->remove_all();
-						deleted = true;
-					}
-					buf->is_multival_meta = discogger_is_multivalue_meta(buf->tag_name);
-
-					bool badd_new = true;
-
-					//check dups while importing
-					if (wID) {
-						//already there?
-						bool bfound = false;
-						for (auto w = 0; w < m_ptag_map->get_count(); w++) {
-							if (pfc::guid_equal(buf->guid_tag, m_ptag_map->get_item_ref(w).guid_tag)) {
-								bfound = true;
-								break;
-							}
-						}
-						badd_new = !bfound;
-					}
-
-					if (badd_new) {
-						m_ptag_map->add_item(*buf);
-					}
-
-				} // endwhile
-
-				delete buf;
-				RES = TRUE;
-
-				goto exit;
-
-			}
-			catch (const foobar2000_io::exception_io& e) {
-				foo_discogs_exception ex;
-				ex << "Error importing tags: " << e.what();
-				add_error(ex);
-				display_errors();
-				clear_errors();
-			}
-
-			// EXIT
-			delete buf;
-			f.release();
-			return FALSE;
-		}
-
-		for (auto w = 0; w < tmp_tag_mapping.get_count(); w++) {
-
-			tag_mapping_entry wentry = tmp_tag_mapping.get_item(w);
-
-			if (!deleted && !wID) {
-				m_ptag_map->remove_all();
-				deleted = true;
-			}
-			wentry.is_multival_meta = discogger_is_multivalue_meta(wentry.tag_name);
-
-			bool badd_new = true;
-
-			//check dups while importing
-			if (wID) {
-				//already there?
-				bool bfound = false;
-				for (auto w = 0; w < m_ptag_map->get_count(); w++) {
-					if (pfc::guid_equal(wentry.guid_tag, m_ptag_map->get_item_ref(w).guid_tag)) {
-						bfound = true;
-						break;
-					}
-				}
-				badd_new = !bfound;
-			}
-
-			if (badd_new) {
-				m_ptag_map->add_item(wentry);
-			}
-		}
-	}
-	catch (const foobar2000_io::exception_io &e) {
-		foo_discogs_exception ex;
-		ex << "Error importing tags: " << e.what();
-		add_error(ex);
-		display_errors();
-		clear_errors();
-	}
-
-	exit:
-
-	f.release();
-
-	m_tag_list.OnItemsInserted(0, m_ptag_map->get_count(), false);
-	m_tag_list.EnsureItemVisible(0, false);
-	on_mapping_changed(check_mapping_changed());
-
-	return RES;
+    const pfc::string8 title = wID ? "Append from file..." : "Import from file...";
+    std::wstring wfilename;
+    pfc::stringcvt::string_wide_from_utf8 wtext(title.get_ptr());
+    const TCHAR wfilter[255] = L"Tag Mapping Files (*.tm)\0*.tm\0All Files (*.*)\0*.*\0";
+    if (!OpenImportDlg(m_hWnd, (LPCTSTR)const_cast<wchar_t*>(wtext.get_ptr()), wfilter, wfilename))
+        return FALSE;
+    std::unique_ptr<tag_mapping_list_type> replacement;
+    if (!StageMappingImport(wfilename, *m_ptag_map, wID != 0, replacement)) {
+        foo_discogs_exception ex("Tag mapping import rejected. The existing mapping list is unchanged.");
+        add_error(ex);
+        display_errors();
+        clear_errors();
+        return FALSE;
+    }
+    if (m_tag_list.TableEdit_IsActive()) m_tag_list.TableEdit_Abort(false);
+    // Single ownership publication after full parsing, validation and
+    // allocation. Import remains a preview until the user applies it.
+    std::unique_ptr<tag_mapping_list_type> previous(m_ptag_map);
+    m_ptag_map = replacement.release();
+    m_tag_list.OnItemsInserted(0, m_ptag_map->get_count(), false);
+    if (m_ptag_map->get_count()) m_tag_list.EnsureItemVisible(0, false);
+    on_mapping_changed(check_mapping_changed());
+    return TRUE;
 }
 
 LRESULT CTagMappingDialog::OnExport(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
@@ -667,179 +668,6 @@ bool CTagMappingDialog::ExportJSON(std::filesystem::path os_file) {
 
 	return true;
 
-}
-
-bool CTagMappingDialog::ImportJSON(std::filesystem::path os_file, tag_mapping_list_type& out_tag_mapping) {
-
-	//maybe abort file access delays...
-
-	service_ptr_t<file> f;
-	abort_callback_impl p_abort;
-	char fullpath[MAX_PATH] = "";
-	pfc::stringcvt::convert_wide_to_utf8(fullpath, MAX_PATH, os_file.wstring().c_str(), MAX_PATH);
-
-	foobar2000_io::filesystem::g_open(f, fullpath, foobar2000_io::filesystem::open_mode_read, p_abort);
-
-	try {
-		p_abort.check();
-	}
-	catch (exception_aborted) {
-		return false;
-	}
-
-	f.release();
-
-	//
-
-	try {
-
-		log_msg("Reading tag mappings from file");
-
-		size_t clines = 0;
-		std::vector<tag_mapping_entry> temp_data;
-
-		int jf = -1;
-
-		try {
-
-			json_error_t json_error = { 0 };
-
-			jf = _wopen(os_file.wstring().c_str(), _O_RDONLY);
-
-			if (jf == -1) {
-				foobar2000_io::exception_io e("Open failed on input file");
-				throw e;
-			}
-
-			auto json = json_loadfd(jf, JSON_DECODE_ANY, &json_error);
-			_close(jf);
-
-			if (!json) {
-
-				return false;
-			}
-
-			if (strlen(json_error.text)) {
-				log_msg(PFC_string_formatter() << "Error reading tag mappings JSON: " << json_error.line << ": " << json_error.text);
-			}
-
-			clines = json_array_size(json);
-
-			tag_mapping_entry elem = tag_mapping_entry();
-
-			size_t index;
-			json_t* js_wobj;
-
-			json_array_foreach(json, index, js_wobj) {
-
-				if (!json_is_object(js_wobj)) break;
-
-				json_t* js_fld;
-				{
-					elem.guid_tag = pfc::guid_null;
-					js_fld = json_object_get(js_wobj, "guid");
-					const char* dmp_str = json_string_value(js_fld);
-					if (dmp_str) {
-						elem.guid_tag = pfc::GUID_from_text(pfc::string8(dmp_str));
-					}
-				}
-
-				{
-					elem.tag_name = "";
-					js_fld = json_object_get(js_wobj, "name");
-					const char* dmp_str = json_string_value(js_fld);
-					if (dmp_str) {
-						elem.tag_name = pfc::string8(dmp_str);
-					}
-				}
-
-				{
-					elem.formatting_script = "";
-					js_fld = json_object_get(js_wobj, "script");
-					const char* dmp_str = json_string_value(js_fld);
-					if (dmp_str) {
-						elem.formatting_script = pfc::string8(dmp_str);
-					}
-				}
-
-				{
-					elem.enable_write = false;
-					json_t* js_fld = json_object_get(js_wobj, "write");
-					const char* dmp_str = json_string_value(js_fld);
-					if (dmp_str) {
-						elem.enable_write = !strcmp(dmp_str, "1");
-					}
-				}
-
-				{
-					elem.enable_update = false;
-					json_t* js_fld = json_object_get(js_wobj, "update");
-					const char* dmp_str = json_string_value(js_fld);
-					if (dmp_str) {
-						elem.enable_update = !strcmp(dmp_str, "1");
-					}
-				}
-
-				{
-					elem.freeze_write = false;
-					json_t* js_fld = json_object_get(js_wobj, "freeze write");
-					const char* dmp_str = json_string_value(js_fld);
-					if (dmp_str) {
-						elem.freeze_write = !strcmp(dmp_str, "1");
-					}
-				}
-
-				{
-					elem.freeze_update = false;
-					json_t* js_fld = json_object_get(js_wobj, "freeze update");
-					const char* dmp_str = json_string_value(js_fld);
-					if (dmp_str) {
-						elem.freeze_update = !strcmp(dmp_str, "1");
-					}
-				}
-
-				{
-					elem.freeze_tag_name = false;
-					json_t* js_fld = json_object_get(js_wobj, "freeze name");
-					const char* dmp_str = json_string_value(js_fld);
-					if (dmp_str) {
-						elem.freeze_tag_name = !strcmp(dmp_str, "1");
-					}
-				}
-
-				temp_data.push_back(elem);	//save to vector
-			}
-
-		}
-		catch (foobar2000_io::exception_io e) {
-			if (jf != -1) {
-				_close(jf);
-			}
-			log_msg(PFC_string_formatter() << "Reading data from file failed:" << e);
-			return false;
-		}
-		catch (...) {
-			if (jf != -1) {
-				_close(jf);
-			}
-			log_msg(PFC_string_formatter() << "Reading data from file failed, " << "Unhandled Exception");
-			return false;
-		}
-
-		log_msg(PFC_string_formatter() << "Restored " << std::to_string(clines).c_str() << " tag mappings entries from file");
-
-		//update master list
-		out_tag_mapping.remove_all();
-
-		for (tag_mapping_entry w : temp_data) {
-			out_tag_mapping.add_item(w);
-		}
-
-	}
-	catch (...) {
-		//..
-	}
-	return true;
 }
 
 LRESULT CTagMappingDialog::OnEditHLText(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& /*bHandled*/) {

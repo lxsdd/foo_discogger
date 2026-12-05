@@ -4011,3 +4011,15 @@ assert 'GetMenuItemID(item.hSubMenu' in number_qa_source
 assert 'dialog.OnContextMenu(WM_CONTEXTMENU' in number_qa_source
 assert 'DISCOGGER_NATIVE_MATCH_CONTEXT_MENU_QA=PASS' in number_qa_source
 print('PASS: native matching menu ownership, command partitions and keyboard construction fixture.')
+
+# Mapping import must never mutate the original list while decoding.
+import_stage = mapping_ui.split('bool CTagMappingDialog::StageMappingImport(', 1)[1].split('LRESULT CTagMappingDialog::OnImport(', 1)[0]
+import_ui = mapping_ui.split('LRESULT CTagMappingDialog::OnImport(', 1)[1].split('LRESULT CTagMappingDialog::OnExport(', 1)[0]
+assert 'json_loadb(view.data(), view.size(), JSON_REJECT_DUPLICATES' in mapping_ui
+assert 'if (has_legacy_mapping_prefix(bytes))' in import_stage
+assert 'output.swap(replacement);' in import_stage
+assert 'm_ptag_map->remove_all()' not in import_ui
+assert import_ui.index('StageMappingImport(') < import_ui.index('m_ptag_map = replacement.release();')
+assert 'set_cfg_tag_mappings' not in import_ui
+assert 'DISCOGGER_NATIVE_TAG_MAPPING_IMPORT_QA=PASS' in (root / 'tests/native-profile-migration-qa.inc').read_text(encoding='utf-8-sig')
+print('PASS: bounded modern/legacy mapping imports stage and validate before replacing the pending UI list.')
