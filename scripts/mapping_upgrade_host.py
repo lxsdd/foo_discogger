@@ -12,6 +12,7 @@ import time
 import wave
 from mapping_upgrade_oracle import STAGES, UpgradeEvidence, read_export, require
 from mapping_upgrade_popup import NativeMappingPopup, select_popup
+from mapping_upgrade_picker import NativeFilePicker, submit_path
 
 
 class MappingUpgradeHost:
@@ -87,6 +88,7 @@ class NativeMappingDialog:
         self._bind('SetForegroundWindow', [w.HWND], w.BOOL)
         self._bind('PostMessageW', [w.HWND, w.UINT, w.WPARAM, w.LPARAM], w.BOOL)
         self._bind('SendMessageTimeoutW', [w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT, ctypes.POINTER(ctypes.c_size_t)], w.LPARAM)
+        self.pending_picker = None
         self.wav = root / 'mapping-context.wav'
         if not self.wav.exists():
             with self.wav.open('xb') as stream, wave.open(stream, 'wb') as f:
@@ -164,24 +166,24 @@ class NativeMappingDialog:
         raise RuntimeError('original Edit tag mappings context route unavailable')
 
     def menu(self, dialog, label, picker_title):
+        require(self.pending_picker is None, 'stale file picker receipt')
         button = self.control(dialog, 1019, 'Button')
         select_popup(NativeMappingPopup(self, dialog, button), label)
         picker = self.wait(lambda: self.find((picker_title,), ('Tag Mapping','Tag Mapping (PWT)')), picker_title)
         require(self.cls(picker) == '#32770' and self.u.GetWindow(picker, 4) == dialog, 'wrong file picker owner/class') # GW_OWNER
+        self.pending_picker = (picker, dialog, picker_title)
         return picker
 
     def choose(self, picker, path):
-        require(path.parent == self.root and len(str(path)) < 259 and not path.is_symlink(), 'unsafe native picker path')
-        self.activate(picker)
-        edit = self.control(picker, 0x480, 'Edit') # edt1, classic OPENFILENAME
-        text = ctypes.create_unicode_buffer(str(path))
-        result = ctypes.c_size_t()
-        require(self.u.SendMessageTimeoutW(edit, 0x000C, 0, ctypes.addressof(text), 2, 3000, ctypes.byref(result)) and result.value, 'cannot set native picker path')
-        # Independently read the text back; WM_GETTEXT works across processes.
-        out = ctypes.create_unicode_buffer(1024)
-        require(self.u.SendMessageTimeoutW(edit, 0x000D, len(out), ctypes.addressof(out), 2, 3000, ctypes.byref(result)) and out.value == str(path), 'native picker path readback mismatch')
-        self.click(self.control(picker, 1, 'Button'))
-        self.wait(lambda: not self.u.IsWindow(picker), 'file picker closed')
+        require(self.pending_picker is not None and self.pending_picker[0] == picker, 'missing file picker receipt')
+        _, dialog, title = self.pending_picker
+        require(path.parent == self.root and path.resolve() == path and len(str(path)) < 259
+                and path.suffix == '.tm' and not path.is_symlink(), 'unsafe native picker path')
+        require((title == 'Save to file...' and not path.exists()) or
+                (title == 'Append from file...' and path.is_file()), 'file picker path/action mismatch')
+        layout = submit_path(NativeFilePicker(self, picker, dialog, title), str(path))
+        self.pending_picker = None
+        print(f'DISCOGGER_MAPPING_PICKER_SELECTED layout={layout} title={title!r}', flush=True)
 
     def close(self, dialog, apply=False):
         self.activate(dialog)

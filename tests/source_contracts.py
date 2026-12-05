@@ -3710,7 +3710,15 @@ assert "GetMenuItemID(menu, index)" in mapping_popup
 assert "MenuItemFromPoint(None, menu, point) == index" in mapping_popup
 assert "self.snapshot(label) == snapshot and self.cursor() == snapshot.point" in mapping_popup
 assert "SendInput(2, events, c.sizeof(Input)) == 2" in mapping_popup
-assert "suite.countTestCases() >= 21" in upgrade_host
+mapping_picker = (root / "scripts/mapping_upgrade_picker.py").read_text(encoding="utf-8")
+assert "submit_path(NativeFilePicker(self, picker, dialog, title), str(path))" in mapping_host_adapter
+assert "self.pending_picker = (picker, dialog, picker_title)" in mapping_host_adapter
+assert "file picker path/action mismatch" in mapping_host_adapter
+assert "f.cid == 0x480" in mapping_picker and "f.cid == 1001" in mapping_picker
+assert "u.EnumChildWindows(p, visit, 0)" in mapping_picker
+assert "api.read(first.edit) == path" in mapping_picker
+assert "api.snapshot() == first" in mapping_picker
+assert "suite.countTestCases() >= 31" in upgrade_host
 assert 'unknown' in startup_guard and 'elif errors:' in startup_guard
 print("PASS: separately built pinned predecessor and actual mod archive upgrade gate wired; no public artifacts.")
 
