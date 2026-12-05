@@ -155,6 +155,35 @@ static void runner_qa_numbered_track_matching(metadb_handle_list_cref files) {
         version_case("Song (Extended Mix)", "Song [Extended Mix]", true, MATCH_SUCCESS);
         version_case("Song", "Song [Extended Mix]", false, MATCH_ASSUME);
         version_case(nullptr, "Song [Extended Mix]", true, MATCH_SUCCESS);
+        const auto release_id_case = [&](const char* local, const char* extra, bool numbered, int expected) {
+            CONF.match_tracks_using_number = numbered;
+            CONF.assume_tracks_sorted = true;
+            track->title = "";
+            file_info_impl info = original;
+            for (const char* field : {"TITLE", "TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS", "DISCOGS_RELEASE_ID"})
+                info.meta_remove_field(field);
+            if (local) info.meta_set("DISCOGS_RELEASE_ID", local);
+            if (extra) info.meta_add("DISCOGS_RELEASE_ID", extra);
+            if (numbered) info.meta_set("TRACKNUMBER", "1");
+            hint(info);
+            file_info_impl actual;
+            if (!files[0]->get_info(actual) || !file_info::g_is_meta_equal(info, actual))
+                throw std::runtime_error("Native release-ID snapshot was not applied");
+            writer.match_tracks();
+            if (writer.m_match_status != expected || writer.m_track_mappings.get_count() != 1 ||
+                writer.m_track_mappings[0].enabled != (expected != MATCH_FAIL) ||
+                writer.m_track_mappings[0].file_index != 0)
+                throw std::runtime_error("Native existing release-ID veto failed");
+        };
+        release_id_case("410998", nullptr, true, MATCH_SUCCESS);
+        release_id_case("000410998", nullptr, true, MATCH_SUCCESS);
+        release_id_case("410999", nullptr, true, MATCH_FAIL);
+        release_id_case("410999", nullptr, false, MATCH_FAIL);
+        release_id_case("410998", "410999", true, MATCH_FAIL);
+        release_id_case("410998x", nullptr, true, MATCH_FAIL);
+        release_id_case("0", nullptr, false, MATCH_FAIL);
+        release_id_case("410998", nullptr, false, MATCH_ASSUME);
+        release_id_case(nullptr, nullptr, true, MATCH_SUCCESS);
     } catch (...) {
         hint(original);
         throw;
@@ -538,7 +567,8 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
     TagWriter writer(std::make_shared<file_info_manager>(selected), release);
     const auto check = [&](double a, double b, int main_a, int main_b, int hidden_a, int hidden_b,
                            int expected, bool reversed = false, bool assumption = true, bool duration = true,
-                           const char* local_version = nullptr, const char* remote_version = nullptr) {
+                           const char* local_version = nullptr, const char* remote_version = nullptr,
+                           const char* first_release_id = nullptr, const char* second_release_id = nullptr) {
         CONF.match_tracks_using_duration = duration;
         CONF.match_tracks_using_number = false;
         CONF.assume_tracks_sorted = assumption;
@@ -552,9 +582,11 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
             disc->tracks[i]->title = remote_version && i == (reversed ? 1u : 0u) ? remote_version : "";
             auto& info = expected_info[i];
             info = original;
-            for (const char* field : {"TITLE", "TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS"})
+            for (const char* field : {"TITLE", "TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS", "DISCOGS_RELEASE_ID"})
                 info.meta_remove_field(field);
             if (i == 0 && local_version) info.meta_set("TITLE", local_version);
+            const char* local_id = i == 0 ? first_release_id : second_release_id;
+            if (local_id) info.meta_set("DISCOGS_RELEASE_ID", local_id);
             info.set_length(lengths[i]);
             hints->add_hint_forced(selected[i], info, stats, true);
         }
@@ -620,6 +652,13 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
               "Song (Extended Mix)", "Song [Extended Mix]");
         check(180, 120, 120, 180, 0, 0, MATCH_FAIL, true, true, true,
               "Jóga (Howie B Main Mix)", "Jóga (Howie B Alternate Mix)");
+        // One conflicting later file vetoes the entire reversed duration candidate.
+        check(180, 120, 120, 180, 0, 0, MATCH_FAIL, true, true, true,
+              nullptr, nullptr, "411002", "411003");
+        check(180, 120, 120, 180, 0, 0, MATCH_SUCCESS, true, true, true,
+              nullptr, nullptr, "000411002", "411002");
+        check(180, 120, 120, 180, 0, 0, MATCH_SUCCESS, true, true, true,
+              nullptr, nullptr, nullptr, "411002");
         check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS);
     } catch (...) {
         restore();

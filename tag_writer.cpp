@@ -10,6 +10,7 @@
 #include "discogger_number_match.h"
 #include "discogger_match_policy.h"
 #include "discogger_search_fallback.h"
+#include "discogger_release_id.h"
 #include <set>
 
 
@@ -126,6 +127,9 @@ void TagWriter::match_tracks() {
     if ((status == MATCH_SUCCESS || status == MATCH_ASSUME) &&
         conflicting_track_version_hints(candidate))
         status = MATCH_FAIL;
+    if ((status == MATCH_SUCCESS || status == MATCH_ASSUME) &&
+        !compatible_local_release_hints(candidate))
+        status = MATCH_FAIL;
     if (discogger_match_policy::for_status(status, MATCH_SUCCESS, MATCH_ASSUME) ==
         discogger_match_policy::action::disable) {
         for (size_t i = 0; i < candidate.get_count(); ++i) candidate[i].enabled = false;
@@ -174,6 +178,24 @@ bool TagWriter::numbered_release_hints_match(const track_mappings_list_type& map
                     total, release_tracks, target_disc->tracks.get_count());
         };
         if (!total_matches("TOTALTRACKS", false) || !total_matches("TOTALDISCS", true)) return false;
+    }
+    return true;
+}
+
+bool TagWriter::compatible_local_release_hints(const track_mappings_list_type& mappings) {
+    if (!release || !m_finfo_manager) return false;
+    const size_t files = m_finfo_manager->items.get_count();
+    for (size_t i = 0; i < mappings.get_count(); ++i) {
+        const auto& mapping = mappings[i];
+        if (!mapping.enabled || !valid_enabled_track_mapping(release, mapping, files))
+            return false;
+        const auto& item = m_finfo_manager->items[mapping.file_index];
+        file_info_impl info;
+        if (!item || !item->get_info(info)) return false;
+        const size_t count = info.meta_get_count_by_name("DISCOGS_RELEASE_ID");
+        if (!discogger_search::compatible_local_release_id(release->id.c_str(), count,
+                count ? info.meta_get("DISCOGS_RELEASE_ID", 0) : nullptr))
+            return false;
     }
     return true;
 }

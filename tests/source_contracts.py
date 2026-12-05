@@ -3972,3 +3972,11 @@ assert 'Native corpus Mix/Edit descriptor gate failed.' in native_fallback
 assert 'version_case("Insomnia (Monster Mix)", "Insomnia (Radio Edit)", true, MATCH_FAIL)' in number_qa_source
 assert '"Jóga (Howie B Main Mix)", "Jóga (Howie B Alternate Mix)"' in domain_qa
 print('PASS: named Mix/Edit labels participate in bounded discovery and negative track evidence.')
+
+# Local concrete release IDs are review vetoes, not a new approval route.
+assert '!compatible_local_release_hints(candidate)' in match_entry
+assert match_entry.index('!compatible_local_release_hints(candidate)') < match_entry.index('candidate[i].enabled = false;')
+assert 'compatible_local_release_id(release->id.c_str(), count,' in matching
+assert 'Native existing release-ID veto failed' in number_qa_source
+assert 'nullptr, nullptr, "411002", "411003"' in domain_qa
+print('PASS: existing conflicting local release identity vetoes the complete automatic mapping.')

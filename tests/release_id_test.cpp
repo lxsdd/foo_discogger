@@ -40,6 +40,17 @@ int main() {
     }
 
     using discogger_search::same_positive_discogs_id;
+    using discogger_search::compatible_local_release_id;
+    assert(compatible_local_release_id("38012673", 0, nullptr));
+    assert(compatible_local_release_id("38012673", 1, "00038012673"));
+    assert(compatible_local_release_id("00038012673", 1, "38012673"));
+    assert(!compatible_local_release_id("38012673", 2, "38012673"));
+    assert(!compatible_local_release_id("38012673", 1, nullptr));
+    assert(!compatible_local_release_id("38012673", 1, "37332711"));
+    for (const char* bad : {"", "0", "38012673x", "2147483648", "38012673/37332711",
+                            "https://www.discogs.com/release/38012673"})
+        assert(!compatible_local_release_id("38012673", 1, bad));
+    assert(!compatible_local_release_id("invalid", 1, "38012673"));
     using discogger_search::parse_preview_cache_ids;
     using discogger_search::parse_master_link;
     assert(same_positive_discogs_id("00038012673", "38012673"));

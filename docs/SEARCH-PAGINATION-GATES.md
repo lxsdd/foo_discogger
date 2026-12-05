@@ -348,3 +348,20 @@ Portable and original native search/TagWriter regressions exercise the corpus
 labels, conflicting named mixes, literal titles, no-version results, original
 number/assumption/duration routes and recovered compatible versions. These are
 synthetic metadata/title tests; they are not a new authenticated provider run.
+
+## Existing concrete release identity as negative evidence
+
+Before publishing automatic mapping approvals, inspect DISCOGS_RELEASE_ID on
+every mapped file. A present value must be one strict positive numeric ID
+matching the selected concrete release (leading zeroes canonicalized). A
+different, malformed or multi-valued ID requires manual review of the entire
+candidate. Missing fields are neutral; unavailable file metadata cannot
+establish this check. Equal IDs are not independent approval evidence and a
+master ID cannot substitute for a concrete release ID. No automatic edition
+switch or metadata rewrite is performed. Deliberate correction of an old wrong
+ID remains possible through the existing manual review route. This conservative
+policy also applies to the explicitly assumed order option.
+Portable and original native tests cover correct, padded, missing, different,
+malformed and multiple IDs, and a conflicting second file in a reversed
+unique-duration mapping. They restore synthetic metadata and do not write
+physical files. Exact CI and protected live acceptance remain separate.

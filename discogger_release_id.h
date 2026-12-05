@@ -1,5 +1,6 @@
 #pragma once
 #include <climits>
+#include <cstddef>
 #include <string>
 #include <string_view>
 
@@ -43,6 +44,15 @@ inline bool parse_positive_discogs_id(std::string_view id,
 inline bool same_positive_discogs_id(std::string_view a, std::string_view b) {
     const auto canonical = canonical_release_id(a);
     return !canonical.empty() && canonical == canonical_release_id(b);
+}
+// Existing file release IDs are negative evidence only. A missing field
+// does not approve or deny a match. A present field must identify exactly
+// one concrete selected release; malformed and multi-valued IDs require
+// review. Do not silently interpret a URL or a master as a release ID.
+inline bool compatible_local_release_id(std::string_view selected,
+        std::size_t count, const char* first) {
+    if (!count) return true;
+    return count == 1 && first && same_positive_discogs_id(selected, first);
 }
 // Artist zero is reserved for explicit synthetic unknown-artist previews.
 // On failure neither output may be changed.
