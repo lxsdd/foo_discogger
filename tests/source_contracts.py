@@ -3718,7 +3718,11 @@ assert "f.cid == 0x480" in mapping_picker and "f.cid == 1001" in mapping_picker
 assert "u.EnumChildWindows(p, visit, 0)" in mapping_picker
 assert "api.read(first.edit) == path" in mapping_picker
 assert "api.snapshot() == first" in mapping_picker
-assert "suite.countTestCases() >= 31" in upgrade_host
+assert "all(self.live_child(a) and d.owned(a) for a in (h, *ancestors))" in mapping_picker
+assert "f.ancestors == target.ancestors" in mapping_picker
+assert "self.field(edit) == selected" in mapping_picker
+assert "self.read(previous.edit) == self.entered_path" in mapping_picker
+assert "suite.countTestCases() >= 45" in upgrade_host
 assert 'unknown' in startup_guard and 'elif errors:' in startup_guard
 print("PASS: separately built pinned predecessor and actual mod archive upgrade gate wired; no public artifacts.")
 

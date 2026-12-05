@@ -15,6 +15,7 @@ class Field:
     cid: int
     ancestry: tuple  # immediate parent first, excluding the verified picker
     usable: bool
+    ancestors: tuple = ()  # native handles; empty in classic layout
 
 
 @dataclass(frozen=True)
@@ -22,18 +23,22 @@ class Target:
     edit: int
     button: int
     layout: str
+    ancestors: tuple = ()
+
+
+def field_layout(f):
+    chain = tuple(x.casefold() for x in f.ancestry)
+    if f.cid == 0x480 and not chain:
+        return 'classic'
+    if (f.cid == 1001 and chain[:1] == ('combobox',)
+            and 'directuihwnd' in chain and 'duiviewwndclassname' in chain
+            and not any('search' in x for x in chain)):
+        return 'shell'
+    return None
 
 
 def resolve_field(fields):
-    candidates = []
-    for f in fields:
-        chain = tuple(x.casefold() for x in f.ancestry)
-        if f.cid == 0x480 and not chain:
-            candidates.append((f, 'classic'))
-        elif (f.cid == 1001 and chain[:1] == ('combobox',)
-              and 'directuihwnd' in chain and 'duiviewwndclassname' in chain
-              and not any('search' in x for x in chain)):
-            candidates.append((f, 'shell'))
+    candidates = [(f, field_layout(f)) for f in fields if field_layout(f)]
     require(len(candidates) == 1, 'missing or ambiguous native filename edit')
     field, layout = candidates[0]
     require(field.hwnd and field.usable, 'native filename edit unavailable')
@@ -58,6 +63,8 @@ class NativeFilePicker:
         require(os.name == 'nt' and os.environ.get('GITHUB_ACTIONS') == 'true', 'native picker runner only')
         require(title in TITLES, 'unsupported mapping file picker')
         self.d, self.u, self.picker, self.owner, self.title = dialog, dialog.u, picker, owner, title
+        self.last_target = None
+        self.entered_path = None
         self.callback = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
         for name, args, restype in (
             ('EnumChildWindows', [w.HWND, self.callback, w.LPARAM], w.BOOL),
@@ -82,63 +89,105 @@ class NativeFilePicker:
         if foreground:
             require(u.GetForegroundWindow() == p, 'file picker lost foreground')
 
-    def fields(self):
+    def live_child(self, h):
+        return bool(h and self.u.IsWindow(h) and self.u.IsChild(self.picker, h))
+
+    def child_class(self, h):
+        # Inspect only class metadata, not content. EnumChildWindows is not a
+        # frozen snapshot; unrelated Shell/autocomplete windows can disappear
+        # or belong to another process. Never send input to those windows.
+        if not self.live_child(h):
+            return None
+        buf = c.create_unicode_buffer(256)
+        n = self.u.GetClassNameW(h, buf, len(buf))
+        if not self.live_child(h):
+            return None
+        require(0 < n < len(buf) - 1, 'file picker child class unavailable')
+        return buf.value
+
+    def field(self, h):
         d, u, p = self.d, self.u, self.picker
-        fields, failures = [], []
-        visited = 0
+        if (self.child_class(h) or '').casefold() != 'edit':
+            return None
+        cid = u.GetDlgCtrlID(h)
+        if cid not in (0x480, 1001):
+            return None
+        chain, ancestors = [], []
+        parent = u.GetParent(h)
+        while parent != p:
+            require(len(chain) < 16 and parent not in ancestors, 'unsafe filename edit ancestry')
+            kind = self.child_class(parent)
+            if kind is None:
+                return None  # disappeared/reparented before selection
+            chain.append(kind)
+            ancestors.append(parent)
+            parent = u.GetParent(parent)
+        f = Field(h, cid, tuple(chain), False, tuple(ancestors))
+        if not field_layout(f):
+            return None  # unrelated edit, including search/autocomplete
+        # Ownership is mandatory for every matching filename candidate and
+        # all its ancestors, even if a second valid candidate also exists.
+        require(all(self.live_child(a) and d.owned(a) for a in (h, *ancestors)),
+                'foreign or changed native filename candidate')
+        c.set_last_error(0)
+        style = u.GetWindowLongW(h, -16)
+        require(style != 0 or not c.get_last_error(), 'filename edit style unavailable')
+        usable = u.IsWindowVisible(h) and u.IsWindowEnabled(h) and not style & 0x0820
+        return Field(h, cid, tuple(chain), bool(usable), tuple(ancestors))
+
+    def fields(self):
+        u, p = self.u, self.picker
+        handles = []
         @self.callback
         def visit(h, _):
-            nonlocal visited
-            try:
-                visited += 1
-                require(visited <= 256, 'file picker control inventory exceeds bound')
-                require(d.owned(h) and u.IsChild(p, h), 'foreign file picker descendant')
-                if d.cls(h).casefold() != 'edit':
-                    return True
-                cid = u.GetDlgCtrlID(h)
-                if cid not in (0x480, 1001):
-                    return True
-                chain = []
-                parent = u.GetParent(h)
-                while parent != p:
-                    require(len(chain) < 16 and d.owned(parent) and u.IsChild(p, parent), 'unsafe filename edit ancestry')
-                    chain.append(d.cls(parent))
-                    parent = u.GetParent(parent)
-                c.set_last_error(0)
-                style = u.GetWindowLongW(h, -16)
-                require(style != 0 or not c.get_last_error(), 'filename edit style unavailable')
-                usable = u.IsWindowVisible(h) and u.IsWindowEnabled(h) and not style & 0x0820
-                fields.append(Field(h, cid, tuple(chain), bool(usable)))
-                return True
-            except Exception as exc:
-                failures.append(exc)
-                return False
+            handles.append(h)
+            return len(handles) <= 256
         u.EnumChildWindows(p, visit, 0)
-        if failures:
-            raise failures[0]
-        return fields
+        require(len(handles) <= 256, 'file picker control inventory exceeds bound')
+        require(len(set(handles)) == len(handles), 'duplicate file picker descendant')
+        # Collect HWNDs quickly, then resolve only current filename candidates.
+        # The selected candidate is re-resolved at every action boundary.
+        return [f for h in handles if (f := self.field(h)) is not None]
 
     def snapshot(self):
         self.identity()
-        edit, layout = resolve_field(self.fields())
+        fields = self.fields()
+        edit, layout = resolve_field(fields)
+        selected = next(f for f in fields if f.hwnd == edit)
         button = self.d.control(self.picker, 1, 'Button')
         self.identity()
-        require(self.d.owned(edit) and self.u.IsChild(self.picker, edit), 'filename edit changed')
-        return Target(edit, button, layout)
+        require(self.field(edit) == selected, 'filename edit changed')
+        self.last_target = Target(edit, button, layout, selected.ancestors)
+        return self.last_target
+
+    def check_edit(self, edit):
+        self.identity()
+        f = self.field(edit)
+        target = self.last_target
+        require(target is not None and edit == target.edit and f is not None and f.usable
+                and field_layout(f) == target.layout and f.ancestors == target.ancestors
+                and self.d.owned(edit), 'unsafe filename edit action')
 
     def write(self, edit, path):
+        self.check_edit(edit)
         text, result = c.create_unicode_buffer(path), c.c_size_t()
         require(self.u.SendMessageTimeoutW(edit, 0x000C, 0, c.addressof(text), 2, 3000, c.byref(result))
                 and result.value, 'cannot set native picker path')
+        self.entered_path = path
 
     def read(self, edit):
+        self.check_edit(edit)
         out, result = c.create_unicode_buffer(1024), c.c_size_t()
         require(self.u.SendMessageTimeoutW(edit, 0x000D, len(out), c.addressof(out), 2, 3000, c.byref(result)), 'cannot read native picker path')
         return out.value
 
     def confirm(self, button):
-        self.identity()
-        require(self.d.control(self.picker, 1, 'Button') == button, 'file picker confirmation changed')
+        previous = self.last_target
+        require(previous is not None and previous.button == button and self.entered_path is not None,
+                'missing file picker confirmation receipt')
+        require(self.snapshot() == previous, 'file picker confirmation changed')
+        require(self.read(previous.edit) == self.entered_path, 'native picker path changed before confirmation')
+        require(self.snapshot() == previous, 'file picker confirmation changed')
         self.d.click(button)
 
     def wait_closed(self):

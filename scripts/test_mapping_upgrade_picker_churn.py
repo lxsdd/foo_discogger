@@ -1,0 +1,166 @@
+"""Exercise the actual HWND inventory and action fences with a synthetic Win32 boundary."""
+import ctypes as c
+from dataclasses import dataclass
+import unittest
+from unittest.mock import patch
+from mapping_upgrade_picker import NativeFilePicker, submit_path, MAPPING_TITLES
+
+
+@dataclass
+class Window:
+    kind: str
+    parent: int
+    cid: int = 0
+    owned: bool = True
+    enabled: bool = True
+    visible: bool = True
+    style: int = 0x50010000
+
+
+class FakeWin32:
+    def __init__(self):
+        self.nodes = {1: Window('#32770', 0), 2: Window('#32770', 0),
+                      3: Window('DUIViewWndClassName', 2), 4: Window('DirectUIHWND', 3),
+                      5: Window('FloatNotifySink', 4), 6: Window('ComboBox', 5),
+                      7: Window('Edit', 6, 1001), 8: Window('Button', 2, 1)}
+        self.foreground = 2
+        self.owner = 1
+        self.extra = []
+        self.after_write = lambda: None
+        self.after_read = lambda: None
+        self.actions = []
+        self.value = ''
+    def IsWindow(self, h): return h in self.nodes
+    def IsChild(self, p, h):
+        seen = set()
+        while h in self.nodes and h not in seen:
+            seen.add(h); h = self.nodes[h].parent
+            if h == p: return True
+        return False
+    def GetClassNameW(self, h, buf, size):
+        if h not in self.nodes: return 0
+        buf.value = self.nodes[h].kind
+        return len(buf.value)
+    def GetDlgCtrlID(self, h): return self.nodes[h].cid
+    def GetParent(self, h): return self.nodes[h].parent
+    def GetWindowLongW(self, h, idx): return self.nodes[h].style
+    def IsWindowVisible(self, h): return self.IsWindow(h) and self.nodes[h].visible
+    def IsWindowEnabled(self, h): return self.IsWindow(h) and self.nodes[h].enabled
+    def GetWindow(self, h, mode): return self.owner if h == 2 and mode == 4 else 0
+    def GetForegroundWindow(self): return self.foreground
+    def EnumChildWindows(self, p, cb, arg):
+        for h in [x for x in self.nodes if self.IsChild(p,x)] + self.extra:
+            if not cb(h, arg): break
+        return 0  # EnumChildWindows return value is not a completion receipt
+    def SendMessageTimeoutW(self, h, msg, wp, lp, flags, timeout, result):
+        if msg == 0x000C:
+            self.actions.append(('write', h)); self.value = c.wstring_at(lp)
+            result._obj.value = 1; self.after_write()
+        elif msg == 0x000D:
+            self.actions.append(('read', h)); data = c.create_unicode_buffer(self.value)
+            c.memmove(lp, c.addressof(data), c.sizeof(data))
+            result._obj.value = len(self.value); self.after_read()
+        else: raise AssertionError('unexpected window message')
+        return 1
+
+
+class FakeDialog:
+    def __init__(self, u): self.u = u
+    def owned(self,h): return h in self.u.nodes and self.u.nodes[h].owned
+    def cls(self,h): return self.u.nodes[h].kind
+    def find(self,titles,extras=()): return 1 if titles == MAPPING_TITLES else 2
+    def activate(self,h): self.u.foreground=h
+    def control(self,h,cid,kind):
+        if h != 2 or cid != 1 or not self.owned(8) or self.cls(8) != kind or not self.u.IsWindowEnabled(8):
+            raise RuntimeError('invalid confirmation control')
+        return 8
+    def click(self,h): self.u.actions.append(('confirm',h)); self.u.nodes.pop(2)
+    def wait(self,test,label):
+        if not test(): raise RuntimeError(label)
+
+
+class ChurnTests(unittest.TestCase):
+    def setUp(self):
+        self.u = FakeWin32()
+        self.p = NativeFilePicker.__new__(NativeFilePicker)
+        self.p.u, self.p.d, self.p.picker, self.p.owner, self.p.title = self.u, FakeDialog(self.u), 2, 1, 'Save to file...'
+        self.p.callback = lambda f: f
+        self.p.last_target = self.p.entered_path = None
+        for name, value in [('set_last_error', lambda v: None), ('get_last_error', lambda: 0)]:
+            p=patch.object(c,name,value,create=True);p.start();self.addCleanup(p.stop)
+    def submit(self): return submit_path(self.p,'C:\\runner\\test-Ω.tm')
+    def assert_no_confirm(self): self.assertNotIn(('confirm',8),self.u.actions)
+    def test_unrelated_churn_after_write(self):
+        def churn():
+            self.u.extra=[99,100]  # destroyed and reparented handles
+            self.u.nodes[100]=Window('Edit',1,1001)
+            self.u.nodes[30]=Window('AutoComplete',2,owned=False)
+            self.u.nodes[31]=Window('Edit',30,1001,owned=False)
+            self.u.nodes[32]=Window('ToolbarWindow32',2,1001,owned=False)
+        self.u.after_write=churn
+        self.assertEqual(self.submit(),'shell')
+        self.assertEqual(self.u.actions,[('write',7),('read',7),('read',7),('confirm',8)])
+    def test_classic_with_unrelated_foreign_control(self):
+        self.u.nodes[7]=Window('Edit',2,0x480)
+        self.u.nodes[30]=Window('ToolbarWindow32',2,1001,owned=False)
+        self.assertEqual(self.submit(),'classic')
+    def test_foreign_matching_candidate(self):
+        self.u.nodes[30]=Window('Edit',6,1001,owned=False)
+        with self.assertRaisesRegex(RuntimeError,'foreign or changed'): self.submit()
+        self.assertEqual(self.u.actions,[])
+    def test_foreign_matching_ancestor(self):
+        self.u.nodes[5].owned=False
+        with self.assertRaisesRegex(RuntimeError,'foreign or changed'): self.submit()
+        self.assertEqual(self.u.actions,[])
+    def test_foreign_selected_edit_after_write(self):
+        self.u.after_write=lambda:setattr(self.u.nodes[7],'owned',False)
+        with self.assertRaisesRegex(RuntimeError,'foreign or changed'): self.submit()
+        self.assert_no_confirm()
+    def test_lost_selected_edit(self):
+        self.u.after_write=lambda:self.u.nodes.pop(7)
+        with self.assertRaisesRegex(RuntimeError,'missing or ambiguous'): self.submit()
+        self.assert_no_confirm()
+    def test_replaced_selected_edit(self):
+        def change(): self.u.nodes[70]=self.u.nodes.pop(7)
+        self.u.after_write=change
+        with self.assertRaisesRegex(RuntimeError,'target changed'): self.submit()
+        self.assert_no_confirm()
+    def test_same_edit_reparented_to_equivalent_combobox(self):
+        def change():
+            self.u.nodes[60]=self.u.nodes.pop(6);self.u.nodes[7].parent=60
+        self.u.after_write=change
+        with self.assertRaisesRegex(RuntimeError,'target changed'): self.submit()
+        self.assert_no_confirm()
+    def test_hidden_or_readonly_after_write(self):
+        for attr,value in [('visible',False),('enabled',False),('style',0x50010800),('style',0x50010020)]:
+            with self.subTest(attr=attr,value=value):
+                self.u.nodes[7]=Window('Edit',6,1001)
+                self.u.actions.clear()
+                self.u.after_write=lambda:setattr(self.u.nodes[7],attr,value)
+                with self.assertRaisesRegex(RuntimeError,'unavailable'): self.submit()
+                self.assert_no_confirm()
+    def test_duplicate_matching_candidate_after_write(self):
+        self.u.after_write=lambda:self.u.nodes.update({70:Window('Edit',6,1001)})
+        with self.assertRaisesRegex(RuntimeError,'ambiguous'): self.submit()
+        self.assert_no_confirm()
+    def test_foreground_or_owner_loss(self):
+        for attr in ('foreground','owner'):
+            with self.subTest(attr=attr):
+                self.u.foreground,self.u.owner=2,1
+                self.u.actions.clear();self.u.after_write=lambda:setattr(self.u,attr,99)
+                with self.assertRaises(RuntimeError): self.submit()
+                self.assert_no_confirm()
+    def test_path_changes_after_first_readback(self):
+        self.u.after_read=lambda:setattr(self.u,'value','C:\\wrong.tm')
+        with self.assertRaisesRegex(RuntimeError,'path changed before confirmation'): self.submit()
+        self.assert_no_confirm()
+    def test_bounded_inventory(self):
+        self.u.extra=list(range(100,400))
+        with self.assertRaisesRegex(RuntimeError,'exceeds bound'): self.submit()
+        self.assertEqual(self.u.actions,[])
+    def test_duplicate_enumeration_is_not_a_valid_inventory(self):
+        self.u.extra=[7]
+        with self.assertRaisesRegex(RuntimeError,'duplicate file picker descendant'): self.submit()
+        self.assertEqual(self.u.actions,[])
+
+if __name__ == '__main__': unittest.main()
