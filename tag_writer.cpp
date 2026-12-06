@@ -129,8 +129,7 @@ void TagWriter::match_tracks() {
         status = MATCH_FAIL;
     }
     if ((status == MATCH_SUCCESS || status == MATCH_ASSUME) &&
-        !compatible_local_release_hints(candidate)) {
-        reason = review_reason::release_id;
+        !compatible_local_release_hints(candidate, reason)) {
         status = MATCH_FAIL;
     }
     if (discogger_match_policy::for_status(status, MATCH_SUCCESS, MATCH_ASSUME) ==
@@ -199,9 +198,22 @@ bool TagWriter::numbered_release_hints_match(const track_mappings_list_type& map
     return true;
 }
 
-bool TagWriter::compatible_local_release_hints(const track_mappings_list_type& mappings) {
+bool TagWriter::compatible_local_release_hints(const track_mappings_list_type& mappings,
+                                               discogger_match_policy::review_reason& reason) {
+    using discogger_match_policy::review_reason;
+    reason = review_reason::release_id;
     if (!release || !m_finfo_manager) return false;
     const size_t files = m_finfo_manager->items.get_count();
+    // Only the loaded concrete release supplies edition fields. Search
+    // summary formats/catalog strings are not authoritative label metadata.
+    discogger_search::edition_catalogs catalogs;
+    if (release->loaded) {
+        for (size_t i = 0; i < release->labels.get_count(); ++i) {
+            const auto& label = release->labels[i];
+            if (label) catalogs.observe(label->catalog.c_str());
+        }
+    }
+    bool edition_conflict = false;
     for (size_t i = 0; i < mappings.get_count(); ++i) {
         const auto& mapping = mappings[i];
         if (!mapping.enabled || !valid_enabled_track_mapping(release, mapping, files))
@@ -213,8 +225,26 @@ bool TagWriter::compatible_local_release_hints(const track_mappings_list_type& m
         if (!discogger_search::compatible_local_release_id(release->id.c_str(), count,
                 count ? info.meta_get("DISCOGS_RELEASE_ID", 0) : nullptr))
             return false;
+        const size_t master_count = info.meta_get_count_by_name("DISCOGS_MASTER_RELEASE_ID");
+        if (!discogger_search::compatible_local_release_id(release->master_id.c_str(), master_count,
+                master_count ? info.meta_get("DISCOGS_MASTER_RELEASE_ID", 0) : nullptr))
+            edition_conflict = true;
+        const auto scalar = [&](const char* field, const char* remote, bool year) {
+            const size_t n = info.meta_get_count_by_name(field);
+            return discogger_search::compatible_edition_scalar(
+                release->loaded ? remote : "", n, n ? info.meta_get(field, 0) : nullptr, year);
+        };
+        if (!scalar("DISCOGS_COUNTRY", release->country.c_str(), false) ||
+            !scalar("DISCOGS_RELEASE_YEAR", release->release_year.c_str(), true))
+            edition_conflict = true;
+        const size_t catalog_count = info.meta_get_count_by_name("DISCOGS_CATALOG");
+        for (size_t j = 0; j < catalog_count; ++j)
+            if (!catalogs.compatible(info.meta_get("DISCOGS_CATALOG", j))) edition_conflict = true;
+        // Continue through every row so an explicit concrete release-ID
+        // conflict retains priority over a descriptive edition mismatch.
     }
-    return true;
+    reason = edition_conflict ? review_reason::edition : review_reason::none;
+    return !edition_conflict;
 }
 
 bool TagWriter::conflicting_track_version_hints(const track_mappings_list_type& mappings) {

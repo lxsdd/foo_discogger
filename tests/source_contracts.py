@@ -4077,8 +4077,20 @@ assert '"Jóga (Howie B Main Mix)", "Jóga (Howie B Alternate Mix)"' in domain_q
 print('PASS: named Mix/Edit labels participate in bounded discovery and negative track evidence.')
 
 # Local concrete release IDs are review vetoes, not a new approval route.
-assert '!compatible_local_release_hints(candidate)' in match_entry
-assert match_entry.index('!compatible_local_release_hints(candidate)') < match_entry.index('candidate[i].enabled = false;')
+assert '!compatible_local_release_hints(candidate, reason)' in match_entry
+assert match_entry.index('!compatible_local_release_hints(candidate, reason)') < match_entry.index('candidate[i].enabled = false;')
+edition_guard = matching.split('bool TagWriter::compatible_local_release_hints(', 1)[1].split('bool TagWriter::conflicting_track_version_hints(', 1)[0]
+for required in ('DISCOGS_MASTER_RELEASE_ID', 'DISCOGS_COUNTRY', 'DISCOGS_RELEASE_YEAR', 'DISCOGS_CATALOG',
+                 'catalogs.observe(label->catalog.c_str())', 'release->loaded ? remote : ""',
+                 'reason = edition_conflict ? review_reason::edition : review_reason::none;',
+                 'return !edition_conflict;'):
+    assert required in edition_guard, required
+assert 'DISCOGS_FORMAT' not in edition_guard and 'search_catno' not in edition_guard
+assert edition_guard.index('compatible_local_release_id(release->id.c_str(), count,') < edition_guard.index('master_count')
+assert 'Native edition identity veto failed' in number_qa_source
+assert 'edition_case("DISCOGS_CATALOG", "ABC-12", "OTHER", true, MATCH_FAIL);' in number_qa_source
+assert 'false, review_reason::edition,' in domain_qa
+assert 'verify_reason(review_reason::edition, "CHECK EDITION");' in number_qa_source
 assert 'compatible_local_release_id(release->id.c_str(), count,' in matching
 assert 'Native existing release-ID veto failed' in number_qa_source
 assert 'nullptr, nullptr, "411002", "411003"' in domain_qa
@@ -4101,7 +4113,7 @@ assert 'partial(180, 120, 120, 180, "2", nullptr, MATCH_FAIL, review_reason::num
 assert 'verify_reason(review_reason::duration, "CHECK LENGTHS");' in number_qa_source
 assert 'verify_reason(review_reason::insufficient, "NO EVIDENCE");' in number_qa_source
 assert 'reason = review_reason::version;' in match_entry
-assert 'reason = review_reason::release_id;' in match_entry
+assert 'reason = review_reason::release_id;' in edition_guard
 assert 'review_suffix(m_tag_writer->m_match_review_reason)' in number_qa_source
 assert 'Native track-version reason stale or absent' in number_qa_source
 assert 'Native release-ID reason stale or absent' in number_qa_source

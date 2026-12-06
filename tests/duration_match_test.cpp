@@ -55,6 +55,7 @@ int main() {
     assert(std::string_view(review_suffix(review_reason::numbering)) == ", CHECK NUMBERS");
     assert(std::string_view(review_suffix(review_reason::version)) == ", MIX CONFLICT");
     assert(std::string_view(review_suffix(review_reason::release_id)) == ", CHECK RELEASE ID");
+    assert(std::string_view(review_suffix(review_reason::edition)) == ", CHECK EDITION");
     assert(std::string_view(review_suffix(review_reason::duration)) == ", CHECK LENGTHS");
     assert(std::string_view(review_suffix(review_reason::insufficient)) == ", NO EVIDENCE");
     using namespace discogger_matching;
