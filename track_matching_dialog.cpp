@@ -617,7 +617,8 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
                            const char* local_version = nullptr, const char* remote_version = nullptr,
                            const char* first_release_id = nullptr, const char* second_release_id = nullptr,
                            const char* first_number = nullptr, const char* second_number = nullptr,
-                           bool numbering = false) {
+                           bool numbering = false,
+                           discogger_match_policy::review_reason expected_reason = discogger_match_policy::review_reason::none) {
         CONF.match_tracks_using_duration = duration;
         CONF.match_tracks_using_number = numbering;
         CONF.assume_tracks_sorted = assumption;
@@ -659,6 +660,9 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         if (writer.m_match_status != expected || writer.m_track_mappings.get_count() != 2)
             throw std::runtime_error(std::string("Native duration domain mismatch: expected=") +
                 std::to_string(expected) + " actual=" + std::to_string(writer.m_match_status));
+        if ((expected != MATCH_FAIL || expected_reason != discogger_match_policy::review_reason::none) &&
+            writer.m_match_review_reason != expected_reason)
+            throw std::runtime_error("Native duration/number reason stale or absent");
         for (size_t i = 0; i < 2; ++i) {
             const auto& mapping = writer.m_track_mappings[i];
             if (mapping.enabled != (expected != MATCH_FAIL) || mapping.file_index != i ||
@@ -718,6 +722,27 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         combined(120, 120, 120, 120, "2", "1", MATCH_FAIL, true,
                  nullptr, nullptr, "411003");
         combined(120, 120, 120, 120, "2", "1", MATCH_SUCCESS);
+        using discogger_match_policy::review_reason;
+        const auto partial = [&](int a, int b, int main_a, int main_b,
+                                 const char* first, const char* second, int expected,
+                                 review_reason reason = review_reason::none,
+                                 bool use_duration = true) {
+            check(a, b, main_a, main_b, 0, 0, expected, true, true, use_duration,
+                  nullptr, nullptr, nullptr, nullptr, first, second, true, reason);
+        };
+        partial(180, 120, 120, 180, "2", nullptr, MATCH_SUCCESS);
+        partial(180, 120, 120, 180, nullptr, "1", MATCH_SUCCESS);
+        partial(180, 120, 120, 180, "1", nullptr, MATCH_FAIL, review_reason::duration);
+        partial(180, 120, 120, 180, "2junk", nullptr, MATCH_FAIL, review_reason::numbering);
+        partial(180, 120, 120, 180, "3", nullptr, MATCH_FAIL, review_reason::numbering);
+        partial(180, 126, 120, 180, "2", nullptr, MATCH_FAIL, review_reason::duration);
+        partial(120, 120, 120, 120, "2", nullptr, MATCH_FAIL, review_reason::duration);
+        partial(180, 120, 0, 0, "2", nullptr, MATCH_FAIL, review_reason::numbering);
+        partial(180, 120, 120, 180, "2", nullptr, MATCH_FAIL, review_reason::numbering, false);
+        partial(122, 120, 120, 124, "2", nullptr, MATCH_SUCCESS);
+        partial(180, 120, 120, 180, nullptr, "1", MATCH_SUCCESS);
+        check(120, 180, 0, 0, 0, 0, MATCH_FAIL, false, false, true,
+              nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, true, review_reason::insufficient);
         check(120, 121, 120, 180, 0, 0, MATCH_FAIL);
         check(120, 180, 0, 180, 120, 0, MATCH_SUCCESS);
         check(120, 180, 0, 0, 120, 180, MATCH_ASSUME);
@@ -1771,6 +1796,8 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                     throw std::runtime_error("Native matching status reason not rendered");
             };
             verify_reason(review_reason::numbering, "CHECK NUMBERS");
+            verify_reason(review_reason::duration, "CHECK LENGTHS");
+            verify_reason(review_reason::insufficient, "NO EVIDENCE");
             verify_reason(review_reason::version, "MIX CONFLICT");
             verify_reason(review_reason::release_id, "CHECK RELEASE ID");
             // Manual override must hide stale automatic veto reasons.

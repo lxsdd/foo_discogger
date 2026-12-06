@@ -2017,8 +2017,9 @@ duration_route = tag_writer[tag_writer.index("int TagWriter::order_tracks_by_dur
 assert '#include "discogger_duration_match.h"' in tag_writer
 assert "unique_nearest_unclaimed(deltas, claimed)" in duration_route
 assert "numbered_nearest(deltas, claimed, selected)" in duration_route
-assert "order_tracks_by_duration(temp, numbered == MATCH_SUCCESS)" in tag_writer
-assert "if (numbered == MATCH_FAIL) return MATCH_FAIL;" in tag_writer
+assert "order_tracks_by_duration(temp, numbered == MATCH_SUCCESS || numbered == match_partial)" in tag_writer
+assert "if (numbered == MATCH_FAIL) {" in tag_writer
+assert "if (numbered && mappings[i].enabled)" in duration_route
 assert "if (selected == static_cast<size_t>(-1)" in duration_route
 assert "claimed[selected] = true" in duration_route
 assert "return MATCH_FAIL;" in duration_route
@@ -2577,7 +2578,7 @@ assert '#include "discogger_match_policy.h"' in matching
 assert "discogger_match_policy::for_status(" in match_entry
 assert "action::disable" in match_entry and "action::preserve" in match_entry
 assert "track_mappings_list_type candidate;" in match_entry
-assert "route_discogs_track_order(candidate)" in match_entry
+assert "route_discogs_track_order(candidate, reason)" in match_entry
 assert "candidate[i].enabled = false;" in match_entry
 assert 'CONF.match_tracks_using_number && !numbered_release_hints_match(candidate)' in match_entry
 assert match_entry.index('tm.enabled = true;') < match_entry.index('numbered_release_hints_match(candidate)')
@@ -4079,6 +4080,16 @@ print('PASS: existing conflicting local release identity vetoes the complete aut
 # Final automatic veto reasons are rendered only for MATCH_FAIL.
 assert 'auto reason = review_reason::none;' in match_entry
 assert 'm_match_review_reason = reason;' in match_entry
+route = matching.split('int TagWriter::route_discogs_track_order(', 1)[1].split('size_t cost(', 1)[0]
+assert 'if (missing) return match_partial;' in numbered_body
+assert route.index('if (numbered == match_partial)') < route.index('order_tracks_by_assumption(temp)')
+assert 'reason = review_reason::duration;' in route
+assert 'reason = review_reason::insufficient;' in route
+assert 'Native duration/number reason stale or absent' in domain_qa
+assert 'partial(180, 120, 120, 180, "2", nullptr, MATCH_SUCCESS);' in domain_qa
+assert 'partial(180, 120, 120, 180, "2", nullptr, MATCH_FAIL, review_reason::numbering, false);' in domain_qa
+assert 'verify_reason(review_reason::duration, "CHECK LENGTHS");' in number_qa_source
+assert 'verify_reason(review_reason::insufficient, "NO EVIDENCE");' in number_qa_source
 assert 'reason = review_reason::version;' in match_entry
 assert 'reason = review_reason::release_id;' in match_entry
 assert 'review_suffix(m_tag_writer->m_match_review_reason)' in number_qa_source

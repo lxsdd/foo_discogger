@@ -95,9 +95,9 @@ void TagWriter::match_tracks() {
     // Publish one fully checked candidate. A late disc-hint conflict must
     // disable every approval, including those supplied by duration matching.
     track_mappings_list_type candidate;
-    int status = route_discogs_track_order(candidate);
     using discogger_match_policy::review_reason;
     auto reason = review_reason::none;
+    int status = route_discogs_track_order(candidate, reason);
     const auto action = discogger_match_policy::for_status(status, MATCH_SUCCESS, MATCH_ASSUME);
     if (action == discogger_match_policy::action::assume) {
         // Only an explicitly configured assumption may use list order.
@@ -227,8 +227,9 @@ bool TagWriter::conflicting_track_version_hints(const track_mappings_list_type& 
     return false;
 }
 
-int TagWriter::route_discogs_track_order(track_mappings_list_type &mappings) {
-	std::map<int, bool> track_number_exist;
+int TagWriter::route_discogs_track_order(track_mappings_list_type &mappings,
+                                        discogger_match_policy::review_reason& reason) {
+    using discogger_match_policy::review_reason;
 
 	const size_t citems = m_finfo_manager->items.get_count();
 	const size_t ctracks = release ? release->get_total_track_count() : 0;
@@ -256,17 +257,31 @@ int TagWriter::route_discogs_track_order(track_mappings_list_type &mappings) {
 		temp[i].file_index = i;		
 	}
 
-    // Only a complete, unique numbering result may resolve duration ties.
-    // Malformed, partial or contradictory numbers remain a hard veto.
+    // Valid partial numbering constrains known rows; every remaining row
+    // must independently obtain a unique, admissible duration match.
     const int numbered = order_tracks_by_number(temp);
-    if (numbered == MATCH_FAIL) return MATCH_FAIL;
-    const int duration = order_tracks_by_duration(temp, numbered == MATCH_SUCCESS);
-    if (duration == MATCH_FAIL) return MATCH_FAIL;
+    if (numbered == MATCH_FAIL) {
+        reason = review_reason::numbering;
+        return MATCH_FAIL;
+    }
+    const int duration = order_tracks_by_duration(temp, numbered == MATCH_SUCCESS || numbered == match_partial);
+    if (duration == MATCH_FAIL) {
+        reason = review_reason::duration;
+        return MATCH_FAIL;
+    }
     if (numbered == MATCH_SUCCESS || duration == MATCH_SUCCESS) {
         mappings = std::move(temp);
         return MATCH_SUCCESS;
     }
-    return order_tracks_by_assumption(temp) == MATCH_ASSUME ? MATCH_ASSUME : MATCH_FAIL;
+    // A partial assignment is not positive evidence for the rest of the
+    // selection. Never use assume-sorted to fill in those missing rows.
+    if (numbered == match_partial) {
+        reason = review_reason::numbering;
+        return MATCH_FAIL;
+    }
+    if (order_tracks_by_assumption(temp) == MATCH_ASSUME) return MATCH_ASSUME;
+    reason = review_reason::insufficient;
+    return MATCH_FAIL;
 }
 
 size_t cost(size_t **m, size_t n) {
@@ -331,9 +346,9 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
             deltas.push_back(difference);
         }
         size_t selected = static_cast<size_t>(-1);
-        if (numbered) {
+        if (numbered && mappings[i].enabled) {
             const auto& mapping = mappings[i];
-            if (!mapping.enabled || mapping.file_index != i ||
+            if (mapping.file_index != i ||
                 !valid_enabled_track_mapping(release, mapping, citems)) return MATCH_FAIL;
             for (size_t j = 0; j < positions.size(); ++j) {
                 if (positions[j].first == static_cast<size_t>(mapping.discogs_disc) &&
@@ -366,7 +381,7 @@ int TagWriter::order_tracks_by_number(track_mappings_list_type &mappings) {
     if (!release || !m_finfo_manager) return MATCH_FAIL;
 
     const size_t citems = m_finfo_manager->items.get_count();
-    int missing = 0;
+    size_t missing = 0;
     pfc::array_t<std::pair<size_t, size_t>> used;
     file_info_impl finfo;
 
@@ -426,7 +441,7 @@ int TagWriter::order_tracks_by_number(track_mappings_list_type &mappings) {
         used.append_single(std::pair<size_t, size_t>(disc_index, track_index));
     }
     if (missing == citems) return MATCH_NA;
-    if (missing) return MATCH_FAIL;
+    if (missing) return match_partial;
     return MATCH_SUCCESS;
 }
 
