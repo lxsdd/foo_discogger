@@ -322,6 +322,33 @@ inline std::string fold_title_words(std::string_view text) {
     if (!out.empty() && out.back() == ' ') out.pop_back();
     return out;
 }
+// Positive identity is intentionally stricter than search discovery.
+// Case/outer whitespace differences in ASCII are harmless; do not strip
+// punctuation, diacritics, subtitles or mix descriptors to approve a track.
+// Unknown titles and lossy discovery-fold collisions (including a possibly
+// unqualified base title) only veto an otherwise exact match.
+inline std::size_t unique_exact_track_title(std::string_view local,
+        const std::vector<std::string>& titles) {
+    const auto exact = ascii_lower(trim_copy(local));
+    const auto folded = fold_title_words(exact);
+    if (exact.empty() || folded.empty()) return std::string_view::npos;
+    const auto prefix = [](std::string_view a, std::string_view b) {
+        return a.size() < b.size() && b.compare(0, a.size(), a) == 0 && b[a.size()] == ' ';
+    };
+    std::size_t selected = std::string_view::npos;
+    bool seen_fold = false;
+    for (std::size_t i = 0; i < titles.size(); ++i) {
+        const auto candidate = ascii_lower(trim_copy(titles[i]));
+        const auto candidate_fold = fold_title_words(candidate);
+        if (candidate_fold.empty()) return std::string_view::npos;
+        if (candidate_fold != folded && !prefix(candidate_fold, folded) &&
+            !prefix(folded, candidate_fold)) continue;
+        if (seen_fold) return std::string_view::npos;
+        seen_fold = true;
+        if (candidate == exact) selected = i;
+    }
+    return selected;
+}
 // Compare complete release title fields independently of a display credit.
 // The same version rule must be applied to the very title that matched,
 // not to the full provider display string (which may contain artist text).

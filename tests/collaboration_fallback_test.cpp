@@ -553,7 +553,27 @@ int main() {
     assert(!sufficient_original_release_title("Producer feat. Guest", "Song Remix", "Guest - Song Remix"));
     assert(sufficient_original_release_title("Other", "Song (John Remix)", "Song - John Remix"));
     assert(sufficient_original_release_title("Artist", "Artist - Part Two", "Artist - Part Two"));
-    // The title check is a veto, not a new positive matching route.
+    // Full-title evidence may only resolve a tie when unique. Lossy
+    // search normalization is a collision veto, never positive evidence.
+    const auto no_title = std::string_view::npos;
+    assert(unique_exact_track_title("Song", {"Other", "Song"}) == 1);
+    assert(unique_exact_track_title("  SONG \t", {"Song", "Other"}) == 0);
+    assert(unique_exact_track_title("Song (Radio Edit)", {"Song (Extended Mix)", "Song (Radio Edit)"}) == 1);
+    assert(unique_exact_track_title("Jóga", {"Other", "Jóga"}) == 1);
+    assert(unique_exact_track_title("Cafe", {"Café"}) == no_title);
+    assert(unique_exact_track_title("Café", {"Café", "Cafe"}) == no_title);
+    assert(unique_exact_track_title("Song", {"Song", "song"}) == no_title);
+    assert(unique_exact_track_title("Song (Mix)", {"Song (Mix)", "Song [Mix]"}) == no_title);
+    assert(unique_exact_track_title("Song", {"Song (Mix)"}) == no_title);
+    assert(unique_exact_track_title("Song (Mix)", {"Song [Mix]"}) == no_title);
+    assert(unique_exact_track_title("Song", {"Song", "Song (Extended Mix)"}) == no_title);
+    assert(unique_exact_track_title("Song (Extended Mix)", {"Song", "Song (Extended Mix)"}) == no_title);
+    assert(unique_exact_track_title("Song", {"Song", ""}) == no_title);
+    assert(unique_exact_track_title("Song", {"Other", ""}) == no_title);
+    assert(unique_exact_track_title("", {"", "Other"}) == no_title);
+    assert(unique_exact_track_title("   ", {"", "Other"}) == no_title);
+    assert(unique_exact_track_title("...", {"...", "Other"}) == no_title);
+    // Explicit-version comparison remains a negative-only veto.
     assert(explicit_track_version_conflict("Song (Radio Edit)", "Song [Extended Mix]"));
     assert(explicit_track_version_conflict("Song (John Remix)", "Song - Jane Remix"));
     assert(explicit_track_version_conflict("Song (2025 Remaster)", "Song [2026 Remaster]"));

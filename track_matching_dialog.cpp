@@ -285,10 +285,13 @@ static void runner_qa_partial_disc_matching(metadb_handle_list_cref files) {
     }
     TagWriter writer(std::make_shared<file_info_manager>(selected), release);
     const auto check = [&](const char* first_disc, const char* second_disc,
-                           bool duration, bool numbering, bool assumption, int expected) {
+                           bool duration, bool numbering, bool assumption, int expected,
+                           const char* first_track = nullptr, const char* second_track = nullptr,
+                           bool tied = false) {
         CONF.match_tracks_using_duration = duration;
         CONF.match_tracks_using_number = numbering;
         CONF.assume_tracks_sorted = assumption;
+        release->discs[1]->tracks[0]->discogs_duration_seconds = tied ? 120 : 180;
         for (size_t i = 0; i < 2; ++i) {
             file_info_impl info = original;
             info.meta_remove_field("TRACKNUMBER");
@@ -297,8 +300,10 @@ static void runner_qa_partial_disc_matching(metadb_handle_list_cref files) {
             info.meta_remove_field("TOTALDISCS");
             const char* value = i == 0 ? first_disc : second_disc;
             if (value) info.meta_set("DISCNUMBER", value);
+            const char* track_value = i == 0 ? first_track : second_track;
+            if (track_value) info.meta_set("TRACKNUMBER", track_value);
             // Unique durations deliberately reverse the positional order.
-            info.set_length(i == 0 ? 180 : 120);
+            info.set_length(i == 0 && !tied ? 180 : 120);
             hint(selected[i], info);
             file_info_impl actual;
             if (!selected[i]->get_info(actual) || !file_info::g_is_meta_equal(info, actual) ||
@@ -329,6 +334,64 @@ static void runner_qa_partial_disc_matching(metadb_handle_list_cref files) {
         check("1", "2", false, true, false, MATCH_FAIL);
         check(nullptr, nullptr, false, true, true, MATCH_ASSUME);
         check("2", "1", true, true, false, MATCH_SUCCESS); // Recovery, no assumption needed.
+        check(nullptr, nullptr, true, true, false, MATCH_SUCCESS, "1", "1");
+        check(nullptr, nullptr, true, true, true, MATCH_SUCCESS, "2", "1");
+        check(nullptr, nullptr, true, true, true, MATCH_SUCCESS, "1", nullptr);
+        check(nullptr, nullptr, false, true, true, MATCH_FAIL, "1", "1");
+        check(nullptr, nullptr, true, true, true, MATCH_FAIL, "1", "1", true);
+        check(nullptr, nullptr, true, true, true, MATCH_FAIL, "1", "2");
+        check(nullptr, nullptr, true, true, true, MATCH_FAIL, "1", "3");
+        check(nullptr, nullptr, true, true, true, MATCH_FAIL, "1", "1junk");
+        check(nullptr, nullptr, true, true, true, MATCH_SUCCESS, "1/2", "1/2");
+        check(nullptr, nullptr, true, true, true, MATCH_FAIL, "1/3", "1");
+
+        // Add an incompatible but strictly nearest track to the original
+        // release topology. The final position guard must veto it.
+        auto extra = std::make_shared<ReleaseTrack>();
+        extra->track_number = 3;
+        extra->disc_track_number = 2;
+        extra->discogs_duration_seconds = 240;
+        release->discs[1]->tracks.append_single(extra);
+        pfc::string8 third_path = second_path;
+        third_path << ".third";
+        auto third = metadb::get()->handle_create(playable_location_impl(third_path, 0));
+        if (third == files[0] || third == second)
+            throw std::runtime_error("Ambiguous numbering QA handle collision");
+        selected.add_item(third);
+        TagWriter extended(std::make_shared<file_info_manager>(selected), release);
+        const auto verify_extended = [&](const char* first, int expected) {
+            CONF.match_tracks_using_duration = true;
+            CONF.match_tracks_using_number = true;
+            CONF.assume_tracks_sorted = true;
+            const int lengths[] = {240, 180, 120};
+            const int discs[] = {1, 1, 0}, tracks[] = {1, 0, 0};
+            for (size_t i = 0; i < 3; ++i) {
+                file_info_impl info = original;
+                for (const char* field : {"TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS"})
+                    info.meta_remove_field(field);
+                info.meta_set("TRACKNUMBER", i == 0 ? first : "1");
+                info.set_length(lengths[i]);
+                hint(selected[i], info);
+                file_info_impl actual;
+                if (!selected[i]->get_info(actual) || !file_info::g_is_meta_equal(info, actual) ||
+                    selected[i]->get_length() != info.get_length())
+                    throw std::runtime_error("Ambiguous numbering QA snapshot not applied");
+            }
+            extended.match_tracks();
+            using discogger_match_policy::review_reason;
+            if (extended.m_match_status != expected || extended.m_track_mappings.get_count() != 3 ||
+                extended.m_match_review_reason != (expected == MATCH_FAIL ? review_reason::numbering : review_reason::none))
+                throw std::runtime_error("Native ambiguous numbering position guard failed");
+            for (size_t i = 0; i < 3; ++i) {
+                const auto& mapping = extended.m_track_mappings[i];
+                if (mapping.enabled != (expected != MATCH_FAIL) || mapping.file_index != i ||
+                    (expected != MATCH_FAIL && (mapping.discogs_disc != discs[i] || mapping.discogs_track != tracks[i])))
+                    throw std::runtime_error("Native ambiguous numbering mapping identity failed");
+            }
+        };
+        verify_extended("2", MATCH_SUCCESS);
+        verify_extended("1", MATCH_FAIL);
+        verify_extended("2", MATCH_SUCCESS);
     } catch (...) {
         hint(files[0], original);
         throw;
@@ -618,7 +681,9 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
                            const char* first_release_id = nullptr, const char* second_release_id = nullptr,
                            const char* first_number = nullptr, const char* second_number = nullptr,
                            bool numbering = false,
-                           discogger_match_policy::review_reason expected_reason = discogger_match_policy::review_reason::none) {
+                           discogger_match_policy::review_reason expected_reason = discogger_match_policy::review_reason::none,
+                           const char* other_local = nullptr, const char* other_remote = nullptr,
+                           const char* additional_title = nullptr) {
         CONF.match_tracks_using_duration = duration;
         CONF.match_tracks_using_number = numbering;
         CONF.assume_tracks_sorted = assumption;
@@ -630,14 +695,17 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
             disc->tracks[i]->track_number = disc->tracks[i]->disc_track_number = static_cast<int>(i + 1);
             disc->tracks[i]->discogs_duration_seconds = main[i];
             disc->tracks[i]->discogs_hidden_duration_seconds = hidden[i];
-            disc->tracks[i]->title = remote_version && i == (reversed ? 1u : 0u) ? remote_version : "";
+            const char* remote = i == (reversed ? 1u : 0u) ? remote_version : other_remote;
+            disc->tracks[i]->title = remote ? remote : "";
             auto& info = expected_info[i];
             info = original;
             for (const char* field : {"TITLE", "TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS", "DISCOGS_RELEASE_ID"})
                 info.meta_remove_field(field);
             const char* number = i == 0 ? first_number : second_number;
             if (number) info.meta_set("TRACKNUMBER", number);
-            if (i == 0 && local_version) info.meta_set("TITLE", local_version);
+            const char* local = i == 0 ? local_version : other_local;
+            if (local) info.meta_set("TITLE", local);
+            if (i == 0 && additional_title) info.meta_add("TITLE", additional_title);
             const char* local_id = i == 0 ? first_release_id : second_release_id;
             if (local_id) info.meta_set("DISCOGS_RELEASE_ID", local_id);
             info.set_length(lengths[i]);
@@ -743,6 +811,58 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         partial(180, 120, 120, 180, nullptr, "1", MATCH_SUCCESS);
         check(120, 180, 0, 0, 0, 0, MATCH_FAIL, false, false, true,
               nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, true, review_reason::insufficient);
+        // Full title evidence may resolve equal duration scores, but never
+        // approve on title alone or erase a known number/release conflict.
+        const auto title_tie = [&](const char* first, const char* second,
+                                   const char* remote_first, const char* remote_second,
+                                   int expected, const char* extra = nullptr,
+                                   const char* local_id = nullptr,
+                                   int file_length = 120, int remote_length = 120,
+                                   bool duration_enabled = true, bool assume = true) {
+            check(file_length, file_length, remote_length, remote_length, 0, 0,
+                  expected, true, assume, duration_enabled, first, remote_first,
+                  local_id, nullptr, nullptr, nullptr, false, review_reason::none,
+                  second, remote_second, extra);
+        };
+        title_tie("Song (Radio Edit)", "Song (Extended Mix)",
+                  "Song (Radio Edit)", "Song (Extended Mix)", MATCH_SUCCESS);
+        title_tie("  song (radio edit) ", "SONG (EXTENDED MIX)",
+                  "Song (Radio Edit)", "Song (Extended Mix)", MATCH_SUCCESS);
+        title_tie("Jóga (Howie B Main Mix)", "Jóga (Howie B Alternate Mix)",
+                  "Jóga (Howie B Main Mix)", "Jóga (Howie B Alternate Mix)", MATCH_SUCCESS);
+        title_tie("Song", "Other", "Song", "Other", MATCH_SUCCESS, nullptr, nullptr, 125);
+        title_tie("Song", "Other", "Song", "Other", MATCH_FAIL, nullptr, nullptr, 126);
+        title_tie("Song", "Other", "Song", "Song", MATCH_FAIL);
+        title_tie("Song", "Song", "Song", "Other", MATCH_FAIL);
+        title_tie("Song (Radio Edit)", "Song [Radio Edit]",
+                  "Song (Radio Edit)", "Song [Radio Edit]", MATCH_FAIL);
+        title_tie("Song", "Song (Extended Mix)", "Song", "Song (Extended Mix)", MATCH_FAIL);
+        title_tie("Song (Extended Mix)", "Song", "Song (Extended Mix)", "Song", MATCH_FAIL);
+        title_tie("Café", "Cafe", "Café", "Cafe", MATCH_FAIL);
+        title_tie("Song", nullptr, "Song", "Other", MATCH_FAIL);
+        title_tie(nullptr, "Other", "Song", "Other", MATCH_FAIL);
+        title_tie("Song", "Other", "Song", nullptr, MATCH_FAIL);
+        title_tie("Song", "Other", "Song", "Other", MATCH_FAIL, "Other");
+        title_tie("Song", "Other", "Song", "Other", MATCH_FAIL, nullptr, "411003");
+        title_tie("Song", "Other", "Song", "Other", MATCH_FAIL, nullptr, nullptr,
+                  120, 120, false, false);
+        title_tie("Song", "Other", "Song", "Other", MATCH_FAIL, nullptr, nullptr,
+                  120, 0, true, false);
+        title_tie("Song", "Other", "Song", "Other", MATCH_SUCCESS);
+        // A numbered row may coexist with independently identified title rows.
+        check(120, 120, 120, 120, 0, 0, MATCH_SUCCESS, true, true, true,
+              "Song (Radio Edit)", "Song (Radio Edit)", nullptr, nullptr, "2", nullptr,
+              true, review_reason::none, "Song (Extended Mix)", "Song (Extended Mix)");
+        check(120, 120, 120, 120, 0, 0, MATCH_FAIL, true, true, true,
+              "Song (Radio Edit)", "Song (Radio Edit)", nullptr, nullptr, "1", nullptr,
+              true, review_reason::duration, "Song (Extended Mix)", "Song (Extended Mix)");
+        check(120, 120, 120, 120, 0, 0, MATCH_FAIL, true, true, true,
+              "Song (Radio Edit)", "Song (Radio Edit)", nullptr, nullptr, "2junk", nullptr,
+              true, review_reason::numbering, "Song (Extended Mix)", "Song (Extended Mix)");
+        // A title must not justify choosing the more distant remaining row.
+        check(120, 120, 120, 122, 0, 0, MATCH_FAIL, false, true, true,
+              "Other", "Other", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::duration, "Song", "Song");
         check(120, 121, 120, 180, 0, 0, MATCH_FAIL);
         check(120, 180, 0, 180, 120, 0, MATCH_SUCCESS);
         check(120, 180, 0, 0, 120, 180, MATCH_ASSUME);

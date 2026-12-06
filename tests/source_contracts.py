@@ -2536,7 +2536,7 @@ numbered_body = numbered.split("int TagWriter::order_tracks_by_number(", 1)[1].s
 assert '#include "discogger_number_match.h"' in numbered
 assert "unique_number_match match;" in numbered_body
 assert "match.consider(" in numbered_body
-assert "if (match.ambiguous()) return MATCH_FAIL;" in numbered_body
+assert "if (match.ambiguous()) {\n            ++ambiguous;\n            continue;\n        }" in numbered_body
 assert numbered_body.index("if (match.ambiguous())") < numbered_body.index("mappings[i].enabled = true;")
 print("PASS: ambiguous multidisc track numbers cannot auto-approve the first hit.")
 
@@ -4027,6 +4027,13 @@ assert 'file_length > 0 && release_length > 0' in duration_source
 assert 'duration_difference(file_length, release_length, difference) && difference <= 5;' in duration_source
 assert duration_route.index('unique_nearest_unclaimed(deltas, claimed)') < duration_route.index('track_duration_admissible(file_length, track_lengths[selected])') < duration_route.index('claimed[selected] = true;')
 assert 'if (!known_duration) return MATCH_NA;' in duration_route
+assert 'track_titles.emplace_back(track->title.c_str());' in duration_route
+assert 'info.meta_get_count_by_name("TITLE") == 1' in duration_route
+assert 'discogger_search::unique_exact_track_title(title, track_titles)' in duration_route
+assert 'numbered_nearest(deltas, claimed, exact)' in duration_route
+assert duration_route.index('unique_nearest_unclaimed(deltas, claimed)') < duration_route.index('unique_exact_track_title(title, track_titles)') < duration_route.index('track_duration_admissible(file_length, track_lengths[selected])')
+assert 'title_tie("Song", "Other", "Song", "Other", MATCH_FAIL, "Other");' in domain_qa
+assert 'title_tie("Song", "Other", "Song", "Other", MATCH_SUCCESS);' in domain_qa
 assert 'per_track_duration_cases();' in (root / 'tests/duration_match_test.cpp').read_text(encoding='utf-8-sig')
 for expected in ('check(125, 180, 120, 180, 0, 0, MATCH_SUCCESS)',
                  'check(115, 180, 120, 180, 0, 0, MATCH_SUCCESS)',
@@ -4081,7 +4088,10 @@ print('PASS: existing conflicting local release identity vetoes the complete aut
 assert 'auto reason = review_reason::none;' in match_entry
 assert 'm_match_review_reason = reason;' in match_entry
 route = matching.split('int TagWriter::route_discogs_track_order(', 1)[1].split('size_t cost(', 1)[0]
-assert 'if (missing) return match_partial;' in numbered_body
+assert 'if (missing || ambiguous) return match_partial;' in numbered_body
+assert 'discogger_number_matching::matches_position(disc, track,' in hint_guard
+assert 'verify_extended("1", MATCH_FAIL);' in partial_qa
+assert 'verify_extended("2", MATCH_SUCCESS);' in partial_qa
 assert route.index('if (numbered == match_partial)') < route.index('order_tracks_by_assumption(temp)')
 assert 'reason = review_reason::duration;' in route
 assert 'reason = review_reason::insufficient;' in route
