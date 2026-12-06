@@ -615,15 +615,18 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
     const auto check = [&](double a, double b, int main_a, int main_b, int hidden_a, int hidden_b,
                            int expected, bool reversed = false, bool assumption = true, bool duration = true,
                            const char* local_version = nullptr, const char* remote_version = nullptr,
-                           const char* first_release_id = nullptr, const char* second_release_id = nullptr) {
+                           const char* first_release_id = nullptr, const char* second_release_id = nullptr,
+                           const char* first_number = nullptr, const char* second_number = nullptr,
+                           bool numbering = false) {
         CONF.match_tracks_using_duration = duration;
-        CONF.match_tracks_using_number = false;
+        CONF.match_tracks_using_number = numbering;
         CONF.assume_tracks_sorted = assumption;
         const double lengths[] = {a, b};
         const int main[] = {main_a, main_b}, hidden[] = {hidden_a, hidden_b};
         file_info_impl expected_info[2];
         auto hints = metadb_hint_list_v3::create();
         for (size_t i = 0; i < 2; ++i) {
+            disc->tracks[i]->track_number = disc->tracks[i]->disc_track_number = static_cast<int>(i + 1);
             disc->tracks[i]->discogs_duration_seconds = main[i];
             disc->tracks[i]->discogs_hidden_duration_seconds = hidden[i];
             disc->tracks[i]->title = remote_version && i == (reversed ? 1u : 0u) ? remote_version : "";
@@ -631,6 +634,8 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
             info = original;
             for (const char* field : {"TITLE", "TRACKNUMBER", "DISCNUMBER", "TOTALTRACKS", "TOTALDISCS", "DISCOGS_RELEASE_ID"})
                 info.meta_remove_field(field);
+            const char* number = i == 0 ? first_number : second_number;
+            if (number) info.meta_set("TRACKNUMBER", number);
             if (i == 0 && local_version) info.meta_set("TITLE", local_version);
             const char* local_id = i == 0 ? first_release_id : second_release_id;
             if (local_id) info.meta_set("DISCOGS_RELEASE_ID", local_id);
@@ -692,6 +697,27 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         check(120, 180, 0, 0, 0, 0, MATCH_FAIL, false, false);
         check(120, static_cast<double>(max) + 1, 120, max, 0, 0, MATCH_FAIL);
         check(120, 120, 120, 120, 0, 0, MATCH_FAIL);
+        const auto combined = [&](int a, int b, int main_a, int main_b,
+                                  const char* first, const char* second, int expected,
+                                  bool numbering = true, const char* local_mix = nullptr,
+                                  const char* remote_mix = nullptr, const char* release_id = nullptr) {
+            check(a, b, main_a, main_b, 0, 0, expected, true, true, true,
+                  local_mix, remote_mix, release_id, nullptr, first, second, numbering);
+        };
+        combined(120, 120, 120, 120, "2", "1", MATCH_SUCCESS);
+        combined(122, 122, 120, 124, "2", "1", MATCH_SUCCESS);
+        combined(125, 125, 120, 120, "2", "1", MATCH_SUCCESS);
+        combined(126, 126, 120, 120, "2", "1", MATCH_FAIL);
+        combined(120, 125, 120, 125, "2", "1", MATCH_FAIL);
+        combined(120, 120, 120, 120, "2", "2", MATCH_FAIL);
+        combined(120, 120, 120, 120, "2", nullptr, MATCH_FAIL);
+        combined(120, 120, 120, 120, "2junk", "1", MATCH_FAIL);
+        combined(120, 120, 120, 120, "2", "1", MATCH_FAIL, false);
+        combined(120, 120, 120, 120, "2", "1", MATCH_FAIL, true,
+                 "Song (Radio Edit)", "Song (Extended Mix)");
+        combined(120, 120, 120, 120, "2", "1", MATCH_FAIL, true,
+                 nullptr, nullptr, "411003");
+        combined(120, 120, 120, 120, "2", "1", MATCH_SUCCESS);
         check(120, 121, 120, 180, 0, 0, MATCH_FAIL);
         check(120, 180, 0, 180, 120, 0, MATCH_SUCCESS);
         check(120, 180, 0, 0, 120, 180, MATCH_ASSUME);

@@ -2016,6 +2016,9 @@ duration_route = tag_writer[tag_writer.index("int TagWriter::order_tracks_by_dur
                             tag_writer.index("int TagWriter::order_tracks_by_number(")]
 assert '#include "discogger_duration_match.h"' in tag_writer
 assert "unique_nearest_unclaimed(deltas, claimed)" in duration_route
+assert "numbered_nearest(deltas, claimed, selected)" in duration_route
+assert "order_tracks_by_duration(temp, numbered == MATCH_SUCCESS)" in tag_writer
+assert "if (numbered == MATCH_FAIL) return MATCH_FAIL;" in tag_writer
 assert "if (selected == static_cast<size_t>(-1)" in duration_route
 assert "claimed[selected] = true" in duration_route
 assert "return MATCH_FAIL;" in duration_route
