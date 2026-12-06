@@ -189,17 +189,28 @@ class NativeFilePicker:
                   ' edit_inventory=' + repr(self.field_diagnostics), flush=True)
             raise
 
-    def check_edit(self, edit):
+    def check_edit(self, edit, *, require_ready=True):
         self.identity()
         f = self.field(edit)
         target = self.last_target
-        require(target is not None and edit == target.edit and f is not None and f.usable
+        require(target is not None and edit == target.edit and f is not None
                 and field_layout(f) == target.layout and f.ancestors == target.ancestors
                 and f.ancestor_ids == target.ancestor_ids
                 and self.d.owned(edit), 'unsafe filename edit action')
+        if require_ready:
+            require(f.usable, 'unsafe filename edit action')
+        return f.usable
+
+    def wait_edit_ready(self, edit):
+        # Focusing the Shell edit may briefly disable/make it read-only.
+        # Poll only readiness of the SAME owned target before Unicode input;
+        # identity/owner/ancestry/foreground failures still escape immediately.
+        # No text/input operation is retried, and post-entry reads stay strict.
+        return self.d.wait(lambda: self.check_edit(edit, require_ready=False),
+                           'native filename edit readiness', 3)
 
     def enter_path(self, edit, path):
-        type_exact(NativePickerInput(self), edit, path, lambda: self.check_edit(edit))
+        type_exact(NativePickerInput(self), edit, path, lambda: self.wait_edit_ready(edit))
         self.d.wait(lambda: self.read(edit) == path, 'native filename text entry', 5)
 
     def write(self, edit, path):
