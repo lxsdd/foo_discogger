@@ -125,5 +125,18 @@ int main() {
     assert(unique_nearest_unclaimed({0}, {false}) == 0);
     assert(unique_nearest_unclaimed({max}, {false}) == 0);
     assert(unique_nearest_unclaimed({max, max}, {false, false}) == none);
+    using discogger_matching::numbered_nearest;
+    assert(numbered_nearest({0, 0}, {false, false}, 1) == 1);
+    assert(numbered_nearest({2, 2}, {false, true}, 0) == 0);
+    assert(numbered_nearest({5, 5}, {true, false}, 1) == 1);
+    assert(numbered_nearest({0, 1}, {true, false}, 1) == none);
+    assert(numbered_nearest({0, 1}, {false, false}, 1) == none);
+    assert(numbered_nearest({2, 2}, {false, true}, 1) == none);
+    assert(numbered_nearest({0, -1}, {false, false}, 0) == none);
+    assert(numbered_nearest({-1, 0}, {false, false}, 0) == none);
+    assert(numbered_nearest({0}, {}, 0) == none);
+    assert(numbered_nearest({}, {}, 0) == none);
+    assert(numbered_nearest({0}, {false}, none) == none);
+    assert(numbered_nearest({max, max}, {false, false}, 1) == 1);
     return 0;
 }

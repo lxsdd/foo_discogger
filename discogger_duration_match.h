@@ -130,4 +130,17 @@ inline std::size_t unique_nearest_unclaimed(
         if (claimed[i] && deltas[i] <= best) return none;
     return winner;
 }
+
+// A complete unique numbering assignment may break a duration tie, but it
+// cannot overrule a strictly closer track, even if that track is claimed.
+inline std::size_t numbered_nearest(const std::vector<int>& deltas,
+    const std::vector<bool>& claimed, std::size_t target) noexcept {
+    const std::size_t none = static_cast<std::size_t>(-1);
+    if (deltas.size() != claimed.size() || target >= deltas.size() || claimed[target])
+        return none;
+    const int score = deltas[target];
+    for (const int delta : deltas)
+        if (delta < 0 || delta < score) return none;
+    return target;
+}
 } // namespace discogger_matching

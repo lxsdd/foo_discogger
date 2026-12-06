@@ -79,7 +79,7 @@ private:
     bool conflicting_track_version_hints(const track_mappings_list_type& mappings);
     bool compatible_local_release_hints(const track_mappings_list_type& mappings);
 	int route_discogs_track_order(track_mappings_list_type &mappings);
-	int order_tracks_by_duration(track_mappings_list_type &mappings);
+	int order_tracks_by_duration(track_mappings_list_type &mappings, bool numbered);
 	int order_tracks_by_number(track_mappings_list_type &mappings);
 	int order_tracks_by_assumption(track_mappings_list_type &mappings);
 
@@ -104,7 +104,7 @@ private:
     discogger_mapping::owned_snapshot<tag_mapping_entry> m_mapping_snapshot;
 
 	service_ptr_t<titleformat_object> m_track_script;
-	const static std::vector<int(TagWriter::*)(track_mappings_list_type &)> m_matching_functions;
+
 
 	std::atomic<bool> atm_tag_results_ready = false;
 };

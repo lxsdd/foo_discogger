@@ -90,11 +90,6 @@ void TagWriter::ResetMask() {
 	tag_results_mask_mode = PreView::Undef;
 }
 
-const std::vector<int(TagWriter::*)(track_mappings_list_type &)> TagWriter::m_matching_functions = {
-	&TagWriter::order_tracks_by_duration,
-	&TagWriter::order_tracks_by_number,
-	&TagWriter::order_tracks_by_assumption
-};
 
 void TagWriter::match_tracks() {
     // Publish one fully checked candidate. A late disc-hint conflict must
@@ -261,42 +256,17 @@ int TagWriter::route_discogs_track_order(track_mappings_list_type &mappings) {
 		temp[i].file_index = i;		
 	}
 
-	int status;
-	bool initialized = false;
-	bool assumed = false;
-
-	for (size_t i = 0; i < m_matching_functions.size(); i++) {
-		status = (this->*m_matching_functions[i])(temp);
-		if (status == MATCH_FAIL) {
-			return MATCH_FAIL;
-		}
-		else if (status == MATCH_SUCCESS || status == MATCH_ASSUME) {
-			if (!initialized) {
-				for (size_t j = 0; j < ctracks; j++) {
-					mappings[j].discogs_disc = temp[j].discogs_disc;
-					mappings[j].discogs_track = temp[j].discogs_track;
-					mappings[j].enabled = temp[j].enabled;
-				}
-				initialized = true;
-				assumed = status == MATCH_ASSUME;
-			}
-			else {
-				for (size_t j = 0; j < ctracks; j++) {
-					if (mappings[j] != temp[j]) {
-						return MATCH_FAIL;
-					}
-				}
-				assumed = false;
-			}
-		}
-	}
-	if (assumed) {
-		return MATCH_ASSUME;
-	}
-	else if (initialized) {
-		return MATCH_SUCCESS;
-	}
-	return MATCH_FAIL;
+    // Only a complete, unique numbering result may resolve duration ties.
+    // Malformed, partial or contradictory numbers remain a hard veto.
+    const int numbered = order_tracks_by_number(temp);
+    if (numbered == MATCH_FAIL) return MATCH_FAIL;
+    const int duration = order_tracks_by_duration(temp, numbered == MATCH_SUCCESS);
+    if (duration == MATCH_FAIL) return MATCH_FAIL;
+    if (numbered == MATCH_SUCCESS || duration == MATCH_SUCCESS) {
+        mappings = std::move(temp);
+        return MATCH_SUCCESS;
+    }
+    return order_tracks_by_assumption(temp) == MATCH_ASSUME ? MATCH_ASSUME : MATCH_FAIL;
 }
 
 size_t cost(size_t **m, size_t n) {
@@ -315,7 +285,7 @@ void copy(size_t **s, size_t **d, size_t n) {
 	}
 }
 
-int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings) {
+int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool numbered) {
     if (!CONF.match_tracks_using_duration || !release) return MATCH_NA;
     const size_t citems = m_finfo_manager->items.get_count();
     const size_t ctracks = release->get_total_track_count();
@@ -360,7 +330,22 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings) {
                 return MATCH_FAIL;
             deltas.push_back(difference);
         }
-        const size_t selected = discogger_matching::unique_nearest_unclaimed(deltas, claimed);
+        size_t selected = static_cast<size_t>(-1);
+        if (numbered) {
+            const auto& mapping = mappings[i];
+            if (!mapping.enabled || mapping.file_index != i ||
+                !valid_enabled_track_mapping(release, mapping, citems)) return MATCH_FAIL;
+            for (size_t j = 0; j < positions.size(); ++j) {
+                if (positions[j].first == static_cast<size_t>(mapping.discogs_disc) &&
+                    positions[j].second == static_cast<size_t>(mapping.discogs_track)) {
+                    selected = j;
+                    break;
+                }
+            }
+            selected = discogger_matching::numbered_nearest(deltas, claimed, selected);
+        } else {
+            selected = discogger_matching::unique_nearest_unclaimed(deltas, claimed);
+        }
         if (selected == static_cast<size_t>(-1) || selected >= positions.size()) return MATCH_FAIL;
         // An album-wide tolerance must not hide a single conflicting mix.
         // Partial missing or zero-length evidence cannot approve a track.
