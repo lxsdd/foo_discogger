@@ -98,11 +98,11 @@ class NativeMappingDialog:
                     for h,t in windows), 'unexpected native mapping modal: ' + repr([t for _,t in windows]))
         return matches[0] if matches else None
 
-    def control(self, parent, cid, kind):
+    def control(self, parent, cid, kind, *, enabled=True):
         require(self.owned(parent), 'foreign control parent')
         h = self.u.GetDlgItem(parent, cid)
         require(self.owned(h) and self.cls(h).casefold() == kind.casefold(), 'missing or wrong native control: ' + str(cid))
-        require(self.u.IsWindowVisible(h) and self.u.IsWindowEnabled(h), 'unavailable native control: ' + str(cid))
+        require(self.u.IsWindowVisible(h) and (enabled is None or bool(self.u.IsWindowEnabled(h)) == enabled), 'unavailable or wrong native control state: ' + str(cid))
         return h
 
     def click(self, h):
@@ -156,14 +156,40 @@ class NativeMappingDialog:
         self.wait(lambda: not self.u.IsWindow(dialog), 'mapping dialog closed')
         require(not self.find(('Tag Mapping','Tag Mapping (PWT)')), 'mapping dialog reopened unexpectedly')
 
-    def append_and_apply(self, path):
-        require(path.is_file() and path.resolve(strict=True) == path, 'missing append fixture')
-        dialog = self.open()
+    def ready_dialog(self, dialog, label):
+        # Picker destruction is not completion of the import/export handler.
+        # A responsive original dialog with no unexpected owned modal is
+        # required before reading Apply state or consuming the exported file.
+        def ready():
+            require(self.find(('Tag Mapping','Tag Mapping (PWT)')) == dialog,
+                    label + ': mapping dialog identity changed')
+            return self.package.responsive(dialog)
+        self.wait(ready, label + ': dialog ready')
+        require(self.find(('Tag Mapping','Tag Mapping (PWT)')) == dialog,
+                label + ': unexpected dialog after readiness')
+
+    def import_append(self, dialog, path, *, changed):
+        require(path.parent == self.root and path.is_file() and not path.is_symlink() and
+                path.resolve(strict=True) == path, 'missing or unsafe append fixture')
         picker = self.menu(dialog, 'Append from ...', 'Append from file...')
         self.choose(picker, path)
-        require(self.find(('Tag Mapping','Tag Mapping (PWT)')) == dialog, 'append dialog identity changed')
-        self.control(dialog, 1053, 'Button') # Apply must be enabled after append.
+        self.ready_dialog(dialog, 'append')
+        self.control(dialog, 1053, 'Button', enabled=changed)
+
+    def append_and_apply(self, path):
+        dialog = self.open()
+        self.import_append(dialog, path, changed=True)
         self.close(dialog, apply=True)
+
+    def append_and_cancel(self, path, name, *, changed):
+        dialog = self.open()
+        self.import_append(dialog, path, changed=changed)
+        observed = self.export_dialog(dialog, name)
+        # Exporting a pending list is read-only with respect to the profile.
+        # It must not clear Apply or implicitly persist the pending import.
+        self.control(dialog, 1053, 'Button', enabled=changed)
+        self.close(dialog)
+        return observed
 
     def await_fresh_export(self, dialog, path, *, allow_empty=False):
         def ready():
@@ -202,15 +228,19 @@ class NativeMappingDialog:
         return self._export(name, allow_empty=True)
 
     def _export(self, name, *, allow_empty):
+        dialog = self.open()
+        observed = self.export_dialog(dialog, name, allow_empty=allow_empty)
+        self.close(dialog)
+        return observed
+
+    def export_dialog(self, dialog, name, *, allow_empty=False):
         require(Path(name).name == name and name.endswith('.tm'), 'invalid export name')
         path = self.root / name
         require(not path.exists() and not path.is_symlink(), 'stale mapping export')
-        dialog = self.open()
         picker = self.menu(dialog, 'Export...', 'Save to file...')
         self.choose(picker, path)
         self.await_fresh_export(dialog, path, allow_empty=allow_empty)
-        require(self.find(('Tag Mapping','Tag Mapping (PWT)')) == dialog, 'export dialog identity changed')
-        self.close(dialog)
+        self.ready_dialog(dialog, 'export')
         raw = read_export(path, self.root)
         require(allow_empty or bool(raw), 'empty mod JSON export')
         return raw

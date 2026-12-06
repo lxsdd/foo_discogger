@@ -3742,13 +3742,21 @@ assert "legacy_json_supported=legacy_json_supported(runner, arch)" in upgrade_ho
 assert "mode=ro&immutable=1" in mapping_profile
 assert "self.package.no_host()" in mapping_profile
 assert "snapshot=self.profile_reader(exe.parent)" in mapping_profile
-assert "read_export(path,self.root)==observed[0]" in mapping_profile
+mapping_evidence = (root / "scripts/mapping_upgrade_evidence.py").read_text(encoding="utf-8")
+assert "self.files.record(export_name,action(dialog),allow_empty=predecessor and not self.legacy_json_supported)" in mapping_profile
+assert "self.files.check_all()" in mapping_profile
+assert "self.profile_reader(self.profile_host)==self.last_snapshot" in mapping_profile
+assert "dialog.append_and_cancel(path,name,changed=changed)" in mapping_profile
+assert "self.probes_complete and len(self.files.records)==12" in mapping_profile
+assert "name in LEGACY_PROBES" in mapping_evidence
+assert "read_snapshot(self.root / name, self.root, allow_empty=allow_empty)" in mapping_evidence
+assert "self.control(dialog, 1053, 'Button', enabled=changed)" in mapping_host_adapter
 assert "require(not self.legacy_json_supported,'unexpected empty predecessor JSON export')" in mapping_profile
 assert "dialog.append_and_apply(self.fixture)" in mapping_profile
 assert "return dialog.export_fresh(stage+'.tm')" in mapping_profile
 assert "verify_rows(stage,self.expected,snapshot.rows)" in mapping_profile
-assert "five_clean_starts four_stages persisted_rows two_required_mod_json_exports" in upgrade_host
-assert "suite.countTestCases() >= 94" in upgrade_host
+assert "five_clean_starts four_stages persisted_rows six_required_mod_json_exports" in upgrade_host
+assert "suite.countTestCases() >= 133" in upgrade_host
 assert 'unknown' in startup_guard and 'elif errors:' in startup_guard
 print("PASS: separately built pinned predecessor and actual mod archive upgrade gate wired; no public artifacts.")
 

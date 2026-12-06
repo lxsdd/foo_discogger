@@ -114,3 +114,20 @@ the capability check, and a synthetic host boundary including rollback/refusal
 mutations. The exact native config-store schema, actual legacy import, and
 both original-host runs require new CI evidence. No release or private
 acceptance is claimed.
+
+## Pending no-op/cancel and evidence-integrity qualification
+
+The five-start migration gate additionally imports duplicate custom rows via
+the mod JSON path (unchanged Apply state), then a distinct pending mapping
+(enabled Apply), exports each pending list, cancels and reopens it. All four
+additional exports must equal the independent expected list or its explicit
+pending extension, as appropriate. The final clean mod restart must retain
+only the applied predecessor rows. Three separate fixtures and nine export
+receipts are bound to their actual file identity and SHA-256 through every
+verified shutdown. Only the three dependency-bound predecessor export probes
+may be empty; the six mod JSON exports and all fixtures must be nonempty.
+The previously observed SDK mapping path, rows and digest must remain equal
+between clean starts. This verifies mapping state, not identity of the entire
+SDK config database. The native gate still requires both exact binaries on
+Win32 and x64. No extra production write authority, release or OAuth evidence
+is implied.

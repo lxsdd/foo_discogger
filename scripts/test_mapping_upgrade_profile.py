@@ -1,5 +1,6 @@
 """Independent fixtures for SDK serialization and read-only database evidence."""
 from dataclasses import replace
+from contextlib import closing
 from pathlib import Path
 import hashlib
 import os
@@ -100,8 +101,9 @@ class StoreTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'unsafe'):read_profile_snapshot(self.host)
     def test_schema_refused_without_other_data(self):
         self.path.parent.mkdir()
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db:
             db.execute('CREATE TABLE configBlobs (unexpected TEXT)')
+            db.commit()
         with self.assertRaisesRegex(RuntimeError,'unexpected SDK'):read_profile_snapshot(self.host)
     def test_bad_blob_refused(self):
         create_store(self.path,b'broken bytes')

@@ -19,9 +19,12 @@ import stat
 import struct
 import uuid
 from mapping_upgrade_oracle import (CUSTOM, GUID, MAX_BYTES, MAX_NAME, MAX_ROWS,
-    MAX_SCRIPT, STAGES, decode, read_export, require, validate_text)
+    MAX_SCRIPT, STAGES, Row, decode, encode, read_export, require, validate_text)
+from mapping_upgrade_evidence import EvidenceFiles
 
 KEY = 'cfg_var.F932A0A3-554C-4F4C-B908-7A3758ED2620'
+CANCELLED = (Row('2e7fb390-2a85-4664-89bb-75d69a976c9e', 'QA_UPGRADE_CANCEL_Ω',
+                 '%RELEASE_TITLE% / cancelled', ('1','0','0','0','0','0')), )
 MAX_CONFIG_BYTES = 64 * 1024 * 1024
 JANSSON_FD_SOURCE = {'dump.c':'c0fb06e785f1794d93db7d28ba9f02b85270df31',
                      'load.c':'8ae7abd12854588e8c897547eb55a0ff28b24e9a'}
@@ -186,25 +189,65 @@ class PersistedMappingHost:
         self.count=0;self.failed=False;self.inspected=False
         self.profile_path=None;self.expected=None;self.mod_export=None
         self.fixture=None;self.fixture_bytes=None
+        self.files=EvidenceFiles(self.root)
+        self.last_snapshot=None
+        self.profile_host=None
+        self.probes_complete=False
 
     def run(self, exe, folders, databases, dll_hash, export_name, action):
-        path=self.root/export_name
-        require(not os.path.lexists(path), 'stale native mapping export')
+        self.package.no_host()
+        self.files.check_all()
+        require(self.profile_host is None or self.profile_host==exe.parent,'SDK host root changed')
+        self.profile_host=exe.parent
+        if self.last_snapshot is not None:
+            require(self.profile_reader(self.profile_host)==self.last_snapshot,'SDK mapping profile changed between clean starts')
+        self.files.fresh(export_name)
+        predecessor=dll_hash==self.hashes[0]
         self.inspected=False
         observed=[]
         def inspect(proc):
             require(not self.failed and not self.inspected,'repeated mapping inspection callback')
             dialog=self.dialog_factory(self.package,self.root,exe,proc)
-            observed.append(action(dialog))
+            observed.append(self.files.record(export_name,action(dialog),allow_empty=predecessor and not self.legacy_json_supported))
+            if self.count==2:
+                self.probe_mod_dialog(dialog,observed[0])
             self.inspected=True
         result=self.package.start_and_check(exe,folders,databases,dll_hash,inspect=inspect)
         require(self.inspected and len(observed)==1,'missing mapping inspection callback')
         self.package.no_host()
-        require(read_export(path,self.root)==observed[0], 'native mapping export changed across shutdown')
+        try:
+            self.files.check_all()
+        except RuntimeError as exc:
+            raise RuntimeError('native mapping evidence changed across shutdown: '+str(exc)) from exc
         snapshot=self.profile_reader(exe.parent)
         require(self.profile_path is None or snapshot.path==self.profile_path,'SDK mapping profile relocated')
         self.profile_path=snapshot.path
+        self.last_snapshot=snapshot
         return result,snapshot,observed[0]
+
+    def probe_mod_dialog(self, dialog, raw):
+        expected=decode(raw)
+        verify_rows('mod_first_start', self.expected, stored(expected))
+        require(not any(a.guid==b.guid or a.name.casefold()==b.name.casefold()
+                        for a in expected for b in CANCELLED), 'cancel fixture already present')
+        require(len(expected)<MAX_ROWS,'cancel fixture exceeds row bound')
+        # The predecessor fixture is a binary legacy stream. Exercise the
+        # mod JSON import path using separate, fresh JSON inputs instead.
+        duplicate=self.files.create('duplicate-input.tm',encode(CUSTOM))
+        cancel=self.files.create('cancel-input.tm',encode(CANCELLED))
+        for path, prefix, changed, pending in ((duplicate,'duplicate',False,expected),
+                                                (cancel,'cancel',True,expected+CANCELLED)):
+            self.files.check_all()
+            name=prefix+'-pending.tm'
+            self.files.fresh(name)
+            observed=self.files.record(name,dialog.append_and_cancel(path,name,changed=changed))
+            require(decode(observed)==pending,prefix+': pending mapping differs')
+            self.files.check_all()
+            name=prefix+'-reopened.tm'
+            self.files.fresh(name)
+            reopened=self.files.record(name,dialog.export_fresh(name))
+            require(decode(reopened)==expected,prefix+': reopened mapping differs')
+        self.probes_complete=True
 
     def check_export(self, stage, raw, expected, *, predecessor=False):
         require(isinstance(raw,bytes),'invalid native mapping export receipt')
@@ -237,8 +280,8 @@ class PersistedMappingHost:
                 require(len(base.rows)+len(custom)<=MAX_ROWS and not ({r.guid for r in base.rows}&{r.guid for r in custom})
                         and not ({r.name.casefold() for r in base.rows}&{r.name.casefold() for r in custom}), 'legacy fixture collides with real baseline')
                 self.expected=base.rows+custom
-                self.fixture=self.root/'append-input.tm';self.fixture_bytes=legacy_fixture()
-                with self.fixture.open('xb') as f:f.write(self.fixture_bytes)
+                self.fixture_bytes=legacy_fixture()
+                self.fixture=self.files.create('append-input.tm',self.fixture_bytes)
                 print('DISCOGGER_MAPPING_BASELINE_PROFILE=PASS rows='+str(len(base.rows)),flush=True)
             stage=STAGES[self.count]
             def action(dialog):
@@ -246,6 +289,7 @@ class PersistedMappingHost:
                 if self.count<2:return dialog.export_legacy_probe(stage+'.tm')
                 return dialog.export_fresh(stage+'.tm')
             require(self.fixture is not None and read_export(self.fixture,self.root)==self.fixture_bytes,'legacy import fixture changed')
+            self.files.check_all()
             result,snapshot,raw=self.run(exe,folders,databases,expected_dll,stage+'.tm',action)
             if self.count==0:require(result==baseline_result,'Discogger baseline database relocated')
             verify_rows(stage,self.expected,snapshot.rows)
@@ -260,4 +304,13 @@ class PersistedMappingHost:
     def complete(self):
         require(not self.failed and self.count==len(STAGES) and self.expected is not None and self.mod_export is not None,
                 'native persisted mapping sequence incomplete')
+        require(self.probes_complete and len(self.files.records)==12,'incomplete no-op/cancel evidence')
+        try:
+            self.package.no_host()
+            self.files.check_all()
+            require(self.profile_reader(self.profile_host)==self.last_snapshot,'final SDK mapping profile changed')
+        except BaseException:
+            self.failed=True;raise
+        print('DISCOGGER_MAPPING_EVIDENCE_FILES=PASS count=12',flush=True)
+        print('DISCOGGER_MAPPING_DIALOG_NOOP_CANCEL=PASS',flush=True)
         return True
