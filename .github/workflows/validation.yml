@@ -17,6 +17,8 @@ on:
       - fix/discogger-autonomous-successor-20261101
       # Isolated owner-approved CHAT #26: free source-only CI, no protected secrets.
       - chat/discogger-release-parser-20261103
+      # Parallel owner-approved CHAT #27: same free source-only CI, no protected secrets.
+      - chat/discogger-product-development
   pull_request:
     branches:
       - master
