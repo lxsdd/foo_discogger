@@ -11,58 +11,19 @@ import subprocess
 import stat
 import time
 import wave
-from mapping_upgrade_oracle import STAGES, UpgradeEvidence, read_export, require
+from mapping_upgrade_oracle import read_export, require
+from mapping_upgrade_profile import PersistedMappingHost, read_native_profile
 from mapping_upgrade_popup import NativeMappingPopup, select_popup
 from mapping_upgrade_picker import NativeFilePicker, submit_path
 
 
-class MappingUpgradeHost:
-    def __init__(self, package, root, old_hash, new_hash, *, dialog_factory=None):
-        self.package = package
-        self.root = Path(root).resolve(strict=True)
-        self.hashes = (old_hash, old_hash, new_hash, new_hash)
-        self.evidence = None
-        self.count = 0
-        self.failed = False
-        self.inspected = False
-        self.dialog_factory = dialog_factory or NativeMappingDialog
-
-    def inspect(self, exe, proc, dll_hash):
-        require(not self.failed and not self.inspected and self.count < len(STAGES) and dll_hash == self.hashes[self.count], 'unexpected native mapping host stage/hash')
-        stage = STAGES[self.count]
-        dialog = self.dialog_factory(self.package, self.root, exe, proc)
-        if self.count == 0:
-            baseline = dialog.export_fresh('baseline.tm')
-            self.evidence = UpgradeEvidence(baseline, self.hashes[0], self.hashes[2])
-            fixture = self.root / 'append-input.tm'
-            with fixture.open('xb') as f:
-                f.write(self.evidence.fixture_bytes())
-            dialog.append_and_apply(fixture)
-        observed = dialog.export_fresh(stage + '.tm')
-        self.evidence.observe(stage, dll_hash, observed)
-        self.inspected = True
-
-    def __call__(self, exe, folders, databases, expected_dll):
-        # Reuse the same source/package/profile identity and shutdown boundary
-        # as host-discogger-package.py, with a new in-process callback.
-        if self.failed or self.count >= len(STAGES) or expected_dll != self.hashes[self.count]:
-            self.failed = True
-            require(False, 'unexpected native mapping host stage/hash')
-        self.inspected = False
-        try:
-            result = self.package.start_and_check(exe, folders, databases, expected_dll,
-                inspect=lambda proc: self.inspect(exe, proc, expected_dll))
-            require(self.inspected, 'missing mapping inspection callback')
-        except BaseException:
-            self.failed = True
-            raise
-        print('DISCOGGER_MAPPING_UPGRADE_STAGE=' + STAGES[self.count] + ' PASS', flush=True)
-        self.count += 1
-        return result
-
-    def complete(self):
-        require(not self.failed and self.evidence is not None and self.count == len(STAGES), 'native mapping sequence incomplete')
-        return self.evidence.complete()
+class MappingUpgradeHost(PersistedMappingHost):
+    def __init__(self, package, root, old_hash, new_hash, *, legacy_json_supported,
+                 dialog_factory=None, profile_reader=None):
+        super().__init__(package, root, old_hash, new_hash,
+                         dialog_factory=dialog_factory or NativeMappingDialog,
+                         profile_reader=profile_reader or read_native_profile,
+                         legacy_json_supported=legacy_json_supported)
 
 
 class NativeMappingDialog:
@@ -204,7 +165,7 @@ class NativeMappingDialog:
         self.control(dialog, 1053, 'Button') # Apply must be enabled after append.
         self.close(dialog, apply=True)
 
-    def await_fresh_export(self, dialog, path):
+    def await_fresh_export(self, dialog, path, *, allow_empty=False):
         def ready():
             require(self.find(('Tag Mapping','Tag Mapping (PWT)')) == dialog, 'export dialog identity changed')
             if not self.package.responsive(dialog):
@@ -215,7 +176,7 @@ class NativeMappingDialog:
                 return False
             require(stat.S_ISREG(info.st_mode) and not path.is_symlink() and path.resolve(strict=True) == path,
                     'unsafe native mapping export')
-            return info.st_size > 0
+            return allow_empty or info.st_size > 0
         try:
             self.wait(ready, 'fresh export')
         except RuntimeError:
@@ -233,13 +194,23 @@ class NativeMappingDialog:
             raise
 
     def export_fresh(self, name):
+        return self._export(name, allow_empty=False)
+
+    def export_legacy_probe(self, name):
+        # Only the dependency-bound predecessor oracle may classify a
+        # genuinely empty native export. It is not a successful JSON export.
+        return self._export(name, allow_empty=True)
+
+    def _export(self, name, *, allow_empty):
         require(Path(name).name == name and name.endswith('.tm'), 'invalid export name')
         path = self.root / name
         require(not path.exists() and not path.is_symlink(), 'stale mapping export')
         dialog = self.open()
         picker = self.menu(dialog, 'Export...', 'Save to file...')
         self.choose(picker, path)
-        self.await_fresh_export(dialog, path)
+        self.await_fresh_export(dialog, path, allow_empty=allow_empty)
         require(self.find(('Tag Mapping','Tag Mapping (PWT)')) == dialog, 'export dialog identity changed')
         self.close(dialog)
-        return read_export(path, self.root)
+        raw = read_export(path, self.root)
+        require(allow_empty or bool(raw), 'empty mod JSON export')
+        return raw

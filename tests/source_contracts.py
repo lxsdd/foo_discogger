@@ -3736,7 +3736,19 @@ assert "f.ancestor_ids == target.ancestor_ids" in mapping_picker
 assert "f.ancestor_ids[0] == 0x47c" in mapping_picker
 assert "self.initial_fields() if self.last_target is None else self.fields()" in mapping_picker
 assert "DISCOGGER_PICKER_FIELDS" in mapping_picker
-assert "suite.countTestCases() >= 70" in upgrade_host
+mapping_profile = (root / "scripts/mapping_upgrade_profile.py").read_text(encoding="utf-8")
+assert "class MappingUpgradeHost(PersistedMappingHost)" in mapping_host_adapter
+assert "legacy_json_supported=legacy_json_supported(runner, arch)" in upgrade_host
+assert "mode=ro&immutable=1" in mapping_profile
+assert "self.package.no_host()" in mapping_profile
+assert "snapshot=self.profile_reader(exe.parent)" in mapping_profile
+assert "read_export(path,self.root)==observed[0]" in mapping_profile
+assert "require(not self.legacy_json_supported,'unexpected empty predecessor JSON export')" in mapping_profile
+assert "dialog.append_and_apply(self.fixture)" in mapping_profile
+assert "return dialog.export_fresh(stage+'.tm')" in mapping_profile
+assert "verify_rows(stage,self.expected,snapshot.rows)" in mapping_profile
+assert "five_clean_starts four_stages persisted_rows two_required_mod_json_exports" in upgrade_host
+assert "suite.countTestCases() >= 94" in upgrade_host
 assert 'unknown' in startup_guard and 'elif errors:' in startup_guard
 print("PASS: separately built pinned predecessor and actual mod archive upgrade gate wired; no public artifacts.")
 

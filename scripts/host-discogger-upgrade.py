@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 from mapping_upgrade_host import MappingUpgradeHost
+from mapping_upgrade_profile import legacy_json_supported
 
 spec = importlib.util.spec_from_file_location('package_host', Path(__file__).with_name('host-discogger-package.py'))
 package_host = importlib.util.module_from_spec(spec)
@@ -193,17 +194,18 @@ def main(arch, package, archive_hash, dll_hash, db_hash):
             db.parent.mkdir(parents=True, exist_ok=True)
         mapping_root = root / "mapping-evidence"
         mapping_root.mkdir()
-        mapping_host = MappingUpgradeHost(package_host, mapping_root, digest(old[MEMBERS[0]]), digest(new[MEMBERS[0]]))
+        mapping_host = MappingUpgradeHost(package_host, mapping_root, digest(old[MEMBERS[0]]), digest(new[MEMBERS[0]]),
+                                          legacy_json_supported=legacy_json_supported(runner, arch))
         exercise_upgrade(exe, folders, databases, old, new, start=mapping_host, seed_mirrors=seed_mirrors)
         require(mapping_host.complete(), "incomplete two-binary mapping qualification")
-    print(f'DISCOGGER_TWO_BINARY_MAPPING_UPGRADE_{arch}=PASS four_fresh_exports exact_dlls restart_preservation', flush=True)
+    print(f'DISCOGGER_TWO_BINARY_MAPPING_UPGRADE_{arch}=PASS five_clean_starts four_stages persisted_rows two_required_mod_json_exports exact_dlls restart_preservation', flush=True)
     print(f'DISCOGGER_TWO_BINARY_DATABASE_UPGRADE_{arch}=PASS predecessor={BASE_SHA} mod={os.environ["GITHUB_SHA"]} credits_and_history_preserved')
 
 
 def selftest():
     import unittest
     suite = unittest.defaultTestLoader.discover(str(Path(__file__).parent), pattern="test_mapping_upgrade_*.py")
-    require(suite.countTestCases() >= 70, "missing mapping upgrade regressions")
+    require(suite.countTestCases() >= 94, "missing mapping upgrade regressions")
     require(unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful(), "mapping upgrade regressions failed")
     def image(arch, marker=b''):
         data = bytearray(512)

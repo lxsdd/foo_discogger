@@ -77,3 +77,40 @@ atomicity or a general transaction over multiple files. Native disposable
 fixtures check creation, import roundtrip, cancellation, invalid/empty input,
 changed target, locked target, successful replacement and staging cleanup.
 No protected profile, media library, or actual owner backup is touched.
+
+## Cross-binary mapping qualification: pinned predecessor FD limitation
+
+Run 47581679160 on e08ae726 passed both real Windows common-dialog API receipts.
+The original Win32 predecessor then created the requested baseline.tm with
+zero bytes. The pinned Jansson 2.14 source (684e18c927e89615c2d501737e90018f4930d6c5)
+guards its file-descriptor reader and writer with HAVE_UNISTD_H; the Windows
+configure logs report that header absent for both architectures. This is not
+evidence of a successful predecessor JSON export.
+
+The revised runner-only mapping gate does not patch the predecessor, its
+dependency, or the host's config.sqlite. It checks the exact staged FD source
+blobs and generated configuration per architecture. It first starts and cleanly
+stops the unchanged predecessor to obtain an independent SDK mapping baseline.
+The existing original Append from file dialog imports a disposable legacy binary
+fixture using the SDK row stream (without the config-list count). The next
+four starts cover applied predecessor, predecessor restart, mod first start,
+and mod restart. After each verified clean shutdown, the same mapping GUID is
+read from the portable SDK config store in immutable read-only SQLite mode.
+Ordered GUIDs, names, UTF-8 scripts and all five serialized booleans must match
+the independent expected baseline plus the four custom rows.
+
+Both mod starts still require a nonempty actual GUI JSON export, identical
+across restart and consistent with the stored rows. If predecessor JSON is
+available it is also checked; a truly empty file may only be classified as
+UNAVAILABLE_EMPTY when the pinned dependency configuration proves no FD
+support. Missing, invalid, stale or changed exports are rejected. The derived
+multivalue field is not in the SDK serialized row; the mod exports check it
+across restart, but an unavailable predecessor JSON export is not proof of
+its old GUI value. The existing credit/history database upgrade gates, exact
+loaded DLL checks, original-host isolation, and no-upload policy remain.
+
+Portable tests exercise the SDK stream parser, real disposable SQLite stores,
+the capability check, and a synthetic host boundary including rollback/refusal
+mutations. The exact native config-store schema, actual legacy import, and
+both original-host runs require new CI evidence. No release or private
+acceptance is claimed.

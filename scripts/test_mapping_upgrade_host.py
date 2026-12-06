@@ -1,96 +1,160 @@
-"""Synthetic host orchestration regressions; no native UI claim."""
+"""Actual persisted mapping sequence with synthetic host boundary and real SQLite."""
 from dataclasses import replace
 from pathlib import Path
 import tempfile
 import unittest
-from mapping_upgrade_host import MappingUpgradeHost
-from mapping_upgrade_oracle import CUSTOM, EvidenceError, STAGES, decode, encode
+from mapping_upgrade_profile import PersistedMappingHost, decode_profile_blob, read_profile_snapshot, stored
+from mapping_upgrade_oracle import CUSTOM, Row, STAGES, encode
 from test_mapping_upgrade_oracle import BASE, OLD, NEW
+from test_mapping_upgrade_profile import blob, create_store
 
 
 class FakePackage:
-    def __init__(self):
-        self.rows = BASE
-        self.events = []
-        self.fault = None
-        self.stage = 0
-
-    def start_and_check(self, exe, folders, databases, expected_dll, *, inspect):
-        self.events.append(('verified-start', expected_dll))
-        self.stage += 1
-        if self.fault == ('reset', self.stage): self.rows = BASE
-        if self.fault == ('drop', self.stage): self.rows = self.rows[:-1]
-        if self.fault == ('reorder', self.stage): self.rows = self.rows[::-1]
-        if self.fault == ('script', self.stage): self.rows = self.rows[:-1] + (replace(self.rows[-1],script='wrong'),)
-        if self.fault == ('missing-callback', self.stage): return 'original-profile'
-        inspect(object())
-        if self.fault == ('double-callback', self.stage): inspect(object())
-        if self.fault == ('shutdown', self.stage): raise RuntimeError('shutdown failed')
-        self.events.append(('verified-exit', expected_dll))
-        return 'original-profile'
+    def __init__(self,host):
+        self.host=host;self.rows=BASE;self.events=[];self.stage=0;self.live=False;self.fault=None
+        self.db=host/'profile'/'config.sqlite'
+    def no_host(self):
+        if self.live:raise RuntimeError('host still running')
+    def start_and_check(self,exe,folders,databases,expected_dll,*,inspect):
+        self.no_host();self.stage+=1;self.live=True
+        self.events.append(('verified-start',expected_dll))
+        try:
+            if self.fault==('missing-callback',self.stage):pass
+            else:
+                inspect(object())
+                if self.fault==('double-callback',self.stage):inspect(object())
+            if self.fault==('shutdown',self.stage):raise RuntimeError('shutdown failed')
+            if self.fault==('reset',self.stage):self.rows=BASE
+            if self.fault==('drop',self.stage):self.rows=self.rows[:-1]
+            if self.fault==('reorder',self.stage):self.rows=self.rows[::-1]
+            if self.fault==('script',self.stage):self.rows=self.rows[:-1]+(replace(self.rows[-1],script='wrong'),)
+            if self.fault==('flag',self.stage):self.rows=self.rows[:-1]+(replace(self.rows[-1],flags=('0',*self.rows[-1].flags[1:])),)
+            if self.fault==('tamper-export',self.stage):
+                # Mutate only this stage's actual exported receipt.
+                name='baseline.tm' if self.stage==1 else STAGES[self.stage-2]+'.tm'
+                (self.host.parent/'mapping-evidence'/name).write_bytes(b'tampered')
+            if self.fault==('relocate',self.stage):
+                self.db.unlink();self.db=self.host/'config.sqlite'
+            create_store(self.db,blob(self.rows))
+        finally:self.live=False
+        self.events.append(('verified-exit',expected_dll))
+        return self.host/'discogger-profile.db'
+    def snapshot(self,host):
+        self.no_host();self.events.append(('read-only-profile',self.stage))
+        return read_profile_snapshot(host)
 
 
 class FakeDialog:
-    def __init__(self, package, root, exe, proc): self.p, self.root = package, root
-    def export_fresh(self, name):
-        self.p.events.append(('export', name))
-        path = self.root / name
-        with path.open('xb') as f: f.write(encode(self.p.rows))
-        return path.read_bytes()
-    def append_and_apply(self, path):
-        self.p.events.append(('append', path.name))
-        if self.p.fault != ('append-noop', 1): self.p.rows += decode(path.read_bytes())
+    def __init__(self,package,root,exe,proc):self.p,self.root=package,root
+    def export_legacy_probe(self,name):
+        self.p.events.append(('legacy-export-probe',name))
+        raw=encode(self.p.rows) if self.p.fault==('old-export-valid',self.p.stage) else b''
+        if self.p.fault==('old-export-corrupt',self.p.stage):raw=b'bad'
+        with (self.root/name).open('xb') as f:f.write(raw)
+        return raw
+    def export_fresh(self,name):
+        self.p.events.append(('mod-export',name))
+        rows=self.p.rows
+        if self.p.fault==('bad-mod-export',self.p.stage):rows=rows[:-1]
+        if self.p.fault==('multivalue',self.p.stage):rows=rows[:-1]+(replace(rows[-1],flags=(*rows[-1].flags[:5],'1')),)
+        if self.p.fault==('derived-change',self.p.stage):rows=(replace(rows[0],flags=(*rows[0].flags[:5],'1')),)+rows[1:]
+        raw=b'' if self.p.fault==('empty-mod-export',self.p.stage) else encode(rows)
+        with (self.root/name).open('xb') as f:f.write(raw)
+        return raw
+    def append_and_apply(self,path):
+        self.p.events.append(('legacy-append',path.name))
+        rows=decode_profile_blob(len(CUSTOM).to_bytes(4,'little')+path.read_bytes())
+        if self.p.fault!=('append-noop',self.p.stage):self.p.rows+=tuple(Row(r.guid,r.name,r.script,(*r.flags,'0')) for r in rows)
+        if self.p.fault==('fixture-changed',self.p.stage):path.write_bytes(b'tampered')
 
 
 class HostTests(unittest.TestCase):
+    def make(self,root):
+        self.root=Path(root).resolve();host=self.root/'host';host.mkdir();self.exe=host/'foobar2000.exe';self.exe.touch()
+        self.evidence=self.root/'mapping-evidence';self.evidence.mkdir()
+        self.p=FakePackage(host)
+        self.host=PersistedMappingHost(self.p,self.evidence,OLD,NEW,dialog_factory=FakeDialog,profile_reader=self.p.snapshot,legacy_json_supported=False)
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.p = FakePackage()
-        self.host = MappingUpgradeHost(self.p,self.root,OLD,NEW,dialog_factory=FakeDialog)
-    def stage(self, i):
-        return self.host(None, (), (), (OLD,OLD,NEW,NEW)[i])
-    def test_exact_four_starts_and_one_append(self):
-        for i in range(4): self.assertEqual(self.stage(i),'original-profile')
+        temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup);self.make(temp.name)
+    def stage(self,i):return self.host(self.exe,(),(),(OLD,OLD,NEW,NEW)[i])
+    def complete(self):
+        for i in range(4):self.stage(i)
         self.assertTrue(self.host.complete())
+    def test_exact_five_starts_and_four_upgrade_stages(self):
+        self.complete()
         self.assertEqual(self.p.rows,BASE+CUSTOM)
-        self.assertEqual([x for x in self.p.events if x[0]=='append'],[('append','append-input.tm')])
-        self.assertEqual([x[1] for x in self.p.events if x[0]=='export'],['baseline.tm']+[s+'.tm' for s in STAGES])
-        self.assertEqual([x[1] for x in self.p.events if x[0]=='verified-exit'],[OLD,OLD,NEW,NEW])
-    def test_append_noop(self):
-        self.p.fault=('append-noop',1)
-        with self.assertRaises(EvidenceError): self.stage(0)
-        with self.assertRaises(EvidenceError): self.host.complete()
-    def test_loss_mutations_at_each_restart(self):
-        for stage in range(2,5):
-            for fault in ('reset','drop','reorder','script'):
-                with self.subTest(stage=stage,fault=fault), tempfile.TemporaryDirectory() as d:
-                    p=FakePackage(); p.fault=(fault,stage)
-                    host=MappingUpgradeHost(p,Path(d),OLD,NEW,dialog_factory=FakeDialog)
-                    for i in range(stage-1): host(None,(),(),(OLD,OLD,NEW,NEW)[i])
-                    with self.assertRaises(EvidenceError): host(None,(),(),(OLD,OLD,NEW,NEW)[stage-1])
-                    with self.assertRaises(EvidenceError): host.complete()
+        self.assertEqual([x[1] for x in self.p.events if x[0]=='verified-start'],[OLD,OLD,OLD,NEW,NEW])
+        self.assertEqual([x[1] for x in self.p.events if x[0]=='read-only-profile'],[1,2,3,4,5])
+        self.assertEqual([x for x in self.p.events if x[0]=='legacy-append'],[('legacy-append','append-input.tm')])
+        self.assertEqual([x[1] for x in self.p.events if x[0]=='legacy-export-probe'],['baseline.tm',STAGES[0]+'.tm',STAGES[1]+'.tm'])
+        self.assertEqual([x[1] for x in self.p.events if x[0]=='mod-export'],[s+'.tm' for s in STAGES[2:]])
+    def test_valid_predecessor_json_is_also_checked(self):
+        self.p.fault=('old-export-valid',1);self.complete()
+    def test_supported_predecessor_must_export(self):
+        self.host.legacy_json_supported=True
+        with self.assertRaisesRegex(RuntimeError,'unexpected empty'):self.stage(0)
+        with self.assertRaises(RuntimeError):self.host.complete()
+    def test_export_tampered_across_shutdown(self):
+        for stage in range(1,6):
+            with self.subTest(stage=stage),tempfile.TemporaryDirectory() as d:
+                self.make(d);self.p.fault=('tamper-export',stage);i=max(0,stage-2)
+                for j in range(i):self.stage(j)
+                with self.assertRaisesRegex(RuntimeError,'changed across shutdown'):self.stage(i)
+                self.assertNotIn(('read-only-profile',stage),self.p.events)
+    def test_nonempty_corrupt_predecessor_json_is_not_ignored(self):
+        self.p.fault=('old-export-corrupt',1)
+        with self.assertRaises(RuntimeError):self.stage(0)
+        with self.assertRaises(RuntimeError):self.host.complete()
+    def test_old_append_noop_detected(self):
+        self.p.fault=('append-noop',2)
+        with self.assertRaisesRegex(RuntimeError,'count changed'):self.stage(0)
+        with self.assertRaises(RuntimeError):self.host.complete()
+    def test_persisted_loss_each_stage(self):
+        for physical_stage in range(2,6):
+            for fault in ('reset','drop','reorder','script','flag'):
+                with self.subTest(stage=physical_stage,fault=fault),tempfile.TemporaryDirectory() as d:
+                    self.make(d);self.p.fault=(fault,physical_stage);i=physical_stage-2
+                    for j in range(i):self.stage(j)
+                    with self.assertRaises(RuntimeError):self.stage(i)
+                    with self.assertRaises(RuntimeError):self.host.complete()
+    def test_mod_gui_and_persisted_rows_both_required(self):
+        for stage in (4,5):
+            for fault in ('bad-mod-export','empty-mod-export','multivalue'):
+                with self.subTest(stage=stage,fault=fault),tempfile.TemporaryDirectory() as d:
+                    self.make(d);self.p.fault=(fault,stage)
+                    for i in range(stage-2):self.stage(i)
+                    with self.assertRaises(RuntimeError):self.stage(stage-2)
+                    with self.assertRaises(RuntimeError):self.host.complete()
+    def test_derived_flag_change_between_mod_exports_rejected(self):
+        self.p.fault=('derived-change',5)
+        for i in range(3):self.stage(i)
+        with self.assertRaisesRegex(RuntimeError,'changed on restart'):self.stage(3)
+    def test_callback_and_shutdown_fail_before_profile_read(self):
+        for stage in (1,2,3,4,5):
+            for fault in ('missing-callback','double-callback','shutdown'):
+                with self.subTest(stage=stage,fault=fault),tempfile.TemporaryDirectory() as d:
+                    self.make(d);self.p.fault=(fault,stage)
+                    i=max(0,stage-2)
+                    for j in range(i):self.stage(j)
+                    with self.assertRaises(RuntimeError):self.stage(i)
+                    self.assertNotIn(('read-only-profile',stage),self.p.events)
+                    with self.assertRaises(RuntimeError):self.host.complete()
+                    with self.assertRaises(RuntimeError):self.stage(i)
     def test_wrong_version_rejected(self):
-        with self.assertRaises(EvidenceError): self.host(None,(),(),NEW)
-        self.assertEqual(self.host.count,0)
-    def test_stale_fixture_and_export_are_not_reused(self):
-        (self.root/'append-input.tm').write_bytes(b'stale')
-        with self.assertRaises(FileExistsError): self.stage(0)
-        with self.assertRaises(EvidenceError): self.host.complete()
-    def test_callback_cardinality(self):
-        for fault in ('missing-callback','double-callback'):
-            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as d:
-                p=FakePackage(); p.fault=(fault,1)
-                host=MappingUpgradeHost(p,Path(d),OLD,NEW,dialog_factory=FakeDialog)
-                with self.assertRaises(EvidenceError): host(None,(),(),OLD)
-                with self.assertRaises(EvidenceError): host.complete()
-                with self.assertRaises(EvidenceError): host(None,(),(),OLD)
-    def test_shutdown_failure_prevents_completion(self):
-        self.p.fault=('shutdown',4)
-        for i in range(3): self.stage(i)
-        with self.assertRaisesRegex(RuntimeError,'shutdown failed'): self.stage(3)
-        with self.assertRaises(EvidenceError): self.host.complete()
-        with self.assertRaises(EvidenceError): self.stage(3)
+        with self.assertRaises(RuntimeError):self.host(self.exe,(),(),NEW)
+        self.assertEqual(self.p.events,[])
+    def test_profile_relocation_rejected(self):
+        self.p.fault=('relocate',3);self.stage(0)
+        with self.assertRaisesRegex(RuntimeError,'relocated'):self.stage(1)
+    def test_stale_fixture_or_tampered_fixture(self):
+        (self.evidence/'append-input.tm').write_bytes(b'stale')
+        with self.assertRaises(FileExistsError):self.stage(0)
+        with tempfile.TemporaryDirectory() as d:
+            self.make(d);self.p.fault=('fixture-changed',2)
+            with self.assertRaisesRegex(RuntimeError,'fixture changed'):self.stage(0)
+    def test_incomplete_sequence_never_passes(self):
+        for i in range(3):
+            self.stage(i)
+            with self.assertRaises(RuntimeError):self.host.complete()
 
-if __name__ == '__main__': unittest.main(verbosity=2)
+if __name__=='__main__':unittest.main()
