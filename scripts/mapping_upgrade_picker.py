@@ -1,7 +1,7 @@
 """Exact filename selection for the runner's classic and Shell common dialogs."""
 import ctypes as c
 from ctypes import wintypes as w
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 from mapping_upgrade_oracle import require
 from mapping_upgrade_picker_input import NativePickerInput, click_exact, type_exact
@@ -173,16 +173,56 @@ class NativeFilePicker:
             return fields if fields and fields[0].usable else None
         return self.d.wait(ready, 'initial native filename control', 5)
 
+    @staticmethod
+    def same_field_identity(first, current):
+        return current is not None and replace(current, usable=first.usable) == first
+
+    def pre_entry_ready(self, selected, button):
+        # The selected edit may become temporarily unavailable between
+        # inventory and revalidation. Only its readiness may vary.
+        current = self.field(selected.hwnd)
+        require(self.same_field_identity(selected, current), 'filename edit identity changed')
+        if selected.usable and current.usable:
+            return
+
+        def ready():
+            self.identity()
+            fields = self.fields()
+            require(len(fields) == 1, 'missing or ambiguous native filename edit')
+            require(self.same_field_identity(selected, fields[0]), 'filename edit identity changed')
+            require(self.d.control(self.picker, 1, 'Button') == button, 'file picker button changed')
+            self.identity()
+            current = self.field(selected.hwnd)
+            require(self.same_field_identity(selected, current), 'filename edit identity changed')
+            return fields[0].usable and current.usable
+
+        self.d.wait(ready, 'native filename snapshot readiness', 3)
+
     def snapshot(self):
         self.identity()
         try:
             fields = self.initial_fields() if self.last_target is None else self.fields()
-            edit, layout = resolve_field(fields)
-            selected = next(f for f in fields if f.hwnd == edit)
+            before_entry = self.entered_path is None
+            if before_entry:
+                # A subsequent pre-entry snapshot may observe the same
+                # candidate while it is disabled, hidden or read-only.
+                require(len(fields) == 1, 'missing or ambiguous native filename edit')
+                selected = fields[0]
+                edit, layout = selected.hwnd, field_layout(selected)
+                require(edit and layout, 'invalid native filename edit')
+            else:
+                edit, layout = resolve_field(fields)
+                selected = next(f for f in fields if f.hwnd == edit)
             button = self.d.control(self.picker, 1, 'Button')
             self.identity()
-            require(self.field(edit) == selected, 'filename edit changed')
-            self.last_target = Target(edit, button, layout, selected.ancestors, selected.ancestor_ids)
+            target = Target(edit, button, layout, selected.ancestors, selected.ancestor_ids)
+            if before_entry:
+                require(self.last_target is None or self.last_target == target,
+                        'file picker target changed before text entry')
+                self.pre_entry_ready(selected, button)
+            else:
+                require(self.field(edit) == selected, 'filename edit changed')
+            self.last_target = target
             return self.last_target
         except RuntimeError:
             print('DISCOGGER_PICKER_FIELDS title=' + repr(self.title) +

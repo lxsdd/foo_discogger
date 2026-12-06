@@ -41,3 +41,20 @@ python3 -m unittest test_mapping_upgrade_picker_churn test_mapping_upgrade_picke
 Full portable coverage remains in the existing validation.yml commands. No
 protected OAuth scope, product mapping semantics, profile injection, productive
 data, installation or binary delivery is added by this adapter correction.
+
+## Snapshot revalidation follow-up (2026-12-06)
+
+CHAT push 47708119526 / official SDK job 146267551465 passed nine hard
+steps but failed the actual Win32 predecessor upgrade in the second pre-entry
+snapshot at `self.field(edit) == selected` with `filename edit changed`.
+The log does not prove which field member changed. The new pre-entry path
+separates exact Field identity (all members except usable) from readiness.
+Only the same unique owned filename Edit and unchanged confirmation HWND can
+be polled for up to three seconds when readiness differs. Every poll rechecks
+inventory, role, owner, foreground and exact ancestry; a replacement,
+ambiguity, foreign identity or changed button fails. After entry the original
+strict field equality and path readback remain. No replay or retargeting.
+Portable regressions exercise original snapshot and submit_path, including
+readiness loss between inventory and revalidation, timeout, identity changes
+and strict post-write failure. Native receiving-SHA qualification remains
+mandatory; the underlying native field transition is not conclusively known.
