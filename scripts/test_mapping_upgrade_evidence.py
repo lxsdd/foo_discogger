@@ -1,11 +1,14 @@
 """Receipt integrity regressions for the five-start migration sequence."""
 from pathlib import Path
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 from mapping_upgrade_oracle import EvidenceError
 from mapping_upgrade_evidence import EvidenceFiles, read_snapshot
+from mapping_upgrade_evidence_windows import FileId, FileBasic, FileStandard, native_stamp
 
 
 class EvidenceTests(unittest.TestCase):
@@ -69,5 +72,50 @@ class EvidenceTests(unittest.TestCase):
         self.files.check_all()
         with self.assertRaises(EvidenceError):self.files.create('append-input.tm',b'other')
         self.assertEqual((self.root/'append-input.tm').read_bytes(),b'fixture')
+
+    def test_external_process_export_receipt(self):
+        # The real export is created by a separate host process, not Python's
+        # fixture writer. Exercise that boundary before expensive native builds.
+        for name, payload in (('baseline.tm', b''), ('mod_first_start.tm', b'[]')):
+            path = self.files.fresh(name)
+            subprocess.run([sys.executable, '-c',
+                "from pathlib import Path; import sys; Path(sys.argv[1]).write_bytes(bytes.fromhex(sys.argv[2]))",
+                str(path), payload.hex()], check=True, timeout=10)
+            self.files.record(name, payload, allow_empty=not payload)
+        self.files.check_all()
+
+    @unittest.skipUnless(os.name == 'nt', 'requires Windows sharing semantics')
+    def test_open_writer_refused(self):
+        with self.path.open('xb') as writer:
+            writer.write(b'[]'); writer.flush()
+            with self.assertRaises(EvidenceError):
+                self.files.record(self.path.name, b'[]')
+        self.files.record(self.path.name, b'[]')
+        self.files.check_all()
+
+    def test_native_stamp_uses_file_id_and_change_not_creation_or_access(self):
+        identity, basic, standard = FileId(), FileBasic(), FileStandard()
+        identity.volume=7; identity.identifier[15]=1; standard.links=1
+        standard.size=2; basic.attributes=32; basic.write=100; basic.change=101
+        first=native_stamp(identity,basic,standard)
+        basic.access=200; basic.creation=300
+        self.assertEqual(native_stamp(identity,basic,standard),first)
+        basic.change=102
+        self.assertNotEqual(native_stamp(identity,basic,standard),first)
+        basic.change=101; identity.identifier[15]=2
+        self.assertNotEqual(native_stamp(identity,basic,standard),first)
+
+    def test_native_stamp_rejects_unsafe_objects(self):
+        for fault in ('zero-id','multiple-links','directory','reparse','delete-pending'):
+            with self.subTest(fault=fault):
+                identity,basic,standard=FileId(),FileBasic(),FileStandard()
+                identity.identifier[0]=1;standard.links=1
+                if fault=='zero-id':identity.identifier[0]=0
+                if fault=='multiple-links':standard.links=2
+                if fault=='directory':standard.directory=1
+                if fault=='reparse':basic.attributes=0x400
+                if fault=='delete-pending':standard.delete_pending=1
+                with self.assertRaisesRegex(EvidenceError,'unsafe'):
+                    native_stamp(identity,basic,standard)
 
 if __name__=='__main__':unittest.main()

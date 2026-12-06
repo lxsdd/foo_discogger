@@ -142,6 +142,9 @@ jobs:
       - name: Test native package process isolation guard before costly build
         shell: pwsh
         run: python scripts/host-discogger-package.py --process-selftest
+      - name: HARD GATE - native mapping evidence identity before costly build
+        shell: pwsh
+        run: python -m unittest discover -s scripts -p 'test_mapping_upgrade_evidence.py' -v
       - name: HARD GATE - native mapping file picker API receipt before costly build
         shell: pwsh
         run: python scripts/host-mapping-picker-preflight.py

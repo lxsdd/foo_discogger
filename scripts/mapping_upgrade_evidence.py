@@ -33,9 +33,14 @@ def read_snapshot(path, root, *, allow_empty=False):
     """
     root, path = Path(root), Path(path)
     try:
-        require(root.is_absolute() and root.resolve(strict=True) == root and
-                path.is_absolute() and path.parent == root and
-                path.resolve(strict=True) == path, 'unsafe export location')
+        def validate_path():
+            require(root.is_absolute() and root.resolve(strict=True) == root and
+                    path.is_absolute() and path.parent == root and
+                    path.resolve(strict=True) == path, 'unsafe export location')
+        validate_path()
+        if os.name == 'nt':
+            from mapping_upgrade_evidence_windows import read_windows
+            return read_windows(path, MAX_BYTES, allow_empty, validate_path)
         before = _file_stamp(path.lstat())
         require((allow_empty or before[4] > 0) and before[4] <= MAX_BYTES, 'invalid evidence file size')
         flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)

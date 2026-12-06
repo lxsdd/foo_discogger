@@ -3756,7 +3756,13 @@ assert "dialog.append_and_apply(self.fixture)" in mapping_profile
 assert "return dialog.export_fresh(stage+'.tm')" in mapping_profile
 assert "verify_rows(stage,self.expected,snapshot.rows)" in mapping_profile
 assert "five_clean_starts four_stages persisted_rows six_required_mod_json_exports" in upgrade_host
-assert "suite.countTestCases() >= 133" in upgrade_host
+mapping_evidence_windows = (root / "scripts/mapping_upgrade_evidence_windows.py").read_text(encoding="utf-8")
+assert "return read_windows(path, MAX_BYTES, allow_empty, validate_path)" in mapping_evidence
+assert "query(18, FileId()), query(0, FileBasic()), query(1, FileStandard())" in mapping_evidence_windows
+assert "0x80000000, 1, None, 3, 0x00200000, None" in mapping_evidence_windows
+assert "count.value == before[4] and stamp() == before" in mapping_evidence_windows
+assert "python -m unittest discover -s scripts -p 'test_mapping_upgrade_evidence.py' -v" in validation.split("  windows-baseline:", 1)[1].split("  windows-native-unit:", 1)[0]
+assert "suite.countTestCases() >= 137" in upgrade_host
 assert 'unknown' in startup_guard and 'elif errors:' in startup_guard
 print("PASS: separately built pinned predecessor and actual mod archive upgrade gate wired; no public artifacts.")
 
