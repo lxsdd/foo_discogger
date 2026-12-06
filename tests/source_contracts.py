@@ -2017,8 +2017,9 @@ duration_route = tag_writer[tag_writer.index("int TagWriter::order_tracks_by_dur
 assert '#include "discogger_duration_match.h"' in tag_writer
 assert "unique_nearest_unclaimed(deltas, claimed)" in duration_route
 assert "numbered_nearest(deltas, claimed, selected)" in duration_route
-assert "order_tracks_by_duration(temp, numbered == MATCH_SUCCESS)" in tag_writer
-assert "if (numbered == MATCH_FAIL) return MATCH_FAIL;" in tag_writer
+assert "order_tracks_by_duration(temp, numbered == MATCH_SUCCESS || numbered == match_partial)" in tag_writer
+assert "if (numbered == MATCH_FAIL) {" in tag_writer
+assert "if (numbered && mappings[i].enabled)" in duration_route
 assert "if (selected == static_cast<size_t>(-1)" in duration_route
 assert "claimed[selected] = true" in duration_route
 assert "return MATCH_FAIL;" in duration_route
@@ -2535,7 +2536,7 @@ numbered_body = numbered.split("int TagWriter::order_tracks_by_number(", 1)[1].s
 assert '#include "discogger_number_match.h"' in numbered
 assert "unique_number_match match;" in numbered_body
 assert "match.consider(" in numbered_body
-assert "if (match.ambiguous()) return MATCH_FAIL;" in numbered_body
+assert "if (match.ambiguous()) {\n            ++ambiguous;\n            continue;\n        }" in numbered_body
 assert numbered_body.index("if (match.ambiguous())") < numbered_body.index("mappings[i].enabled = true;")
 print("PASS: ambiguous multidisc track numbers cannot auto-approve the first hit.")
 
@@ -2577,7 +2578,7 @@ assert '#include "discogger_match_policy.h"' in matching
 assert "discogger_match_policy::for_status(" in match_entry
 assert "action::disable" in match_entry and "action::preserve" in match_entry
 assert "track_mappings_list_type candidate;" in match_entry
-assert "route_discogs_track_order(candidate)" in match_entry
+assert "route_discogs_track_order(candidate, reason)" in match_entry
 assert "candidate[i].enabled = false;" in match_entry
 assert 'CONF.match_tracks_using_number && !numbered_release_hints_match(candidate)' in match_entry
 assert match_entry.index('tm.enabled = true;') < match_entry.index('numbered_release_hints_match(candidate)')
@@ -4026,6 +4027,13 @@ assert 'file_length > 0 && release_length > 0' in duration_source
 assert 'duration_difference(file_length, release_length, difference) && difference <= 5;' in duration_source
 assert duration_route.index('unique_nearest_unclaimed(deltas, claimed)') < duration_route.index('track_duration_admissible(file_length, track_lengths[selected])') < duration_route.index('claimed[selected] = true;')
 assert 'if (!known_duration) return MATCH_NA;' in duration_route
+assert 'track_titles.emplace_back(track->title.c_str());' in duration_route
+assert 'info.meta_get_count_by_name("TITLE") == 1' in duration_route
+assert 'discogger_search::unique_exact_track_title(title, track_titles)' in duration_route
+assert 'numbered_nearest(deltas, claimed, exact)' in duration_route
+assert duration_route.index('unique_nearest_unclaimed(deltas, claimed)') < duration_route.index('unique_exact_track_title(title, track_titles)') < duration_route.index('track_duration_admissible(file_length, track_lengths[selected])')
+assert 'title_tie("Song", "Other", "Song", "Other", MATCH_FAIL, "Other");' in domain_qa
+assert 'title_tie("Song", "Other", "Song", "Other", MATCH_SUCCESS);' in domain_qa
 assert 'per_track_duration_cases();' in (root / 'tests/duration_match_test.cpp').read_text(encoding='utf-8-sig')
 for expected in ('check(125, 180, 120, 180, 0, 0, MATCH_SUCCESS)',
                  'check(115, 180, 120, 180, 0, 0, MATCH_SUCCESS)',
@@ -4069,8 +4077,20 @@ assert '"Jóga (Howie B Main Mix)", "Jóga (Howie B Alternate Mix)"' in domain_q
 print('PASS: named Mix/Edit labels participate in bounded discovery and negative track evidence.')
 
 # Local concrete release IDs are review vetoes, not a new approval route.
-assert '!compatible_local_release_hints(candidate)' in match_entry
-assert match_entry.index('!compatible_local_release_hints(candidate)') < match_entry.index('candidate[i].enabled = false;')
+assert '!compatible_local_release_hints(candidate, reason)' in match_entry
+assert match_entry.index('!compatible_local_release_hints(candidate, reason)') < match_entry.index('candidate[i].enabled = false;')
+edition_guard = matching.split('bool TagWriter::compatible_local_release_hints(', 1)[1].split('bool TagWriter::conflicting_track_version_hints(', 1)[0]
+for required in ('DISCOGS_MASTER_RELEASE_ID', 'DISCOGS_COUNTRY', 'DISCOGS_RELEASE_YEAR', 'DISCOGS_CATALOG',
+                 'catalogs.observe(label->catalog.c_str())', 'release->loaded ? remote : ""',
+                 'reason = edition_conflict ? review_reason::edition : review_reason::none;',
+                 'return !edition_conflict;'):
+    assert required in edition_guard, required
+assert 'DISCOGS_FORMAT' not in edition_guard and 'search_catno' not in edition_guard
+assert edition_guard.index('compatible_local_release_id(release->id.c_str(), count,') < edition_guard.index('master_count')
+assert 'Native edition identity veto failed' in number_qa_source
+assert 'edition_case("DISCOGS_CATALOG", "ABC-12", "OTHER", true, MATCH_FAIL);' in number_qa_source
+assert 'false, review_reason::edition,' in domain_qa
+assert 'verify_reason(review_reason::edition, "CHECK EDITION");' in number_qa_source
 assert 'compatible_local_release_id(release->id.c_str(), count,' in matching
 assert 'Native existing release-ID veto failed' in number_qa_source
 assert 'nullptr, nullptr, "411002", "411003"' in domain_qa
@@ -4079,8 +4099,21 @@ print('PASS: existing conflicting local release identity vetoes the complete aut
 # Final automatic veto reasons are rendered only for MATCH_FAIL.
 assert 'auto reason = review_reason::none;' in match_entry
 assert 'm_match_review_reason = reason;' in match_entry
+route = matching.split('int TagWriter::route_discogs_track_order(', 1)[1].split('size_t cost(', 1)[0]
+assert 'if (missing || ambiguous) return match_partial;' in numbered_body
+assert 'discogger_number_matching::matches_position(disc, track,' in hint_guard
+assert 'verify_extended("1", MATCH_FAIL);' in partial_qa
+assert 'verify_extended("2", MATCH_SUCCESS);' in partial_qa
+assert route.index('if (numbered == match_partial)') < route.index('order_tracks_by_assumption(temp)')
+assert 'reason = review_reason::duration;' in route
+assert 'reason = review_reason::insufficient;' in route
+assert 'Native duration/number reason stale or absent' in domain_qa
+assert 'partial(180, 120, 120, 180, "2", nullptr, MATCH_SUCCESS);' in domain_qa
+assert 'partial(180, 120, 120, 180, "2", nullptr, MATCH_FAIL, review_reason::numbering, false);' in domain_qa
+assert 'verify_reason(review_reason::duration, "CHECK LENGTHS");' in number_qa_source
+assert 'verify_reason(review_reason::insufficient, "NO EVIDENCE");' in number_qa_source
 assert 'reason = review_reason::version;' in match_entry
-assert 'reason = review_reason::release_id;' in match_entry
+assert 'reason = review_reason::release_id;' in edition_guard
 assert 'review_suffix(m_tag_writer->m_match_review_reason)' in number_qa_source
 assert 'Native track-version reason stale or absent' in number_qa_source
 assert 'Native release-ID reason stale or absent' in number_qa_source

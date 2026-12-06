@@ -77,8 +77,12 @@ private:
 
 	bool numbered_release_hints_match(const track_mappings_list_type& mappings);
     bool conflicting_track_version_hints(const track_mappings_list_type& mappings);
-    bool compatible_local_release_hints(const track_mappings_list_type& mappings);
-	int route_discogs_track_order(track_mappings_list_type &mappings);
+    bool compatible_local_release_hints(const track_mappings_list_type& mappings,
+                                        discogger_match_policy::review_reason& reason);
+    // Internal provisional result, never a published automatic match status.
+    static constexpr int match_partial = 3;
+	int route_discogs_track_order(track_mappings_list_type &mappings,
+                                  discogger_match_policy::review_reason& reason);
 	int order_tracks_by_duration(track_mappings_list_type &mappings, bool numbered);
 	int order_tracks_by_number(track_mappings_list_type &mappings);
 	int order_tracks_by_assumption(track_mappings_list_type &mappings);

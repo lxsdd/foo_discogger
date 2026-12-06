@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import unittest
 from unittest.mock import patch
 from mapping_upgrade_picker import NativeFilePicker, submit_path, MAPPING_TITLES
+from mapping_upgrade_picker_input import NativePickerInput, click_exact
 
 
 @dataclass
@@ -30,6 +31,13 @@ class FakeWin32:
         self.after_read = lambda: None
         self.actions = []
         self.value = ''
+        self.rect = (10, 20, 30, 40)
+        self.hit = 7
+    def GetWindowRect(self, h, out):
+        if not self.IsWindow(h): return False
+        out._obj.left, out._obj.top, out._obj.right, out._obj.bottom = (0, 0, 100, 100) if h == 2 else self.rect
+        return True
+    def WindowFromPoint(self, point): return self.hit
     def IsWindow(self, h): return h in self.nodes
     def IsChild(self, p, h):
         seen = set()
@@ -340,5 +348,86 @@ class ChurnTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'lost foreground'): self.submit()
         self.assertFalse(any(x[0] == 'unicode' for x in self.u.actions))
         self.assert_no_confirm()
+
+    def actual_click(self, before_point, recover, hwnd=7):
+        # Original picker and point/click fences, synthetic OS input only.
+        self.p.snapshot()
+        api = NativePickerInput.__new__(NativePickerInput)
+        api.p, api.d, api.u = self.p, self.p.d, self.u
+        moves, clicks, waits = [], [], []
+        api.move = lambda point: moves.append(point)
+        api.cursor = lambda: moves[-1]
+        api.mouse_click = lambda: clicks.append(hwnd)
+        self.clicks, self.click_waits = clicks, waits
+        original_wait = self.p.d.wait
+        def wait(test, label, timeout=15):
+            if label != 'native filename click readiness':
+                return original_wait(test, label, timeout)
+            self.assertEqual(timeout, 3)
+            waits.append(label)
+            value = test()
+            if value is not None: return value
+            self.assertEqual(clicks, [])
+            recover()
+            return original_wait(test, label, timeout)
+        self.p.d.wait = wait
+        calls = 0
+        def guard():
+            nonlocal calls
+            calls += 1
+            self.p.check_edit(7)
+            before_point(calls)
+        click_exact(api, hwnd, guard)
+        return clicks
+
+    def test_click_transient_same_edit(self):
+        for attr, unavailable, available in [('enabled', False, True),
+                ('visible', False, True), ('style', 0x50010800, 0x50010000)]:
+            for stage in (1, 2):
+                with self.subTest(attr=attr, stage=stage):
+                    self.setUp()
+                    self.assertEqual(self.actual_click(
+                        lambda n: setattr(self.u.nodes[7], attr, unavailable) if n == stage else None,
+                        lambda: setattr(self.u.nodes[7], attr, available)), [7])
+                    self.assertEqual(len(self.click_waits), 2)
+
+    def test_click_readiness_timeout_no_input(self):
+        with self.assertRaisesRegex(RuntimeError, 'native filename click readiness'):
+            self.actual_click(lambda n: setattr(self.u.nodes[7], 'enabled', False), lambda: None)
+        self.assertEqual(self.clicks, [])
+
+    def test_click_replacement_or_foreign_is_terminal(self):
+        for mode in ('replace', 'foreign', 'reparent', 'foreground'):
+            with self.subTest(mode=mode):
+                self.setUp()
+                def change(n):
+                    if mode == 'replace': self.u.nodes[70] = self.u.nodes.pop(7)
+                    elif mode == 'foreign': self.u.nodes[7].owned = False
+                    elif mode == 'foreground': self.u.foreground = 99
+                    else:
+                        self.u.nodes[60] = self.u.nodes.pop(6)
+                        self.u.nodes[7].parent = 60
+                with self.assertRaises(RuntimeError):
+                    self.actual_click(change, lambda: self.fail('identity failure retried'))
+                self.assertEqual(self.clicks, [])
+
+    def test_click_hit_test_failure_no_input(self):
+        with self.assertRaisesRegex(RuntimeError, 'hit-test mismatch'):
+            self.actual_click(lambda n: setattr(self.u, 'hit', 99),
+                              lambda: self.fail('hit-test failure retried'))
+        self.assertEqual(self.clicks, [])
+
+    def test_click_geometry_change_no_input(self):
+        with self.assertRaisesRegex(RuntimeError, 'click target changed'):
+            self.actual_click(lambda n: setattr(self.u, 'rect', (11,20,31,40)) if n == 2 else None,
+                              lambda: self.fail('geometry failure retried'))
+        self.assertEqual(self.clicks, [])
+
+    def test_confirm_never_waits_on_disabled_button(self):
+        with self.assertRaisesRegex(RuntimeError, 'target readiness'):
+            self.actual_click(lambda n: setattr(self.u.nodes[8], 'enabled', False),
+                              lambda: self.fail('confirmation retried'), hwnd=8)
+        self.assertEqual(self.clicks, [])
+        self.assertEqual(self.click_waits, [])
 
 if __name__ == '__main__': unittest.main()

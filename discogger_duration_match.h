@@ -131,7 +131,7 @@ inline std::size_t unique_nearest_unclaimed(
     return winner;
 }
 
-// A complete unique numbering assignment may break a duration tie, but it
+// A uniquely numbered row may break a duration tie, but it
 // cannot overrule a strictly closer track, even if that track is claimed.
 inline std::size_t numbered_nearest(const std::vector<int>& deltas,
     const std::vector<bool>& claimed, std::size_t target) noexcept {

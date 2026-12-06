@@ -1,5 +1,6 @@
 #include "../discogger_duration_match.h"
 #include "../discogger_match_policy.h"
+#include "../discogger_number_match.h"
 #include <string_view>
 #include <cassert>
 #include <cstddef>
@@ -37,12 +38,26 @@ void per_track_duration_cases() {
 
 int main() {
     per_track_duration_cases();
+    using discogger_number_matching::matches_position;
+    assert(matches_position(0, 1, 2, 2, 1, 2));
+    assert(matches_position(0, 2, 2, 3, 2, 3));
+    assert(matches_position(0, 3, 2, 9, 2, 3));
+    assert(matches_position(2, 2, 2, 3, 2, 3));
+    assert(matches_position(2, 3, 2, 3, 2, 3));
+    assert(!matches_position(0, 1, 2, 3, 2, 3));
+    assert(!matches_position(1, 2, 2, 3, 2, 3));
+    assert(!matches_position(2, 3, 2, 9, 2, 3));
+    assert(!matches_position(-1, 1, 2, 2, 1, 2));
+    assert(!matches_position(0, 0, 2, 2, 1, 2));
     using discogger_match_policy::review_reason;
     using discogger_match_policy::review_suffix;
     assert(std::string_view(review_suffix(review_reason::none)).empty());
     assert(std::string_view(review_suffix(review_reason::numbering)) == ", CHECK NUMBERS");
     assert(std::string_view(review_suffix(review_reason::version)) == ", MIX CONFLICT");
     assert(std::string_view(review_suffix(review_reason::release_id)) == ", CHECK RELEASE ID");
+    assert(std::string_view(review_suffix(review_reason::edition)) == ", CHECK EDITION");
+    assert(std::string_view(review_suffix(review_reason::duration)) == ", CHECK LENGTHS");
+    assert(std::string_view(review_suffix(review_reason::insufficient)) == ", NO EVIDENCE");
     using namespace discogger_matching;
     const int max = (std::numeric_limits<int>::max)();
     const int min = (std::numeric_limits<int>::min)();

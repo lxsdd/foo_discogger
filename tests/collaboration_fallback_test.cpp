@@ -7,6 +7,34 @@
 #include <vector>
 int main() {
     using namespace discogger_search;
+    assert(compatible_edition_scalar("Germany", 0, nullptr));
+    assert(compatible_edition_scalar("Germany", 1, " germany "));
+    assert(!compatible_edition_scalar("Germany", 1, "US"));
+    assert(!compatible_edition_scalar("Germany", 2, "Germany"));
+    assert(!compatible_edition_scalar("Germany", 1, nullptr));
+    assert(compatible_edition_scalar("Germany", 1, "unknown"));
+    assert(compatible_edition_scalar("", 1, "US"));
+    assert(compatible_edition_scalar("2024", 1, "2024", true));
+    assert(!compatible_edition_scalar("2024", 1, "2023", true));
+    assert(!compatible_edition_scalar("2024", 1, "2024x", true));
+    assert(!compatible_edition_scalar("", 1, "2024x", true));
+    assert(compatible_edition_scalar("2024", 1, "0000", true));
+    assert(compatible_edition_scalar("0000", 1, "2024", true));
+    assert(compatible_edition_scalar("invalid", 1, "2024", true));
+    edition_catalogs catalog_set;
+    assert(catalog_set.compatible("ABC-12"));
+    assert(!catalog_set.compatible(nullptr));
+    catalog_set.observe("none");
+    assert(catalog_set.compatible("ABC-12"));
+    catalog_set.observe("ABC-12");
+    catalog_set.observe(" XYZ 99 ");
+    catalog_set.observe("abc-12");
+    assert(catalog_set.compatible(" ABC-12 "));
+    assert(catalog_set.compatible("xyz 99"));
+    assert(catalog_set.compatible("None"));
+    assert(!catalog_set.compatible("ABC12"));
+    assert(!catalog_set.compatible("XYZ99"));
+    assert(!catalog_set.compatible("OTHER"));
     review_only_identity_filter origin;
     origin.remember_original(false, "36397609");
     origin.remember_original(true, "37332711");
@@ -553,7 +581,27 @@ int main() {
     assert(!sufficient_original_release_title("Producer feat. Guest", "Song Remix", "Guest - Song Remix"));
     assert(sufficient_original_release_title("Other", "Song (John Remix)", "Song - John Remix"));
     assert(sufficient_original_release_title("Artist", "Artist - Part Two", "Artist - Part Two"));
-    // The title check is a veto, not a new positive matching route.
+    // Full-title evidence may only resolve a tie when unique. Lossy
+    // search normalization is a collision veto, never positive evidence.
+    const auto no_title = std::string_view::npos;
+    assert(unique_exact_track_title("Song", {"Other", "Song"}) == 1);
+    assert(unique_exact_track_title("  SONG \t", {"Song", "Other"}) == 0);
+    assert(unique_exact_track_title("Song (Radio Edit)", {"Song (Extended Mix)", "Song (Radio Edit)"}) == 1);
+    assert(unique_exact_track_title("Jóga", {"Other", "Jóga"}) == 1);
+    assert(unique_exact_track_title("Cafe", {"Café"}) == no_title);
+    assert(unique_exact_track_title("Café", {"Café", "Cafe"}) == no_title);
+    assert(unique_exact_track_title("Song", {"Song", "song"}) == no_title);
+    assert(unique_exact_track_title("Song (Mix)", {"Song (Mix)", "Song [Mix]"}) == no_title);
+    assert(unique_exact_track_title("Song", {"Song (Mix)"}) == no_title);
+    assert(unique_exact_track_title("Song (Mix)", {"Song [Mix]"}) == no_title);
+    assert(unique_exact_track_title("Song", {"Song", "Song (Extended Mix)"}) == no_title);
+    assert(unique_exact_track_title("Song (Extended Mix)", {"Song", "Song (Extended Mix)"}) == no_title);
+    assert(unique_exact_track_title("Song", {"Song", ""}) == no_title);
+    assert(unique_exact_track_title("Song", {"Other", ""}) == no_title);
+    assert(unique_exact_track_title("", {"", "Other"}) == no_title);
+    assert(unique_exact_track_title("   ", {"", "Other"}) == no_title);
+    assert(unique_exact_track_title("...", {"...", "Other"}) == no_title);
+    // Explicit-version comparison remains a negative-only veto.
     assert(explicit_track_version_conflict("Song (Radio Edit)", "Song [Extended Mix]"));
     assert(explicit_track_version_conflict("Song (John Remix)", "Song - Jane Remix"));
     assert(explicit_track_version_conflict("Song (2025 Remaster)", "Song [2026 Remaster]"));

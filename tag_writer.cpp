@@ -95,9 +95,9 @@ void TagWriter::match_tracks() {
     // Publish one fully checked candidate. A late disc-hint conflict must
     // disable every approval, including those supplied by duration matching.
     track_mappings_list_type candidate;
-    int status = route_discogs_track_order(candidate);
     using discogger_match_policy::review_reason;
     auto reason = review_reason::none;
+    int status = route_discogs_track_order(candidate, reason);
     const auto action = discogger_match_policy::for_status(status, MATCH_SUCCESS, MATCH_ASSUME);
     if (action == discogger_match_policy::action::assume) {
         // Only an explicitly configured assumption may use list order.
@@ -129,8 +129,7 @@ void TagWriter::match_tracks() {
         status = MATCH_FAIL;
     }
     if ((status == MATCH_SUCCESS || status == MATCH_ASSUME) &&
-        !compatible_local_release_hints(candidate)) {
-        reason = review_reason::release_id;
+        !compatible_local_release_hints(candidate, reason)) {
         status = MATCH_FAIL;
     }
     if (discogger_match_policy::for_status(status, MATCH_SUCCESS, MATCH_ASSUME) ==
@@ -155,8 +154,9 @@ bool TagWriter::numbered_release_hints_match(const track_mappings_list_type& map
         file_info_impl info;
         if (!item || !item->get_info(info)) return false;
         const char* disc_value = info.meta_get("DISCNUMBER", 0);
+        int disc = 0;
         if (disc_value) {
-            int disc = 0, total = 0;
+            int total = 0;
             if (info.meta_get_count_by_name("DISCNUMBER") != 1 ||
                 !discogger_number_matching::parse_number(disc_value, disc, &total) ||
                 target_disc->disc_number != disc ||
@@ -170,6 +170,18 @@ bool TagWriter::numbered_release_hints_match(const track_mappings_list_type& map
                 !discogger_number_matching::parse_number(track_value, track, &total) ||
                 (total && !discogger_number_matching::track_total_matches(
                     total, release_tracks, target_disc->tracks.get_count()))) return false;
+            // Duration-resolved ambiguous numbering must still identify this
+            // exact target, including absolute and per-disc numbering rules.
+            size_t absolute = static_cast<size_t>(mapping.discogs_track) + 1;
+            for (size_t d = 0; d < static_cast<size_t>(mapping.discogs_disc); ++d) {
+                if (!release->discs[d]) return false;
+                const size_t count = release->discs[d]->tracks.get_count();
+                if (count > (std::numeric_limits<size_t>::max)() - absolute) return false;
+                absolute += count;
+            }
+            const auto& target = target_disc->tracks[mapping.discogs_track];
+            if (!discogger_number_matching::matches_position(disc, track, target_disc->disc_number,
+                    target->track_number, target->disc_track_number, absolute)) return false;
         }
         const auto total_matches = [&](const char* name, bool discs) {
             const char* value = info.meta_get(name, 0);
@@ -186,9 +198,22 @@ bool TagWriter::numbered_release_hints_match(const track_mappings_list_type& map
     return true;
 }
 
-bool TagWriter::compatible_local_release_hints(const track_mappings_list_type& mappings) {
+bool TagWriter::compatible_local_release_hints(const track_mappings_list_type& mappings,
+                                               discogger_match_policy::review_reason& reason) {
+    using discogger_match_policy::review_reason;
+    reason = review_reason::release_id;
     if (!release || !m_finfo_manager) return false;
     const size_t files = m_finfo_manager->items.get_count();
+    // Only the loaded concrete release supplies edition fields. Search
+    // summary formats/catalog strings are not authoritative label metadata.
+    discogger_search::edition_catalogs catalogs;
+    if (release->loaded) {
+        for (size_t i = 0; i < release->labels.get_count(); ++i) {
+            const auto& label = release->labels[i];
+            if (label) catalogs.observe(label->catalog.c_str());
+        }
+    }
+    bool edition_conflict = false;
     for (size_t i = 0; i < mappings.get_count(); ++i) {
         const auto& mapping = mappings[i];
         if (!mapping.enabled || !valid_enabled_track_mapping(release, mapping, files))
@@ -200,8 +225,26 @@ bool TagWriter::compatible_local_release_hints(const track_mappings_list_type& m
         if (!discogger_search::compatible_local_release_id(release->id.c_str(), count,
                 count ? info.meta_get("DISCOGS_RELEASE_ID", 0) : nullptr))
             return false;
+        const size_t master_count = info.meta_get_count_by_name("DISCOGS_MASTER_RELEASE_ID");
+        if (!discogger_search::compatible_local_release_id(release->master_id.c_str(), master_count,
+                master_count ? info.meta_get("DISCOGS_MASTER_RELEASE_ID", 0) : nullptr))
+            edition_conflict = true;
+        const auto scalar = [&](const char* field, const char* remote, bool year) {
+            const size_t n = info.meta_get_count_by_name(field);
+            return discogger_search::compatible_edition_scalar(
+                release->loaded ? remote : "", n, n ? info.meta_get(field, 0) : nullptr, year);
+        };
+        if (!scalar("DISCOGS_COUNTRY", release->country.c_str(), false) ||
+            !scalar("DISCOGS_RELEASE_YEAR", release->release_year.c_str(), true))
+            edition_conflict = true;
+        const size_t catalog_count = info.meta_get_count_by_name("DISCOGS_CATALOG");
+        for (size_t j = 0; j < catalog_count; ++j)
+            if (!catalogs.compatible(info.meta_get("DISCOGS_CATALOG", j))) edition_conflict = true;
+        // Continue through every row so an explicit concrete release-ID
+        // conflict retains priority over a descriptive edition mismatch.
     }
-    return true;
+    reason = edition_conflict ? review_reason::edition : review_reason::none;
+    return !edition_conflict;
 }
 
 bool TagWriter::conflicting_track_version_hints(const track_mappings_list_type& mappings) {
@@ -227,8 +270,9 @@ bool TagWriter::conflicting_track_version_hints(const track_mappings_list_type& 
     return false;
 }
 
-int TagWriter::route_discogs_track_order(track_mappings_list_type &mappings) {
-	std::map<int, bool> track_number_exist;
+int TagWriter::route_discogs_track_order(track_mappings_list_type &mappings,
+                                        discogger_match_policy::review_reason& reason) {
+    using discogger_match_policy::review_reason;
 
 	const size_t citems = m_finfo_manager->items.get_count();
 	const size_t ctracks = release ? release->get_total_track_count() : 0;
@@ -256,17 +300,31 @@ int TagWriter::route_discogs_track_order(track_mappings_list_type &mappings) {
 		temp[i].file_index = i;		
 	}
 
-    // Only a complete, unique numbering result may resolve duration ties.
-    // Malformed, partial or contradictory numbers remain a hard veto.
+    // Valid partial numbering constrains known rows; every remaining row
+    // must independently obtain a unique, admissible duration match.
     const int numbered = order_tracks_by_number(temp);
-    if (numbered == MATCH_FAIL) return MATCH_FAIL;
-    const int duration = order_tracks_by_duration(temp, numbered == MATCH_SUCCESS);
-    if (duration == MATCH_FAIL) return MATCH_FAIL;
+    if (numbered == MATCH_FAIL) {
+        reason = review_reason::numbering;
+        return MATCH_FAIL;
+    }
+    const int duration = order_tracks_by_duration(temp, numbered == MATCH_SUCCESS || numbered == match_partial);
+    if (duration == MATCH_FAIL) {
+        reason = review_reason::duration;
+        return MATCH_FAIL;
+    }
     if (numbered == MATCH_SUCCESS || duration == MATCH_SUCCESS) {
         mappings = std::move(temp);
         return MATCH_SUCCESS;
     }
-    return order_tracks_by_assumption(temp) == MATCH_ASSUME ? MATCH_ASSUME : MATCH_FAIL;
+    // A partial assignment is not positive evidence for the rest of the
+    // selection. Never use assume-sorted to fill in those missing rows.
+    if (numbered == match_partial) {
+        reason = review_reason::numbering;
+        return MATCH_FAIL;
+    }
+    if (order_tracks_by_assumption(temp) == MATCH_ASSUME) return MATCH_ASSUME;
+    reason = review_reason::insufficient;
+    return MATCH_FAIL;
 }
 
 size_t cost(size_t **m, size_t n) {
@@ -294,8 +352,10 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
     // scoring. Negative hidden durations must not be treated as missing data.
     bool known_duration = false;
     std::vector<int> track_lengths;
+    std::vector<std::string> track_titles;
     std::vector<std::pair<size_t, size_t>> positions;
     track_lengths.reserve(ctracks);
+    track_titles.reserve(ctracks);
     positions.reserve(ctracks);
     for (size_t d = 0; d < release->discs.get_size(); ++d) {
         const ReleaseDisc_ptr& disc = release->discs[d];
@@ -307,6 +367,7 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
                 return MATCH_FAIL;
             known_duration = known_duration || track->discogs_duration_seconds != 0;
             track_lengths.push_back(seconds);
+            track_titles.emplace_back(track->title.c_str());
             positions.emplace_back(d, j);
         }
     }
@@ -331,9 +392,9 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
             deltas.push_back(difference);
         }
         size_t selected = static_cast<size_t>(-1);
-        if (numbered) {
+        if (numbered && mappings[i].enabled) {
             const auto& mapping = mappings[i];
-            if (!mapping.enabled || mapping.file_index != i ||
+            if (mapping.file_index != i ||
                 !valid_enabled_track_mapping(release, mapping, citems)) return MATCH_FAIL;
             for (size_t j = 0; j < positions.size(); ++j) {
                 if (positions[j].first == static_cast<size_t>(mapping.discogs_disc) &&
@@ -345,6 +406,18 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
             selected = discogger_matching::numbered_nearest(deltas, claimed, selected);
         } else {
             selected = discogger_matching::unique_nearest_unclaimed(deltas, claimed);
+            if (selected == static_cast<size_t>(-1)) {
+                // Use a single full local title only to resolve an otherwise
+                // unresolved duration tie; never choose a more distant track.
+                file_info_impl info;
+                if (item->get_info(info) && info.meta_get_count_by_name("TITLE") == 1) {
+                    const char* title = info.meta_get("TITLE", 0);
+                    if (title) {
+                        const size_t exact = discogger_search::unique_exact_track_title(title, track_titles);
+                        selected = discogger_matching::numbered_nearest(deltas, claimed, exact);
+                    }
+                }
+            }
         }
         if (selected == static_cast<size_t>(-1) || selected >= positions.size()) return MATCH_FAIL;
         // An album-wide tolerance must not hide a single conflicting mix.
@@ -366,7 +439,7 @@ int TagWriter::order_tracks_by_number(track_mappings_list_type &mappings) {
     if (!release || !m_finfo_manager) return MATCH_FAIL;
 
     const size_t citems = m_finfo_manager->items.get_count();
-    int missing = 0;
+    size_t missing = 0, ambiguous = 0;
     pfc::array_t<std::pair<size_t, size_t>> used;
     file_info_impl finfo;
 
@@ -407,10 +480,13 @@ int TagWriter::order_tracks_by_number(track_mappings_list_type &mappings) {
             }
         }
 
-        // A first-match choice could tag the wrong disc/remix. Crucially,
-        // ambiguity is MATCH_FAIL, not MATCH_NA: never fall back to assumed
-        // list order when numbered tracks disagree.
-        if (match.ambiguous()) return MATCH_FAIL;
+        // Never select the first numbered hit. Defer only ambiguity to
+        // independently unique durations and recheck the selected position.
+        // Unlike missing-all numbering, this cannot use assumed order.
+        if (match.ambiguous()) {
+            ++ambiguous;
+            continue;
+        }
         // Explicit numbering that identifies no release track is conflicting
         // evidence, not permission to fall back to positional approval.
         if (!match.unique()) return MATCH_FAIL;
@@ -426,7 +502,7 @@ int TagWriter::order_tracks_by_number(track_mappings_list_type &mappings) {
         used.append_single(std::pair<size_t, size_t>(disc_index, track_index));
     }
     if (missing == citems) return MATCH_NA;
-    if (missing) return MATCH_FAIL;
+    if (missing || ambiguous) return match_partial;
     return MATCH_SUCCESS;
 }
 

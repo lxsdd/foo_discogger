@@ -62,19 +62,27 @@ inline bool disc_total_matches(int total, std::size_t release_discs) noexcept {
     return total > 0 && static_cast<std::size_t>(total) == release_discs;
 }
 
+// Shared by number discovery and final verification of the chosen target.
+inline bool matches_position(int requested_disc, int requested_track,
+    int release_disc, int release_track, int release_disc_track,
+    std::size_t absolute_track_number) noexcept {
+    if (requested_disc < 0 || requested_track <= 0) return false;
+    const bool disc_matches = requested_disc == 0 || requested_disc == release_disc;
+    const bool local_match = disc_matches &&
+        (requested_track == release_track || requested_track == release_disc_track);
+    const bool absolute_match = requested_disc == 0 &&
+        static_cast<std::size_t>(requested_track) == absolute_track_number;
+    return local_match || absolute_match;
+}
+
 class unique_number_match {
 public:
     void consider(int requested_disc, int requested_track,
         int release_disc, int release_track, int release_disc_track,
         std::size_t absolute_track_number,
         std::size_t disc_index, std::size_t track_index) noexcept {
-        if (requested_disc < 0 || requested_track <= 0) return;
-        const bool disc_matches = requested_disc == 0 || requested_disc == release_disc;
-        const bool local_match = disc_matches &&
-            (requested_track == release_track || requested_track == release_disc_track);
-        const bool absolute_match = requested_disc == 0 &&
-            static_cast<std::size_t>(requested_track) == absolute_track_number;
-        if (local_match || absolute_match) {
+        if (matches_position(requested_disc, requested_track, release_disc,
+                             release_track, release_disc_track, absolute_track_number)) {
             if (++matches_ == 1) {
                 disc_index_ = disc_index;
                 track_index_ = track_index;

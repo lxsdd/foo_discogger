@@ -74,9 +74,24 @@ class NativePickerInput:
         require(c.sizeof(Input) == (40 if c.sizeof(c.c_void_p) == 8 else 28), 'incorrect native picker INPUT ABI')
 
     def point(self, hwnd):
+        target = self.p.last_target
+        if target is not None and hwnd == target.edit:
+            # The edit may briefly become unavailable after a successful
+            # readiness guard. Wait only on the already identified HWND;
+            # do not replay clicks or accept a different target.
+            return self.d.wait(lambda: self._point(hwnd, filename=True),
+                               'native filename click readiness', 3)
+        return self._point(hwnd, filename=False)
+
+    def _point(self, hwnd, *, filename):
         self.p.identity()
-        require(self.d.owned(hwnd) and self.p.live_child(hwnd) and self.u.IsWindowVisible(hwnd)
-                and self.u.IsWindowEnabled(hwnd), 'unsafe picker input target')
+        require(self.d.owned(hwnd) and self.p.live_child(hwnd), 'unsafe picker input target identity')
+        if filename and not self.p.check_edit(hwnd, require_ready=False):
+            return None
+        ready = self.u.IsWindowVisible(hwnd) and self.u.IsWindowEnabled(hwnd)
+        if filename and not ready:
+            return None
+        require(ready, 'unsafe picker input target readiness')
         bounds, rect = w.RECT(), w.RECT()
         require(self.u.GetWindowRect(self.p.picker, c.byref(bounds)) and self.u.GetWindowRect(hwnd, c.byref(rect)),
                 'picker input bounds unavailable')

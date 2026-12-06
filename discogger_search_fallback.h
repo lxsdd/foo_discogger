@@ -4,6 +4,7 @@
 #include <cctype>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Search planning is independent of foobar/Discogs and intentionally bounded.
@@ -22,6 +23,51 @@ inline std::string ascii_lower(std::string_view value) {
         if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
     return out;
 }
+// Edition tags are negative evidence, not a discovery or approval route.
+// Preserve punctuation, non-ASCII bytes and catalog-number structure.
+// Explicit placeholders do not identify a country, year or catalog number.
+inline std::string edition_text_key(std::string_view value) {
+    auto key = ascii_lower(trim_copy(value));
+    if (key == "none" || key == "unknown" || key == "n/a") key.clear();
+    return key;
+}
+inline bool valid_edition_year(std::string_view value) noexcept {
+    if (value.size() != 4 || value == "0000") return false;
+    for (const char digit : value)
+        if (digit < '0' || digit > '9') return false;
+    return true;
+}
+inline bool compatible_edition_scalar(std::string_view selected, std::size_t count,
+                                      const char* first, bool year = false) {
+    if (!count) return true;
+    if (count != 1 || !first) return false;
+    const auto local = edition_text_key(first);
+    if (local.empty() || (year && (local == "0" || local == "0000"))) return true;
+    if (year && !valid_edition_year(local)) return false;
+    const auto remote = edition_text_key(selected);
+    // Missing provider evidence is inconclusive, never positive evidence.
+    if (remote.empty() || (year && !valid_edition_year(remote))) return true;
+    return local == remote;
+}
+class edition_catalogs {
+public:
+    void observe(std::string_view catalog) {
+        auto key = edition_text_key(catalog);
+        if (!key.empty() && std::find(keys_.begin(), keys_.end(), key) == keys_.end())
+            keys_.push_back(std::move(key));
+    }
+    bool compatible(const char* local) const {
+        if (!local) return false;
+        const auto key = edition_text_key(local);
+        // A release can carry multiple labels and catalog numbers. Every
+        // known local number must occur in the known provider set; missing
+        // catalog evidence on either side cannot prove a different edition.
+        return key.empty() || keys_.empty() ||
+            std::find(keys_.begin(), keys_.end(), key) != keys_.end();
+    }
+private:
+    std::vector<std::string> keys_;
+};
 // Suggestions from ampersand-separated artist credits remain review-only:
 // an ampersand can also be part of a permanent duo/group name.
 inline std::string trailing_collaborator(std::string_view artist) {
@@ -321,6 +367,33 @@ inline std::string fold_title_words(std::string_view text) {
     }
     if (!out.empty() && out.back() == ' ') out.pop_back();
     return out;
+}
+// Positive identity is intentionally stricter than search discovery.
+// Case/outer whitespace differences in ASCII are harmless; do not strip
+// punctuation, diacritics, subtitles or mix descriptors to approve a track.
+// Unknown titles and lossy discovery-fold collisions (including a possibly
+// unqualified base title) only veto an otherwise exact match.
+inline std::size_t unique_exact_track_title(std::string_view local,
+        const std::vector<std::string>& titles) {
+    const auto exact = ascii_lower(trim_copy(local));
+    const auto folded = fold_title_words(exact);
+    if (exact.empty() || folded.empty()) return std::string_view::npos;
+    const auto prefix = [](std::string_view a, std::string_view b) {
+        return a.size() < b.size() && b.compare(0, a.size(), a) == 0 && b[a.size()] == ' ';
+    };
+    std::size_t selected = std::string_view::npos;
+    bool seen_fold = false;
+    for (std::size_t i = 0; i < titles.size(); ++i) {
+        const auto candidate = ascii_lower(trim_copy(titles[i]));
+        const auto candidate_fold = fold_title_words(candidate);
+        if (candidate_fold.empty()) return std::string_view::npos;
+        if (candidate_fold != folded && !prefix(candidate_fold, folded) &&
+            !prefix(folded, candidate_fold)) continue;
+        if (seen_fold) return std::string_view::npos;
+        seen_fold = true;
+        if (candidate == exact) selected = i;
+    }
+    return selected;
 }
 // Compare complete release title fields independently of a display credit.
 // The same version rule must be applied to the very title that matched,
