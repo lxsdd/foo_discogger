@@ -1681,3 +1681,68 @@ bool DiscogsInterface::delete_artist_cache(const pfc::string8& artist_id, const 
 	}
 	return false;
 }
+
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+#include <atomic>
+#include <thread>
+std::size_t DiscogsInterface::runner_test_cache_lookup() {
+    std::size_t checks = 0;
+    const auto check = [&](bool ok) {
+        if (!ok) throw std::runtime_error("Original memory cache lookup regression failed");
+        ++checks;
+    };
+    set_cache_size(32);
+    const size_t key = encode_mr(0, 820001);
+    const auto release = get_release(key, true, false);
+    check(release && release->id.equals("820001") && get_release(key, true, false) == release);
+    const auto master = get_master_release(key, false);
+    check(master && master->id.equals("820001") && get_master_release(key, false) == master);
+    const auto artist = get_artist(pfc::string8("820001"), false);
+    check(artist && artist->id.equals("820001") && get_artist(pfc::string8("820001"), false) == artist);
+    const auto bypass = get_release(key, true, true);
+    check(bypass && bypass != release && get_release(key, true, false) == release);
+    reset_release_cache();
+    check(get_release(key, true, false) != release && release->id.equals("820001"));
+    reset_release_cache();
+    const size_t a = encode_mr(4, 820002), b = encode_mr(7, 820002);
+    const auto ra = get_release(a, true, false), rb = get_release(b, true, false);
+    check(get_release_from_cache_comp(encode_mr(0, 820002)) == rb);
+    (void)get_release(a, true, false);
+    check(get_release_from_cache_comp(encode_mr(0, 820002)) == ra);
+    check(!get_release_from_cache_comp(encode_mr(9, 820002)));
+    const auto global = get_release(encode_mr(0, 820002), true, false);
+    check(get_release_from_cache_comp(encode_mr(0, 820002)) == global && get_release_from_cache_comp(a) == ra);
+    const auto ma = get_master_release(a, false);
+    check(get_master_release_from_cache_comp(a) == ma &&
+          get_master_release_from_cache_comp(encode_mr(0, 820002)) == ma &&
+          !get_master_release_from_cache_comp(encode_mr(9, 820002)));
+    std::atomic<bool> ready{false}, done{false}, failed{false};
+    std::atomic<std::size_t> resets{0};
+    std::thread invalidator([&] {
+        ready = true;
+        try {
+            while (!done) {
+                reset_release_cache(); reset_master_release_cache(); reset_artist_cache();
+                set_cache_size((++resets % 2) ? 0 : 32);
+                std::this_thread::yield();
+            }
+        } catch (...) { failed = true; }
+    });
+    while (!ready) std::this_thread::yield();
+    for (unsigned i = 0; i < 1000; ++i) {
+        try {
+            const std::string id = std::to_string(821000 + i % 16);
+            const size_t k = encode_mr(0, 821000 + i % 16);
+            const auto r = get_release(k, true, false);
+            const auto m = get_master_release(k, false);
+            const auto ar = get_artist(pfc::string8(id.c_str()), false);
+            if (!r || !m || !ar || !r->id.equals(id.c_str()) || !m->id.equals(id.c_str()) ||
+                !ar->id.equals(id.c_str()) || r->loaded || m->loaded || ar->loaded) failed = true;
+        } catch (...) { failed = true; }
+    }
+    done = true;
+    invalidator.join();
+    check(!failed && resets > 0 && release->id.equals("820001") && master->id.equals("820001") && artist->id.equals("820001"));
+    return checks;
+}
+#endif

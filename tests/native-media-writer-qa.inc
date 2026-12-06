@@ -275,7 +275,11 @@ void run_populated_search_gui_qa() {
     // so the host CI reports the actual failed native assertion instead of
     // timing out on a missing success marker.
     std::pair<size_t, size_t> counts;
+    std::size_t cache_checks = 0;
     try {
+        DiscogsInterface isolated;
+        cache_checks = isolated.runner_test_cache_lookup();
+        if (cache_checks != 11) throw std::runtime_error("Missing original cache lookup checks");
         counts = g_discogs->find_release_dialog->runner_qa_populated_search_rows();
     } catch (const std::exception& e) {
         const auto diagnostic = folder / "qa-populated-gui-error.txt";
@@ -296,6 +300,7 @@ void run_populated_search_gui_qa() {
     std::ofstream out(evidence);
     if (!out) throw std::runtime_error("Could not write synthetic GUI evidence.");
     out << "ARTISTS=1\\nRELEASES=5\\nTRACK_SELECTION_RECOVERY=PASS\\n";
+    out << "MEMORY_CACHE_LOOKUP=PASS checks=" << cache_checks << " reads=3000\\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");
 }

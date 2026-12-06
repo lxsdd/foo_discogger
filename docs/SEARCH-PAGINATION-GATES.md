@@ -408,3 +408,24 @@ artist entries fit before the MusicBrainz command range. The parent owns any
 successfully attached submenu, and native handles are released on error.
 This fixture does not open a browser, invoke a write command or simulate human
 popup interaction. Interactive focus and DPI/visual acceptance remain separate.
+
+
+## Atomic in-memory object lookup (independent review)
+
+Release, master and artist lookups copy the shared object under the same LRU
+lock as lookup. Concurrent reset, eviction or capacity zero is a cache miss,
+not an exists/get out_of_range failure. A returned shared snapshot survives
+later removal. Comparative global lookups resolve zero-role precedence and MRU
+fallback under that same lock; contextual keys remain exact and cannot silently
+reuse another artist role. The old contextual master comparative path also now
+has an explicit return on every path. The separate release-load serialization
+and object-loading behavior are unchanged; this is not per-key single-flight
+or synchronization of all mutable metadata fields.
+
+Portable tests exercise the real LRU under a deterministic intervening reset,
+snapshot lifetime after eviction, misses, disabled capacity and role selection.
+Runner-only original API checks use an isolated DiscogsInterface and 3000 actual
+nonloading release/master/artist calls against concurrent reset/resize, with no
+HTTP, profile or media writes. Existing native GUI and all package/upgrade gates
+still require qualification of the resulting SHA. Protected OAuth remains
+separate; source CI alone is not authenticated live acceptance.

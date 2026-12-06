@@ -4133,3 +4133,12 @@ assert approve_path.index('uMessageBox(parent, warning.get_ptr()') < approve_pat
 assert 'REENTRANT_REVIEW=PASS checks=13' in (root / 'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
 assert 'discogger_recovery_review_qa::run()' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
 print('PASS: reentrant recovery review retains current evidence and retires the marker only after a valid decision.')
+
+# No split exists/get race in any original object-cache lookup wrapper.
+interface_header=(root/'discogs_interface.h').read_text(encoding='utf-8-sig')
+for name,lookup in [('get_release_from_cache','try_get'),('get_master_release_from_cache','try_get'),('get_artist_from_cache','try_get'),('get_release_from_cache_comp','try_get_comp'),('get_master_release_from_cache_comp','try_get_comp')]:
+    block=interface_header.split(' '+name+'(',1)[1].split('\n\t}',1)[0]
+    assert '->'+lookup+'(' in block and '->exists(' not in block and '->get(' not in block
+assert 'MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000' in (root/'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
+assert 'isolated.runner_test_cache_lookup()' in (root/'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+print('PASS: atomic original object-cache lookup/copy and actual native API/reset stress are wired.')

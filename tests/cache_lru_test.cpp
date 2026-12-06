@@ -118,6 +118,38 @@ int main() {
     flags = role_cache.exists_comp(encode_mr(1, 99999), alternate);
     assert(!flags.first && !flags.second && alternate == 0);
 
+    // A real invalidating thread proves the old split-lookup race.
+    lru_cache<size_t, std::shared_ptr<int>> reset_cache(2);
+    reset_cache.put(1, first);
+    assert(reset_cache.exists(1));
+    std::thread resetter([&] { reset_cache.clear(); }); resetter.join();
+    bool legacy_miss_threw = false;
+    try { (void)reset_cache.get(1); } catch (const std::out_of_range&) { legacy_miss_threw = true; }
+    assert(legacy_miss_threw);
+    auto held = first;
+    assert(!reset_cache.try_get(1, held) && held == first);
+    reset_cache.put(1, first);
+    assert(reset_cache.try_get(1, held));
+    std::thread evictor([&] { reset_cache.set_max_size(0); }); evictor.join();
+    assert(held == first && *held == 12 && !reset_cache.try_get(1, held));
+
+    lru_cache<size_t, int> atomic_roles(8);
+    int role = 99;
+    assert(!atomic_roles.try_get_comp(12001, role) && role == 99);
+    atomic_roles.put(a, 4); atomic_roles.put(b, 7);
+    assert(atomic_roles.try_get_comp(12001, role) && role == 7);
+    assert(atomic_roles.try_get_comp(a, role) && role == 4);
+    assert(atomic_roles.try_get_comp(12001, role) && role == 4);
+    role = 99;
+    assert(!atomic_roles.try_get_comp(encode_mr(9,12001), role) && role == 99);
+    atomic_roles.put(12001, 0);
+    assert(atomic_roles.try_get_comp(12001, role) && role == 0);
+    assert(atomic_roles.try_get_comp(b, role) && role == 7);
+    role = 99;
+    assert(!atomic_roles.try_get_comp(99999, role) && role == 99);
+    atomic_roles.set_max_size(0);
+    assert(!atomic_roles.try_get_comp(12001, role) && role == 99);
+
     lru_cache<pfc::string8, bool> strings(2);
     strings.put(pfc::string8("abc"), true);
     bool found = false;

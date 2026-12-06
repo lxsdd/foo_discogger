@@ -72,6 +72,26 @@ public:
         return _cache_items_map.find(key) != _cache_items_map.end();
     }
 
+    // Copy under the same lock as role resolution. Nonzero-role keys stay
+    // exact; a global role-zero lookup may reuse the most recent matching ID.
+    bool try_get_comp(const key_t& key, value_t& out) {
+        std::lock_guard<std::mutex> lock(modify_mutex);
+        auto it = _cache_items_map.find(key);
+        const auto decoded = decode_mr(key);
+        if (it == _cache_items_map.end() && decoded.first == 0) {
+            for (auto node = _cache_items_list.begin(); node != _cache_items_list.end(); ++node) {
+                if (decode_mr(node->first).second == decoded.second) {
+                    it = _cache_items_map.find(node->first);
+                    break;
+                }
+            }
+        }
+        if (it == _cache_items_map.end()) return false;
+        out = it->second->second;
+        _cache_items_list.splice(_cache_items_list.begin(), _cache_items_list, it->second);
+        return true;
+    }
+
     // For encoded release keys, the zero-role key takes precedence. If neither
     // exact key exists, return the *complete encoded key* of the most recently
     // used release with the same Discogs ID (not merely its role index).
