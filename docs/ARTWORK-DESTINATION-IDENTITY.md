@@ -127,6 +127,23 @@ plans. These are conservative interruption detection, not a persisted list of
 affected media, crash-proof filesystem transaction, power-loss guarantee,
 automatic retry, rollback or protection against unrelated external writers.
 
+### Reentrant review is a current decision
+
+Confirmation runs on the UI thread and can pump callbacks. A nested review is
+refused. The displayed evidence is an owned snapshot, so a newer failure cannot
+invalidate its string storage. A newly dispatched failure received during
+confirmation invalidates that decision and retains the latest pending evidence.
+Only a current affirmative decision may retire the persistent marker; retirement
+failure keeps review pending. A rejected or preparation-only plan does not
+invalidate an otherwise current review. This is serialized UI reentrancy
+protection, not a general concurrent-thread synchronization mechanism.
+
+The original review class is exercised by twelve shared portable/native cases.
+Both original hosts additionally keep a real marker while an actual planner and
+original writer produce a newer failure during review, require the older Yes to
+leave that marker and all partial files unchanged, and require a fresh decision
+before a separately constructed new plan. No old plan is replayed or rolled back.
+
 ## Read-only observation after a failed writer
 
 For an actual non-noop write with an operation journal, keep an optional

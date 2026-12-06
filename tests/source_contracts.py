@@ -3963,7 +3963,7 @@ assert 'artwork_terminal_provider_lifetime_cases();' in (root / 'tests/artwork_n
 assert 'journal_.admit_operation(path, slot)' in identity_plan_source
 assert identity_plan_source.index('artwork_operation_state::dispatching', identity_plan_source.index('void execute(')) < identity_plan_source.index('const bool changed_or_identical = op.action()')
 assert 'if (!journal.plan_dispatched()) return;' in identity_plan_source
-assert 'if (!std::forward<Confirm>(confirm)(evidence)) return false;' in identity_plan_source
+assert 'if (!std::forward<Confirm>(confirm)(evidence.c_str()) || changed_during_review_) return false;' in identity_plan_source
 assert artwork_tasks.count('artwork_review.remember_failed(m_artwork_journal)') == 4
 assert 'if (!m_to_path_only && m_write_lease && !approve_new_artwork_request(' in artwork_tasks
 assert artwork_tasks.index('if (!approve_new_artwork_request(p_wnd))') < artwork_tasks.index('m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags)')
@@ -3986,7 +3986,7 @@ assert identity_plan_source.index('const bool changed_or_identical = op.action()
 assert artwork_tasks.count('artwork_restart_marker marker(m_artwork_marker_path);') == 2
 assert artwork_tasks.count('[&] { marker.arm(); }, [&] { marker.clear(); }') == 2
 assert 'const bool persisted_pending = marker.open_pending();' in artwork_tasks
-assert '}, persisted_pending);' in artwork_tasks
+assert '}, persisted_pending, [&] {' in artwork_tasks
 assert 'artwork_restart_boundary_cases();' in (root / 'tests/artwork_noop_test.cpp').read_text(encoding='utf-8-sig')
 assert 'phase = "restart-marker";' in identity_fixture
 assert 'DISCOGGER_ARTWORK_RESTART_PROCESS=PASS' in (root / 'tests/artwork_identity_native_test.cpp').read_text(encoding='utf-8-sig')
@@ -4122,3 +4122,14 @@ print('PASS: user-selected mapping backup is never truncated before validated si
 assert 'const auto units = binary_path.u8string();' in native_profile_qa
 assert 'const std::string utf8path(units.begin(), units.end());' in native_profile_qa
 assert 'const std::string path = "file://" + utf8path;' in native_profile_qa
+
+# Modal review must validate the current decision before retiring durable evidence.
+review_class = identity_plan_source.split('class artwork_recovery_review {', 1)[1].split('// Commit returns', 1)[0]
+assert 'if (reviewing_) return false;' in review_class
+assert 'const std::string evidence = report_.empty()' in review_class
+assert review_class.index('evidence.c_str()) || changed_during_review_') < review_class.index('if (commit_review) commit_review();') < review_class.index('pending_ = false;', review_class.index('if (commit_review)'))
+approve_path = artwork_tasks.split('static bool approve_new_artwork_request(', 1)[1].split('void download_art_task::start()', 1)[0]
+assert approve_path.index('uMessageBox(parent, warning.get_ptr()') < approve_path.index('}, persisted_pending, [&] {') < approve_path.index('marker.clear();')
+assert 'REENTRANT_REVIEW=PASS checks=13' in (root / 'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
+assert 'discogger_recovery_review_qa::run()' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+print('PASS: reentrant recovery review retains current evidence and retires the marker only after a valid decision.')

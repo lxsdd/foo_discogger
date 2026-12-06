@@ -10,6 +10,7 @@
 // Simulate Windows.h's min() macro during SDK header compilation.
 #define min(a,b) forbidden_windows_min_macro
 #include "../discogger_artwork_noop.h"
+#include "artwork_recovery_review_fixture.h"
 #undef min
 
 using discogger_write_safety::artwork_bytes_equal;
@@ -805,6 +806,7 @@ void artwork_failure_observation_cases() {
 }
 
 int main() {
+    assert(discogger_recovery_review_qa::run() == 12);
     artwork_failure_observation_cases();
     artwork_restart_boundary_cases();
     artwork_recovery_review_cases();
