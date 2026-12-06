@@ -3,6 +3,7 @@
 #include "file_info_manager.h"
 #include "native-artwork-identity-fixture.h"
 #include "artwork_recovery_review_fixture.h"
+#include "gzip_response_fixture.h"
 #include "discogger_artwork_restart_marker.h"
 #include "discogger_async_write_lease.h"
 #include "SDK/menu.h"
@@ -276,7 +277,10 @@ void run_populated_search_gui_qa() {
     // timing out on a missing success marker.
     std::pair<size_t, size_t> counts;
     std::size_t cache_checks = 0;
+    std::size_t gzip_checks = 0;
     try {
+        gzip_checks = run_gzip_response_fixture(myUncompress);
+        if (gzip_checks != 12) throw std::runtime_error("Missing original gzip response checks");
         DiscogsInterface isolated;
         cache_checks = isolated.runner_test_cache_lookup();
         if (cache_checks != 11) throw std::runtime_error("Missing original cache lookup checks");
@@ -301,6 +305,7 @@ void run_populated_search_gui_qa() {
     if (!out) throw std::runtime_error("Could not write synthetic GUI evidence.");
     out << "ARTISTS=1\\nRELEASES=5\\nTRACK_SELECTION_RECOVERY=PASS\\n";
     out << "MEMORY_CACHE_LOOKUP=PASS checks=" << cache_checks << " reads=3000\\n";
+    out << "ORIGINAL_GZIP_RESPONSE=PASS checks=" << gzip_checks << "\\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");
 }

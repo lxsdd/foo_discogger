@@ -429,3 +429,25 @@ nonloading release/master/artist calls against concurrent reset/resize, with no
 HTTP, profile or media writes. Existing native GUI and all package/upgrade gates
 still require qualification of the resulting SHA. Protected OAuth remains
 separate; source CI alone is not authenticated live acceptance.
+
+## Complete compressed response (independent review)
+
+The original gzip/zlib decoder accepts exactly one complete stream and checks
+that inflate consumed every input byte. Trailing bytes and concatenated members
+are rejected, including a suffix whose final ISIZE matches the first payload.
+Previously both fetchers could accept the first member as the whole response
+because decoded-size equality alone does not establish input consumption.
+Existing compressed/decoded size caps, CRC checks and caller-side failure gates
+remain in force. Multi-member decoding is not implemented; such input fails
+closed instead of silently publishing a partial response. A partially resolved
+zlib DLL is also a decode failure, not a null function-pointer call.
+
+The portable test compiles the verbatim production function from utils.cpp
+against system zlib; it supplies only the dynamic-library bindings, not a
+replacement implementation. Twelve shared positive/negative binary cases also
+call the actually linked myUncompress in each original Win32/x64 host: valid
+exact/oversized output, missing/truncated input, small output, bad CRC/ISIZE or
+method, trailing bytes, plausible forged final ISIZE and a second gzip member.
+The original-host evidence is a mandatory populated-GUI marker, not a source
+assertion. It uses no HTTP, credentials or user files. Authenticated network
+acceptance remains a separate protected exact-SHA milestone.

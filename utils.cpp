@@ -997,7 +997,9 @@ void unload_dlls()
 
 // replacement for zlib uncompress() that deals with 
 int myUncompress(Bytef *dest, uLongf *destLen, const Bytef *source, uLong sourceLen) {
-	z_stream stream;
+	// Advertised gzip support must never call a partially resolved DLL ABI.
+	if (!dllinflateInit2 || !dllinflate || !dllinflateEnd) return Z_STREAM_ERROR;
+	z_stream stream = {};
 	int err;
 
 	stream.next_in = (Bytef*)source;
@@ -1022,9 +1024,14 @@ int myUncompress(Bytef *dest, uLongf *destLen, const Bytef *source, uLong source
 	}
 
 	err = (*dllinflate)(&stream, Z_FINISH);
-	if (err != Z_STREAM_END) {
+	// A successful first member is not a successful complete HTTP response.
+	// In particular, suffix bytes (or another member with the same ISIZE)
+	// used to bypass both callers' decoded-size equality check. This decoder
+	// supports one complete gzip/zlib stream, never an ignored suffix.
+	if (err != Z_STREAM_END || stream.avail_in != 0) {
 		(*dllinflateEnd)(&stream);
-		if (err == Z_NEED_DICT || (err == Z_BUF_ERROR && stream.avail_in == 0)) {
+		if (err == Z_STREAM_END || err == Z_OK || err == Z_NEED_DICT ||
+			(err == Z_BUF_ERROR && stream.avail_in == 0)) {
 			return Z_DATA_ERROR;
 		}
 		return err;
