@@ -107,8 +107,12 @@ std::size_t run(const std::filesystem::path& folder) {
             }, idle);
     } catch (const io_failure&) { caught = true; }
     check(caught && reads == 2 && out.get_size() == 0);
+    // Keep the injected invalid count a runtime value. A constexpr n+1 at
+    // the one-byte probe makes MSVC diagnose an always-true template branch
+    // under /W4 /WX instead of executing this negative case.
+    volatile std::size_t excess = 1;
     check(!discogger_net::read_bounded_http_stream(out,
-        [](void*, std::size_t n) { return n + 1; }, idle) && out.get_size() == 0);
+        [&](void*, std::size_t n) { return n + excess; }, idle) && out.get_size() == 0);
     bool eof = false; caught = false;
     try {
         discogger_net::read_bounded_http_stream(out,
