@@ -323,7 +323,15 @@ assert "discogger_net::parse_http_status_code(status.c_str())" in fetcher
 assert "throw http_429_exception();" in fetcher
 # Both fetch entry points must limit compressed stream growth and reject
 # malicious gzip ISIZE before allocating a decoded buffer.
-assert fetcher.count("discogger_net::next_http_buffer_capacity(") == 2
+assert fetcher.count("discogger_net::read_bounded_http_stream(") == 2
+stream_reader = (root / "http_status_util.h").read_text(encoding="utf-8-sig")
+assert "const auto next = next_http_buffer_capacity(out.get_size());" in stream_reader
+assert "const auto done = read(&probe, 1);" in stream_reader
+assert "if (done == 0) { out.set_size(used); return true; }" in stream_reader
+for path in (".github/workflows/validation.yml", "scripts/run-msvc-unit-tests.ps1"):
+    assert "http_stream_test.cpp" in (root / path).read_text(encoding="utf-8-sig")
+assert "discogger_http_qa::run<MemoryBlock>" in (root / "tests/native-media-writer-qa.inc").read_text(encoding="utf-8-sig")
+assert "HTTP_STREAM=PASS checks=12" in (root / "scripts/host-discogger-gui.ps1").read_text(encoding="utf-8-sig")
 assert fetcher.count("discogger_net::acceptable_http_decoded_size(") == 2
 simple_log = fetcher[fetcher.index("void Fetcher::fetch_html_simple_log("):fetcher.index("void Fetcher::set_oauth(")]
 assert 'html = "";' in simple_log[:simple_log.index("try {")]

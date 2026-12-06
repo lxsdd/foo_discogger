@@ -1,0 +1,43 @@
+# Native mapping picker: readiness before text input
+
+The original upgrade adapter selects one exact filename Edit by HWND, dialog
+owner/PID, class, layout and ancestor handles/IDs. These identity constraints
+remain mandatory at every input boundary. Missing/replaced, reparented, foreign
+or unexpected-modal/foreground states fail immediately; they are not retried.
+
+A Shell focus transition may temporarily leave that same Edit disabled or
+read-only after it was initially selected and before Unicode input. The original
+adapter rejected this intermediate state immediately. The current adapter
+polls only readiness of the already selected target, for at most three seconds,
+at each pre-Unicode guard. No click, selection, text input or whole submission
+is replayed by this wait. Stable unavailability times out without Unicode input.
+Readback, post-entry inventory and confirmation retain their strict checks.
+
+The triggering shared-source CI failed during the guard immediately after
+`wait_focus`, with `EvidenceError: unsafe filename edit action`. That message
+did not distinguish readiness from all identity conditions. The transient
+read-only/disabled cases are independently reproduced at exactly that original
+call boundary; they are not claimed as a conclusive reconstruction of every
+native window attribute in that earlier run. Real receiving-SHA native package
+and predecessor-upgrade gates must still pass; no earlier donor PASS is reused.
+
+Regression coverage calls the original NativeFilePicker.enter_path, type_exact
+and HWND/ancestor checks through a synthetic Win32 input boundary. Positive
+cases permit transient readiness and exactly one Unicode submission. Negative
+cases cover permanent unavailability, replacement, reparenting, foreign ownership
+and foreground loss without Unicode/confirmation. Existing changed-target,
+post-entry read-only, path-readback, ambiguity, partial-input and close-failure
+tests remain required. These portable OS-boundary tests are not native host
+qualification. The existing real common-dialog preflight and original two-binary
+Win32/x64 upgrades exercise this same adapter and all existing export/profile,
+No-op/Cancel, clean-start and artifact gates unchanged.
+
+Run the focused portable suite from `scripts`:
+
+```bash
+python3 -m unittest test_mapping_upgrade_picker_churn test_mapping_upgrade_picker_input test_mapping_upgrade_picker
+```
+
+Full portable coverage remains in the existing validation.yml commands. No
+protected OAuth scope, product mapping semantics, profile injection, productive
+data, installation or binary delivery is added by this adapter correction.

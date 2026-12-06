@@ -59,6 +59,8 @@ jobs:
         run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 tests/http_status_parser_test.cpp -o /tmp/discogger-http-test
       - name: Run HTTP status regression tests
         run: /tmp/discogger-http-test
+      - name: Bounded HTTP stream inclusive cap, partial reads and error discard
+        run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 tests/http_stream_test.cpp -o /tmp/discogger-http-stream && /tmp/discogger-http-stream
       - name: Original gzip decoder complete-response and rejection regressions
         run: python3 tests/gzip_original_function_test.py
       - name: Compile and run abort-responsive network wait regressions

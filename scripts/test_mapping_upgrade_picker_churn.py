@@ -81,6 +81,24 @@ class FakeDialog:
         return value
 
 
+class FocusInput:
+    """Only the Win32 input boundary is synthetic; picker/fences stay original."""
+    def __init__(self, windows, on_focus):
+        self.u, self.on_focus = windows, on_focus
+    def point(self, h): return (10, 20)
+    def move(self, point): pass
+    def cursor(self): return (10, 20)
+    def mouse_click(self): self.u.actions.append(('focus-click', 7))
+    def wait_focus(self, h): self.on_focus()
+    def select_all(self, h): self.u.actions.append(('select', h))
+    def focused(self, h): return True
+    def selected_all(self, h): return True
+    def send(self, events):
+        raw = b''.join(int(v.ki.wScan).to_bytes(2, 'little') for v in events[::2])
+        self.u.value = raw.decode('utf-16-le')
+        self.u.actions.append(('unicode', self.u.value))
+
+
 class ChurnTests(unittest.TestCase):
     def setUp(self):
         self.u = FakeWin32()
@@ -250,6 +268,77 @@ class ChurnTests(unittest.TestCase):
     def test_shell_ancestor_id_change_blocks_confirmation(self):
         self.u.after_write=lambda:setattr(self.u.nodes[6],'cid',999)
         with self.assertRaisesRegex(RuntimeError,'target changed'):self.submit()
+        self.assert_no_confirm()
+
+    def real_entry(self, on_focus, on_wait):
+        # Exercise original enter_path -> type_exact -> original check_edit,
+        # with actual HWND inventory/role checks at the synthetic OS boundary.
+        self.p.enter_path = NativeFilePicker.enter_path.__get__(self.p)
+        original_wait = self.p.d.wait
+        def wait(test, label, timeout=15):
+            if label == 'native filename edit readiness':
+                self.assertEqual(timeout, 3)
+                value = test()
+                if value:
+                    return value
+                self.assertFalse(any(x[0] == 'unicode' for x in self.u.actions))
+                on_wait()
+            return original_wait(test, label, timeout)
+        self.p.d.wait = wait
+        return patch('mapping_upgrade_picker.NativePickerInput',
+                     return_value=FocusInput(self.u, on_focus))
+
+    def test_focus_readonly_transition_before_unicode(self):
+        with self.real_entry(lambda: setattr(self.u.nodes[7], 'style', 0x50010800),
+                             lambda: setattr(self.u.nodes[7], 'style', 0x50010000)):
+            self.assertEqual(self.submit(), 'shell')
+        self.assertEqual([x for x in self.u.actions if x[0] == 'unicode'],
+                         [('unicode', 'C:\\runner\\test-Ω.tm')])
+        self.assertIn(('confirm', 8), self.u.actions)
+
+    def test_focus_disabled_transition_before_unicode(self):
+        with self.real_entry(lambda: setattr(self.u.nodes[7], 'enabled', False),
+                             lambda: setattr(self.u.nodes[7], 'enabled', True)):
+            self.assertEqual(self.submit(), 'shell')
+        self.assertEqual(sum(x[0] == 'unicode' for x in self.u.actions), 1)
+
+    def test_focus_unavailable_timeout_sends_no_unicode(self):
+        with self.real_entry(lambda: setattr(self.u.nodes[7], 'enabled', False), lambda: None):
+            with self.assertRaisesRegex(RuntimeError, 'native filename edit readiness'):
+                self.submit()
+        self.assertFalse(any(x[0] == 'unicode' for x in self.u.actions))
+        self.assert_no_confirm()
+
+    def test_focus_readiness_never_retargets_replacement(self):
+        def replace():
+            self.u.nodes[70] = self.u.nodes.pop(7)
+            self.u.nodes[70].enabled = True
+        with self.real_entry(lambda: setattr(self.u.nodes[7], 'enabled', False), replace):
+            with self.assertRaisesRegex(RuntimeError, 'unsafe filename edit action'):
+                self.submit()
+        self.assertFalse(any(x[0] == 'unicode' for x in self.u.actions))
+        self.assert_no_confirm()
+
+    def test_focus_readiness_never_accepts_foreign_or_reparented(self):
+        for change in ('foreign', 'reparented'):
+            with self.subTest(change=change):
+                self.setUp()
+                def mutate():
+                    self.u.nodes[7].enabled = True
+                    if change == 'foreign': self.u.nodes[7].owned = False
+                    else:
+                        self.u.nodes[60] = self.u.nodes.pop(6)
+                        self.u.nodes[7].parent = 60
+                with self.real_entry(lambda: setattr(self.u.nodes[7], 'enabled', False), mutate):
+                    with self.assertRaises(RuntimeError): self.submit()
+                self.assertFalse(any(x[0] == 'unicode' for x in self.u.actions))
+                self.assert_no_confirm()
+
+    def test_focus_readiness_foreground_loss_is_not_retried(self):
+        with self.real_entry(lambda: setattr(self.u.nodes[7], 'enabled', False),
+                             lambda: setattr(self.u, 'foreground', 99)):
+            with self.assertRaisesRegex(RuntimeError, 'lost foreground'): self.submit()
+        self.assertFalse(any(x[0] == 'unicode' for x in self.u.actions))
         self.assert_no_confirm()
 
 if __name__ == '__main__': unittest.main()
