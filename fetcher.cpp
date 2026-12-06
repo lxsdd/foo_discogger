@@ -306,23 +306,12 @@ void Fetcher::fetch_url(const pfc::string8 &url, const pfc::string8 &params, pfc
 					throw network_exception("Error reading network response.");
 				}
 
-				// read stream...
-				out.set_size(1024);
-				size_t bufferUsed = 0;
-				for (;;) {
-					p_abort.check();
-					size_t delta = out.get_size() - bufferUsed;
-					size_t done = f->read(out.get_ptr() + bufferUsed, delta, p_abort);
-					bufferUsed += done;
-					if (done != delta) {
-						break;
-					}
-					const size_t next_capacity = discogger_net::next_http_buffer_capacity(out.get_size());
-                    if (!next_capacity)
-                        throw network_exception("Discogs response exceeds the 64 MiB safety limit.");
-                    out.set_size(next_capacity);
-				}
-				out.set_size(bufferUsed);
+                // Shared bounded reader retains the inclusive cap and requires EOF.
+                if (!discogger_net::read_bounded_http_stream(out,
+                        [&](void* destination, size_t bytes) {
+                            return f->read(destination, bytes, p_abort);
+                        }, [&] { p_abort.check(); }))
+                    throw network_exception("Discogs response exceeds the 64 MiB safety limit.");
 
 				// see if we must unzip buffer
 				if (out.get_size() >= 6 && out[0] == 0x1f && out[1] == 0x8b) {
@@ -482,23 +471,12 @@ void Fetcher::fetch_html_simple_log(const pfc::string8& url, const pfc::string8&
 					break;
 				}
 
-				// read stream...
-				buffer.set_size(1024);
-				size_t bufferUsed = 0;
-				for (;;) {
-					p_abort.check();
-					size_t delta = buffer.get_size() - bufferUsed;
-					size_t done = f->read(buffer.get_ptr() + bufferUsed, delta, p_abort);
-					bufferUsed += done;
-					if (done != delta) {
-						break;
-					}
-					const size_t next_capacity = discogger_net::next_http_buffer_capacity(buffer.get_size());
-                    if (!next_capacity)
-                        throw network_exception("Discogs response exceeds the 64 MiB safety limit.");
-                    buffer.set_size(next_capacity);
-				}
-				buffer.set_size(bufferUsed);
+                // Shared bounded reader retains the inclusive cap and requires EOF.
+                if (!discogger_net::read_bounded_http_stream(buffer,
+                        [&](void* destination, size_t bytes) {
+                            return f->read(destination, bytes, p_abort);
+                        }, [&] { p_abort.check(); }))
+                    throw network_exception("Discogs response exceeds the 64 MiB safety limit.");
 
 				// see if we must unzip buffer
 				if (buffer.get_size() >= 6 && buffer[0] == 0x1f && buffer[1] == 0x8b) {

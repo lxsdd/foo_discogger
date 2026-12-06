@@ -4,6 +4,7 @@
 #include "native-artwork-identity-fixture.h"
 #include "artwork_recovery_review_fixture.h"
 #include "gzip_response_fixture.h"
+#include "http_stream_fixture.h"
 #include "discogger_artwork_restart_marker.h"
 #include "discogger_async_write_lease.h"
 #include "SDK/menu.h"
@@ -278,7 +279,10 @@ void run_populated_search_gui_qa() {
     std::pair<size_t, size_t> counts;
     std::size_t cache_checks = 0;
     std::size_t gzip_checks = 0;
+    std::size_t stream_checks = 0;
     try {
+        stream_checks = discogger_http_qa::run<MemoryBlock>(folder / "native-http-stream");
+        if (stream_checks != 12) throw std::runtime_error("Missing original PFC HTTP stream checks");
         gzip_checks = run_gzip_response_fixture(myUncompress);
         if (gzip_checks != 12) throw std::runtime_error("Missing original gzip response checks");
         DiscogsInterface isolated;
@@ -306,6 +310,7 @@ void run_populated_search_gui_qa() {
     out << "ARTISTS=1\\nRELEASES=5\\nTRACK_SELECTION_RECOVERY=PASS\\n";
     out << "MEMORY_CACHE_LOOKUP=PASS checks=" << cache_checks << " reads=3000\\n";
     out << "ORIGINAL_GZIP_RESPONSE=PASS checks=" << gzip_checks << "\\n";
+    out << "HTTP_STREAM=PASS checks=" << stream_checks << "\\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");
 }

@@ -18,6 +18,44 @@ inline bool acceptable_http_decoded_size(std::size_t size) noexcept {
     return size != 0 && size <= max_http_response_bytes;
 }
 
+// Shared by the original full/preview fetchers. A full buffer does not prove
+// excess input: at the inclusive cap probe ONE byte for EOF without growing.
+// Short reads are not completion receipts; consume through an actual EOF.
+// Abort/I/O failures discard partial bytes while preserving their exception.
+template <typename Buffer, typename Read, typename CheckAbort>
+bool read_bounded_http_stream(Buffer& out, Read read, CheckAbort check_abort) {
+    out.set_size(0);
+    try {
+        check_abort();
+        out.set_size(1024);
+        std::size_t used = 0;
+        for (;;) {
+            check_abort();
+            if (used == out.get_size()) {
+                const auto next = next_http_buffer_capacity(out.get_size());
+                if (!next) {
+                    unsigned char probe = 0;
+                    const auto done = read(&probe, 1);
+                    check_abort();
+                    if (done != 0) { out.set_size(0); return false; }
+                    out.set_size(used);
+                    return true;
+                }
+                out.set_size(next);
+            }
+            const auto available = out.get_size() - used;
+            const auto done = read(out.get_ptr() + used, available);
+            check_abort();
+            if (done > available) { out.set_size(0); return false; }
+            used += done;
+            if (done == 0) { out.set_size(used); return true; }
+        }
+    } catch (...) {
+        out.set_size(0);
+        throw;
+    }
+}
+
 // HTTP rate-limit headers are untrusted. Reject signs, junk, overflow and
 // implausible counts before updating throttling state. A zero remaining count
 // is meaningful; a zero maximum must never authorize division.
