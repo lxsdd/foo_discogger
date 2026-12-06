@@ -345,15 +345,16 @@ static bool approve_new_artwork_request(HWND owner, std::filesystem::path* accep
             warning << evidence << "\n\nHave you reviewed the earlier result, and do you want to start a NEW request?";
             if (uMessageBox(parent, warning.get_ptr(), "Discogger: review incomplete artwork request",
                 MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_APPLMODAL) != IDYES) return false;
+            return true;
+        }, persisted_pending, [&] {
             if (persisted_pending) {
                 try { marker.clear(); }
                 catch (const discogger_write_safety::artwork_identity_error& e) {
                     report_marker_error(e.what());
-                    return false;
+                    throw;
                 }
             }
-            return true;
-        }, persisted_pending);
+        });
     } catch (const discogger_write_safety::artwork_identity_error& e) {
         report_marker_error(e.what());
     } catch (...) {

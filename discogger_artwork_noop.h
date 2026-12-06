@@ -602,23 +602,42 @@ inline std::string artwork_failure_report(const artwork_journal& journal) {
 // If formatting or the confirmation callback fails, retain the review latch.
 class artwork_recovery_review {
     bool pending_ = false;
+    bool reviewing_ = false;
+    bool changed_during_review_ = false;
     std::string report_;
 public:
     bool pending() const noexcept { return pending_; }
     void remember_failed(const artwork_journal& journal) noexcept {
         if (!journal.plan_dispatched()) return; // preparation/rejection only
         pending_ = true;
+        if (reviewing_) changed_during_review_ = true;
         try { report_ = artwork_failure_report(journal); }
         catch (...) { report_.clear(); }
     }
     template<class Confirm>
-    bool approve_new_request(Confirm&& confirm, bool persisted_pending = false) noexcept {
+    bool approve_new_request(Confirm&& confirm, bool persisted_pending = false,
+                             const std::function<void()>& commit_review = {}) noexcept {
+        // Modal UI confirmation can pump callbacks. A nested review cannot
+        // authorize work, and a newer failure invalidates the older decision.
+        if (reviewing_) return false;
         if (!pending_ && !persisted_pending) return true;
+        reviewing_ = true;
+        changed_during_review_ = false;
+        struct reset_review {
+            bool& active;
+            ~reset_review() { active = false; }
+        } reset{reviewing_};
         try {
-            const char* evidence = report_.empty()
+            // Own the displayed evidence across reentrant remember_failed(),
+            // which can replace/reallocate the current report string.
+            const std::string evidence = report_.empty()
                 ? "Previous artwork dispatch was interrupted; details unavailable. Inspect affected files."
-                : report_.c_str();
-            if (!std::forward<Confirm>(confirm)(evidence)) return false;
+                : report_;
+            if (!std::forward<Confirm>(confirm)(evidence.c_str()) || changed_during_review_) return false;
+            // Retire persistent evidence only after the current decision is
+            // accepted, and retain the latch when retirement itself fails.
+            if (commit_review) commit_review();
+            if (changed_during_review_) return false;
             pending_ = false;
             report_.clear();
             return true;

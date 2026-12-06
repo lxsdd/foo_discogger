@@ -612,7 +612,7 @@ FILE "synthetic-side-b.wav" WAVE
         }
         if(Test-Path -LiteralPath $guiEvidence -PathType Leaf){
             $evidence=Get-Content -LiteralPath $guiEvidence -Raw
-            if($evidence.Contains('ARTISTS=1') -and $evidence.Contains('RELEASES=5') -and $evidence.Contains('TRACK_SELECTION_RECOVERY=PASS')){
+            if($evidence.Contains('ARTISTS=1') -and $evidence.Contains('RELEASES=5') -and $evidence.Contains('TRACK_SELECTION_RECOVERY=PASS') -and $evidence.Contains('MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000') -and $evidence.Contains('ORIGINAL_GZIP_RESPONSE=PASS checks=12')){
                 $populated=$true;break
             }
         }
@@ -620,6 +620,8 @@ FILE "synthetic-side-b.wav" WAVE
         if($proc.HasExited){throw 'Host exited while populating synthetic native releases.'}
     }
     if(-not $populated){throw 'No native populated artist/release tree evidence.'}
+    Write-Host "DISCOGGER_MEMORY_CACHE_LOOKUP_${Architecture}=PASS checks=11 reads=3000"
+    Write-Host "DISCOGGER_ORIGINAL_GZIP_RESPONSE_${Architecture}=PASS checks=12"
     if(-not [DiscoggerWindowTest]::Responsive($reopened)){
         throw 'Populated native Find Releases GUI became unresponsive.'
     }
@@ -975,7 +977,7 @@ FILE "synthetic-side-b.wav" WAVE
             # C++ text-mode output is CRLF on Windows; compare logical lines,
             # not a hard-coded LF byte sequence.
             $proof=@(Get-Content -LiteralPath $sidecarMarker)
-            if($proof.Count -eq 11 -and
+            if($proof.Count -eq 12 -and
                $proof[0] -ceq 'NOOP=PASS' -and
                $proof[1] -ceq 'REPLACE=PASS' -and
                $proof[2] -ceq 'EMPTY=DENIED' -and
@@ -986,7 +988,8 @@ FILE "synthetic-side-b.wav" WAVE
                $proof[7] -cmatch '^NATIVE_IDENTITIES=PASS checks=([1-9][0-9]+)$' -and
                $proof[8] -ceq 'PREPARED_BATCH=PASS checks=5' -and
                $proof[9] -ceq 'PARTIAL_REVIEW_FRESH_PLAN=PASS' -and
-               $proof[10] -ceq 'SIDECAR_FAILURE_OBSERVATION=PASS checks=2'){
+               $proof[10] -ceq 'REENTRANT_REVIEW=PASS checks=13' -and
+               $proof[11] -ceq 'SIDECAR_FAILURE_OBSERVATION=PASS checks=2'){
                 $sidecarPassed=$true;break
             }
             throw 'Malformed runner-local sidecar success marker.'
@@ -998,6 +1001,7 @@ FILE "synthetic-side-b.wav" WAVE
     Write-Host "DISCOGGER_SIDECAR_ARTWORK_WRITE_NOOP_$Architecture=PASS"
     Write-Host ("DISCOGGER_NATIVE_ARTWORK_IDENTITIES_${Architecture}=PASS " + $proof[7])
     Write-Host ("DISCOGGER_PREPARED_ARTWORK_${Architecture}=PASS " + $proof[8])
+    Write-Host ("DISCOGGER_REENTRANT_ARTWORK_REVIEW_${Architecture}=PASS " + $proof[10])
 
     # Exercise production embedded artwork on the disposable FLAC only.
     $embeddedError=Join-Path $dir 'qa-embedded-error.txt'

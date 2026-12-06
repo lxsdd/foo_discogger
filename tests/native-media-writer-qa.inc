@@ -2,6 +2,9 @@
 // Never present in any ordinary user build or distributed DLL.
 #include "file_info_manager.h"
 #include "native-artwork-identity-fixture.h"
+#include "artwork_recovery_review_fixture.h"
+#include "gzip_response_fixture.h"
+#include "discogger_artwork_restart_marker.h"
 #include "discogger_async_write_lease.h"
 #include "SDK/menu.h"
 #include "SDK/input.h"
@@ -273,7 +276,14 @@ void run_populated_search_gui_qa() {
     // so the host CI reports the actual failed native assertion instead of
     // timing out on a missing success marker.
     std::pair<size_t, size_t> counts;
+    std::size_t cache_checks = 0;
+    std::size_t gzip_checks = 0;
     try {
+        gzip_checks = run_gzip_response_fixture(myUncompress);
+        if (gzip_checks != 12) throw std::runtime_error("Missing original gzip response checks");
+        DiscogsInterface isolated;
+        cache_checks = isolated.runner_test_cache_lookup();
+        if (cache_checks != 11) throw std::runtime_error("Missing original cache lookup checks");
         counts = g_discogs->find_release_dialog->runner_qa_populated_search_rows();
     } catch (const std::exception& e) {
         const auto diagnostic = folder / "qa-populated-gui-error.txt";
@@ -294,6 +304,8 @@ void run_populated_search_gui_qa() {
     std::ofstream out(evidence);
     if (!out) throw std::runtime_error("Could not write synthetic GUI evidence.");
     out << "ARTISTS=1\\nRELEASES=5\\nTRACK_SELECTION_RECOVERY=PASS\\n";
+    out << "MEMORY_CACHE_LOOKUP=PASS checks=" << cache_checks << " reads=3000\\n";
+    out << "ORIGINAL_GZIP_RESPONSE=PASS checks=" << gzip_checks << "\\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");
 }
@@ -1004,12 +1016,41 @@ void run_disposable_sidecar_artwork_qa() {
         const auto first_time=std::filesystem::last_write_time(a);
         if (!review.pending() || review.approve_new_request([](const char*){return false;}) || !review.pending())
             throw std::runtime_error("Declined partial-write review did not retain the latch");
+        // The confirmation may pump a newer failure callback. Exercise the
+        // original planner/writer, and keep the real marker until a fresh review.
+        const auto interrupted = folder / "recovery-new-failure.jpg";
+        const auto pi = path_for(interrupted);
+        const auto marker_path = folder / "reentrant-review.pending";
+        discogger_write_safety::artwork_restart_marker review_marker(marker_path);
+        review_marker.arm();
+        int retired = 0;
+        const bool stale_accepted = review.approve_new_request([&](const char*) {
+            discogger_write_safety::artwork_journal newer;
+            discogger_write_safety::artwork_batch_plan newer_plan(newer);
+            if (newer_plan.stage(pi.get_ptr(), {}, "synthetic-new-failure", true, 0, [&]() -> bool {
+                    MemoryBlock empty;
+                    g_discogs->write_image(empty, pi, abort, &newer);
+                    return true;
+                }) != admission::added) throw std::runtime_error("Cannot stage reentrant original writer");
+            bool failed = false;
+            try { newer_plan.execute([&] { abort.check(); }, [](size_t) {}); }
+            catch (const foo_discogs_exception&) { failed = true; }
+            if (!failed || newer.plan_dispatched() != 1 || newer.entries().size() != 1 ||
+                newer.entries()[0].state != receipt_state::preflight)
+                throw std::runtime_error("Reentrant original writer failure was not exercised");
+            review.remember_failed(newer);
+            return true;
+        }, true, [&] { review_marker.clear(); ++retired; });
+        if (stale_accepted || !review.pending() || retired != 0 || !std::filesystem::exists(marker_path) ||
+            std::filesystem::exists(interrupted) || std::filesystem::exists(b) || std::filesystem::exists(c) ||
+            discogger_native_identity_qa::read(a) != replacement || std::filesystem::last_write_time(a) != first_time)
+            throw std::runtime_error("Stale review cleared the marker or resumed an interrupted writer");
         if (!review.approve_new_request([&](const char* evidence){
                 const std::string report(evidence);
-                return report.find("recovery-second.jpg")!=std::string::npos &&
-                    report.find("recovery-third.jpg")!=std::string::npos &&
-                    report.find("synthetic-prepared") == std::string::npos;
-            }) || review.pending())
+                return report.find("recovery-new-failure.jpg")!=std::string::npos &&
+                    report.find("synthetic-new-failure") == std::string::npos;
+            }, true, [&] { review_marker.clear(); ++retired; }) || review.pending() ||
+            retired != 1 || std::filesystem::exists(marker_path))
             throw std::runtime_error("Explicit fresh-request review failed");
         discogger_write_safety::artwork_journal fresh;
         discogger_write_safety::artwork_batch_plan plan(fresh,discogger_write_safety::make_artwork_native_identity_reader(),discogger_write_safety::make_artwork_native_destination_reader(),discogger_write_safety::make_artwork_native_version_reader());
@@ -1023,6 +1064,8 @@ void run_disposable_sidecar_artwork_qa() {
             discogger_native_identity_qa::read(b)!=original || discogger_native_identity_qa::read(c)!=original)
             throw std::runtime_error("Fresh sidecar plan did not preserve the already-correct file");
     }
+    qa_sidecar_artwork_stage = "reentrant-review-class";
+    const auto review_checks = discogger_recovery_review_qa::run();
     qa_sidecar_artwork_stage = "native-identities";
     const auto identity_checks = discogger_native_identity_qa::run(folder / "native-artwork-identities",
         [&](const std::filesystem::path& path, const std::string& bytes) {
@@ -1067,6 +1110,7 @@ void run_disposable_sidecar_artwork_qa() {
     out << "NATIVE_IDENTITIES=PASS checks=" << identity_checks << "\n";
     out << "PREPARED_BATCH=PASS checks=" << prepared_checks << "\n";
     out << "PARTIAL_REVIEW_FRESH_PLAN=PASS\n";
+    out << "REENTRANT_REVIEW=PASS checks=" << review_checks + 1 << "\n";
     out << "SIDECAR_FAILURE_OBSERVATION=PASS checks=2\n";
     out.flush();
     if (!out) throw std::runtime_error("Cannot flush sidecar artwork QA.");
