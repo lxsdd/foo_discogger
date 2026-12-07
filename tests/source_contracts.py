@@ -4282,6 +4282,42 @@ assert 'const auto snapshot = capture_matching_files();' in match_entry
 assert 'std::vector<std::unique_ptr<const file_info_impl>>' in (root / 'tag_writer.h').read_text(encoding='utf-8-sig')
 print('PASS: all automatic matching phases share one per-attempt local metadata snapshot; physical write guards remain independent.')
 
+# The synthetic preview branch must filter the formatted child, never its parent.
+preview_child = tree_source.split('fake_hook_undefined_release(find_release_artist->master_releases[master_index]->sub_releases[j], search_formatted);', 1)[1].split('//set hook release', 1)[0]
+assert 'sub_item = search_formatted;' in preview_child
+assert '\n\t\t\t\t\t\t\titem = search_formatted;' not in preview_child
+assert 'const pfc::array_t<pfc::string>& filter_words_lowercase' in tree_source
+assert 'find_vec_by_id(' not in tree_source
+tree_utils = (root / 'find_release_utils.h').read_text(encoding='utf-8-sig')
+assert 'mounted_param(static_cast<LPARAM>(e.first->first)).is_master()' in tree_utils
+assert 'runner_qa_preview_child_filter()' in tree_source
+assert 'DISCOGGER_NATIVE_PREVIEW_CHILD_FILTER_QA=PASS' in (root / 'find_release_dialog.cpp').read_text(encoding='utf-8-sig')
+print('PASS: child preview filter uses child text and master identity lookup is row-kind scoped.')
+
+# Visible tree rows keep cache iterators; lazy child insertion must preserve them.
+assert 'typedef std::map<int, std::pair<row_col_data, flagreg>> cache_t;' in tree_utils
+assert 'cache.reserve(' not in tree_source
+assert 'it_cached_item != cache.end()' in tree_utils
+assert 'val != nullptr && it_cached_item != cache.end()' in tree_utils
+assert 'cache_parent == cache_ptr->cache.end()' in tree_source
+assert 'live.lParam != pItemExpanding->lParam' in tree_source
+assert 'master_it->second != pItemExpanding->hItem' in tree_source
+tree_header = (root / 'find_release_tree.h').read_text(encoding='utf-8-sig')
+assert 'void ExpandHit(int expected_lparam)' in tree_header
+assert 'item.lParam != expected_lparam' in tree_header
+assert 'row->second != item.hItem' in tree_header
+assert 'if (m_hit == accepted) m_hit = nullptr;' in tree_header
+assert 'growing.cache.emplace(i' in tree_source
+assert 'growing.SetCacheFlag(missing' in tree_source
+print('PASS: stable cache iterators, missing-row flag guards and exact pending expansion target checks.')
+cache_original = (root / 'tests/release_cache_original_test.py').read_text()
+assert '-D_GLIBCXX_DEBUG' in cache_original
+assert '/D_ITERATOR_DEBUG_LEVEL=2' in cache_original and '/MTd' in cache_original
+assert 'python3 tests/release_cache_original_test.py' in (root / '.github/workflows/validation.yml').read_text()
+assert "'tests/release_cache_original_test.py'" in (root / 'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'm_vec_ptr->clear(); m_cache_ptr->cache.clear();' in tree_header
+print('PASS: original cache lifetime regression runs with checked GCC and native MSVC iterators.')
+
 # Reject invalid topology and clear prior approval before evidence capture/routes.
 topology = matching.split('bool TagWriter::matching_release_tree_ready() const', 1)[1].split('matching_file_snapshot TagWriter::capture_matching_files()', 1)[0]
 for required in ('if (!disc) return false;', 'if (!disc->tracks[t]) return false;',
