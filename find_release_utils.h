@@ -17,26 +17,31 @@ const struct mounted_param {
 	mounted_param(size_t master_ndx, size_t release_ndx, bool bmaster, bool brelease)
 		: master_ndx(master_ndx), release_ndx(release_ndx), bmaster(bmaster), brelease(brelease) {}
 	mounted_param()
-		: master_ndx(~0), release_ndx(~0), bmaster(false), brelease(false) {}
+		: master_ndx(~size_t(0)), release_ndx(~size_t(0)), bmaster(false), brelease(false) {}
+
+	// Legacy row keys are nonnegative signed ints with two 16-bit fields.
+	// 9999 denotes an absent field. Reject unrepresentable coordinates rather
+	// than truncating, overflowing into another field or changing row kind.
+	bool valid_coordinates() const {
+		return (bmaster || brelease) &&
+			(!bmaster || (master_ndx <= 0x7fffU && master_ndx != 9999)) &&
+			(!brelease || (release_ndx <= 0xffffU && release_ndx != 9999));
+	}
 
 	bool is_master() const {
-		return bmaster && !brelease;
+		return bmaster && !brelease && valid_coordinates();
 	}
 	bool is_release() const {
-		return bmaster && brelease;
+		return bmaster && brelease && valid_coordinates();
 	}
 	bool is_nmrelease() const {
-		return !bmaster && brelease;
+		return !bmaster && brelease && valid_coordinates();
 	}
 
 	mounted_param(LPARAM lparam) {
-		if (lparam == 0) {
-			lparam = lparam;
-		}
-
-		if (lparam == pfc_infinite || lparam == -1) {
-			master_ndx = pfc_infinite;
-			release_ndx = pfc_infinite;
+		if (lparam < 0 || static_cast<unsigned long long>(lparam) > 0x7fffffffULL) {
+			master_ndx = ~size_t(0);
+			release_ndx = ~size_t(0);
 			bmaster = false;
 			brelease = false;
 		}
@@ -45,11 +50,16 @@ const struct mounted_param {
 			release_ndx = LOWORD(lparam);
 			bmaster = (master_ndx != 9999);
 			brelease = (release_ndx != 9999);
+			if (!valid_coordinates()) {
+				master_ndx = release_ndx = ~size_t(0);
+				bmaster = brelease = false;
+			}
 		}
 	}
 
 	t_size lparam() const {
-		t_size ires = ~0;
+		if (!valid_coordinates()) return ~t_size(0);
+		t_size ires = ~t_size(0);
 		if (is_release()) {
 			ires = master_ndx << 16;
 			ires |= release_ndx;

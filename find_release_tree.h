@@ -131,6 +131,7 @@ public:
     bool runner_qa_staged_master_publication(); // Native original-host test only.
     bool runner_qa_preview_child_filter();
     bool runner_qa_autofill_identity();
+    bool runner_qa_coordinate_identity();
 #endif
 
 	//artist done, update releases & apply filter

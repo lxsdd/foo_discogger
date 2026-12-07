@@ -4338,3 +4338,17 @@ assert 'Native matching retained invalid topology approval' in number_qa_source
 assert 'MATCHING_TOPOLOGY=PASS cases=4' in (root / 'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('MATCHING_TOPOLOGY=PASS cases=4')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
 print('PASS: invalid topology and read/route exceptions cannot retain prior matching approvals; original host topology proof required.')
+
+# Packed row identity must roundtrip without sentinel or upper-bit aliases.
+assert 'bool valid_coordinates() const' in tree_utils
+assert 'master_ndx <= 0x7fffU && master_ndx != 9999' in tree_utils
+assert 'release_ndx <= 0xffffU && release_ndx != 9999' in tree_utils
+assert 'static_cast<unsigned long long>(lparam) > 0x7fffffffULL' in tree_utils
+assert 'if (!valid_coordinates()) return ~t_size(0);' in tree_utils
+assert '(master_ndx << 16)' not in tree_source
+assert '(9999 << 16)' not in tree_source
+assert 'TREE_COORDINATE=PASS cases=10' in (root / 'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('TREE_COORDINATE=PASS cases=10')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
+assert 'python3 tests/tree_coordinate_original_test.py' in (root / '.github/workflows/validation.yml').read_text()
+assert "'tests/tree_coordinate_original_test.py'" in (root / 'scripts/run-msvc-unit-tests.ps1').read_text()
+print('PASS: checked packed coordinates reject sentinel, overflow and signed-key aliases in original and host regressions.')

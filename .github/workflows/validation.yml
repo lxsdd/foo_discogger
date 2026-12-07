@@ -67,6 +67,8 @@ jobs:
         run: python3 tests/release_cache_original_test.py
       - name: Original tree autofill stale identity and malformed ID regression
         run: python3 tests/tree_autofill_original_test.py
+      - name: Original packed tree coordinate roundtrip and alias rejection
+        run: python3 tests/tree_coordinate_original_test.py
       - name: Original OAuth ownership, concurrent signing and stale exchange regressions
         run: |
           python3 tests/fetch_oauth_original_test.py

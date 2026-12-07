@@ -1027,7 +1027,9 @@ rppair_t release_tree_cache::init_filter(const Artist_ptr artist, pfc::string8 f
 				}
 				else {
 					hook->set_master(&mr_p);
-					item = m_rt_manager->run_hook_columns(row_data, (master_ndx << 16) | 9999);
+					const mounted_param row(master_ndx, ~size_t(0), true, false);
+					item = m_rt_manager->run_hook_columns(row_data,
+						row.valid_coordinates() ? static_cast<int>(row.lparam()) : -1);
 				}
 
 				matches_master = check_match(item, filter, lcf_words);
@@ -1081,7 +1083,9 @@ rppair_t release_tree_cache::init_filter(const Artist_ptr artist, pfc::string8 f
 					}
 					else {
 						hook->set_release(&(artist->master_releases[master_ndx]->sub_releases[j]));
-						sub_item = m_rt_manager->run_hook_columns(row_data, (master_ndx << 16) | j);
+						const mounted_param row(master_ndx, j, true, true);
+						sub_item = m_rt_manager->run_hook_columns(row_data,
+							row.valid_coordinates() ? static_cast<int>(row.lparam()) : -1);
 					}
 
 					matches_release = check_match(sub_item, filter, lcf_words);
@@ -1135,7 +1139,9 @@ rppair_t release_tree_cache::init_filter(const Artist_ptr artist, pfc::string8 f
 				else {
 
 					hook->set_release(&(artist->releases[release_ndx]));
-					item = m_rt_manager->run_hook_columns(row_data, (9999 << 16) | release_ndx);
+					const mounted_param row(~size_t(0), release_ndx, false, true);
+					item = m_rt_manager->run_hook_columns(row_data,
+						row.valid_coordinates() ? static_cast<int>(row.lparam()) : -1);
 				}
 
 				matches_release = check_match(item, filter, lcf_words);
@@ -1874,6 +1880,31 @@ void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& ma
 }
 
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
+bool CFindReleaseTree::runner_qa_coordinate_identity() {
+    PFC_ASSERT(core_api::is_main_thread());
+    const size_t none = ~size_t(0);
+    const auto invalid = [](const mounted_param& row) {
+        return !row.is_master() && !row.is_release() && !row.is_nmrelease() &&
+            row.lparam() == ~t_size(0);
+    };
+    const mounted_param master(0, none, true, false);
+    if (!mounted_param(static_cast<LPARAM>(master.lparam())).is_master()) return false;
+    const mounted_param standalone(none, 0, false, true);
+    if (!mounted_param(static_cast<LPARAM>(standalone.lparam())).is_nmrelease()) return false;
+    const mounted_param child(0, 0, true, true);
+    if (!mounted_param(static_cast<LPARAM>(child.lparam())).is_release()) return false;
+    if (!invalid(mounted_param(9999, none, true, false))) return false;
+    if (!invalid(mounted_param(none, 9999, false, true))) return false;
+    if (!invalid(mounted_param(0, 65536, true, true))) return false;
+    if (!invalid(mounted_param(32768, none, true, false))) return false;
+    if (!invalid(mounted_param(LPARAM(-2)))) return false;
+    const mounted_param edge(32767, 65535, true, true);
+    const mounted_param restored(static_cast<LPARAM>(edge.lparam()));
+    if (!restored.is_release() || restored.master_ndx != 32767 || restored.release_ndx != 65535) return false;
+    if (!invalid(mounted_param(static_cast<LPARAM>(0x270f270f)))) return false;
+    return true;
+}
+
 bool CFindReleaseTree::runner_qa_autofill_identity() {
     PFC_ASSERT(core_api::is_main_thread());
     id_tracer tracer;
