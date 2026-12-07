@@ -10,6 +10,7 @@
 #include "find_release_dialog.h"
 #include "find_release_tree.h"
 #include "discogger_tree_snapshot.h"
+#include "discogger_release_id.h"
 const size_t WINE_CHILDREN = 99999;
 
 const size_t TRACER_IMG_NDX = 3;
@@ -1333,7 +1334,9 @@ int CFindReleaseTree::get_param_id_master(mounted_param myparam) {
         myparam.master_ndx >= m_find_release_artist->master_releases.get_count())
         return pfc_infinite;
     const auto& master = m_find_release_artist->master_releases[myparam.master_ndx];
-    return master ? atoi(master->id) : pfc_infinite;
+    unsigned long id = 0;
+    return master && discogger_search::parse_positive_discogs_id(master->id.get_ptr(), id) ?
+        static_cast<int>(id) : -1;
 }
 
 // ON RELEASE SELECTED
@@ -1805,6 +1808,52 @@ void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& ma
 }
 
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
+bool CFindReleaseTree::runner_qa_autofill_identity() {
+    PFC_ASSERT(core_api::is_main_thread());
+    id_tracer tracer;
+    CFindReleaseTree probe(m_dlg, &tracer);
+    Artist_ptr artist = std::make_shared<Artist>("410601");
+    auto master = std::make_shared<MasterRelease>("410602");
+    master->main_release_id = "410603";
+    auto standalone = std::make_shared<Release>("410604");
+    auto child = std::make_shared<Release>("410605");
+    master->sub_releases.append_single(child);
+    artist->master_releases.append_single(master);
+    artist->releases.append_single(standalone);
+    probe.m_find_release_artist = artist;
+    const mounted_param m(0, ~size_t(0), true, false);
+    const mounted_param r(~size_t(0), 0, false, true);
+    const mounted_param c(0, 0, true, true);
+    const size_t denied = ~size_t(0);
+    // Same coordinates after a rebuild are not the same provider identity.
+    if (probe.get_autofill_release_id(r, 410604) != 410604) return false;
+    if (probe.get_autofill_release_id(r, 410600) != denied) return false;
+    if (probe.get_autofill_release_id(c, 410605) != 410605) return false;
+    if (probe.get_autofill_release_id(c, 410600) != denied) return false;
+    if (probe.get_autofill_release_id(m, 410602) != 410603) return false;
+    tracer.master_id = 410600; tracer.release_id = 410699;
+    if (probe.get_autofill_release_id(m, 410600) != denied) return false;
+    tracer.master_id = pfc_infinite; tracer.release_id = pfc_infinite;
+    probe.m_idtracer_p = nullptr;
+    if (probe.get_autofill_release_id(m, 410602) != 410603) return false;
+    probe.m_idtracer_p = &tracer;
+    master->main_release_id = "2147483648";
+    if (probe.get_autofill_release_id(m, 410602) != denied) return false;
+    master->main_release_id = "410603";
+    master->id = "410602junk";
+    if (probe.get_param_id_master(m) != -1) return false;
+    master->id = "410602";
+    tracer.master_id = 410602; tracer.release_id = 410699;
+    if (probe.get_autofill_release_id(m, 410602) != 410699) return false;
+    tracer.master_id = pfc_infinite; tracer.release_id = 410605;
+    master->sub_releases[0].reset();
+    master->sub_releases.append_single(child);
+    if (probe.get_autofill_release_id(m, 410602) != 410605) return false;
+    child->id = "410605junk";
+    if (probe.get_autofill_release_id(m, 410602) != 410603) return false;
+    return true;
+}
+
 bool CFindReleaseTree::runner_qa_preview_child_filter() {
     PFC_ASSERT(core_api::is_main_thread());
     // Real cache iterator retained by a visible row across lazy insertion.
@@ -2325,32 +2374,42 @@ LRESULT CFindReleaseTree::OnReleaseTreeSelChanged(int, LPNMHDR hdr, BOOL& bHandl
 //note:	some_id can be a master, release or nm-release
 //			includes tracer checking (!master_id and release id)
 size_t CFindReleaseTree::get_autofill_release_id(mounted_param myparam, size_t some_id) {
+    const size_t unavailable = ~size_t(0);
+    const auto parse_id = [](const pfc::string8& raw) -> size_t {
+        unsigned long parsed = 0;
+        return discogger_search::parse_positive_discogs_id(raw.get_ptr(), parsed) ?
+            static_cast<size_t>(parsed) : ~size_t(0);
+    };
 
-    // No stale row (master or standalone) may overwrite the release ID edit.
+    // Coordinates alone do not prove identity after an artist/cache rebuild.
+    // The caller's cached ID must still identify the actual current row.
     if (!myparam.is_master()) {
-        return get_param_id(myparam).get_length() ? some_id : ~size_t(0);
+        const size_t current_id = parse_id(get_param_id(myparam));
+        return current_id != unavailable && current_id == some_id ?
+            current_id : unavailable;
     }
     if (!m_find_release_artist ||
         myparam.master_ndx >= m_find_release_artist->master_releases.get_count())
-        return ~size_t(0);
+        return unavailable;
     const MasterRelease_ptr master = m_find_release_artist->master_releases[myparam.master_ndx];
-    if (!master) return ~size_t(0);
+    if (!master) return unavailable;
+    const size_t current_master = parse_id(master->id);
+    if (current_master == unavailable || current_master != some_id)
+        return unavailable;
 
-    // Missing main_release_id is not the numeric release ID 0.
-    const size_t main_id = is_number(master->main_release_id.c_str()) ?
-        static_cast<size_t>(atoi(master->main_release_id.c_str())) : ~size_t(0);
-
-    // Artist/master/release tracer: prefer the user's exact release.
-    if (m_idtracer_p->has_master() && m_idtracer_p->has_release() &&
-        m_idtracer_p->master_id == some_id)
+    const size_t main_id = parse_id(master->main_release_id);
+    const bool valid_tracer = m_idtracer_p && m_idtracer_p->has_release() &&
+        m_idtracer_p->release_id > 0 &&
+        m_idtracer_p->release_id <= static_cast<size_t>(INT_MAX);
+    // Preserve an explicit exact master/release lookup, after row identity.
+    if (valid_tracer && m_idtracer_p->has_master() &&
+        m_idtracer_p->master_id == current_master)
         return m_idtracer_p->release_id;
 
-    // Release-only tracer: inspect loaded children, skipping partial nulls.
-    if (!m_idtracer_p->has_master() && m_idtracer_p->has_release()) {
+    if (valid_tracer && !m_idtracer_p->has_master()) {
         for (size_t j = 0; j < master->sub_releases.get_count(); ++j) {
             const auto& child = master->sub_releases[j];
-            if (child && is_number(child->id.c_str()) &&
-                atoi(child->id.c_str()) == m_idtracer_p->release_id)
+            if (child && parse_id(child->id) == m_idtracer_p->release_id)
                 return m_idtracer_p->release_id;
         }
     }
