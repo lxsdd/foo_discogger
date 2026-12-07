@@ -169,7 +169,8 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     const BOOL replaced_snapshot = MoveFileExW(replacement_file.c_str(), snapshot_file.c_str(),
         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
     const DWORD replace_error = replaced_snapshot ? ERROR_SUCCESS : GetLastError();
-    require(replaced_snapshot != 0, "Cannot replace synthetic metadata identity fixture, Win32=" + std::to_string(replace_error));
+    if (!replaced_snapshot)
+        throw std::runtime_error("Cannot replace synthetic metadata identity fixture, Win32=" + std::to_string(replace_error));
     std::filesystem::last_write_time(snapshot_file, snapshot_time);
     check(read(snapshot_file) == "identical-metadata-fixture" &&
           std::filesystem::last_write_time(snapshot_file) == snapshot_time,
