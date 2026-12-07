@@ -83,6 +83,9 @@ private:
 	size_t m_current_minute;
 
 	http_client::ptr client;
+	void fetch_url_impl(const pfc::string8& url, const pfc::string8& params,
+        pfc::array_t<t_uint8>& out, abort_callback& p_abort, bool use_oauth,
+        const pfc::string8& content_type);
 
 public:
 	Fetcher() {

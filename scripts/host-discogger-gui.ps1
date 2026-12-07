@@ -612,7 +612,7 @@ FILE "synthetic-side-b.wav" WAVE
         }
         if(Test-Path -LiteralPath $guiEvidence -PathType Leaf){
             $evidence=Get-Content -LiteralPath $guiEvidence -Raw
-            if($evidence.Contains('ARTISTS=1') -and $evidence.Contains('RELEASES=5') -and $evidence.Contains('TRACK_SELECTION_RECOVERY=PASS') -and $evidence.Contains('MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000') -and $evidence.Contains('ORIGINAL_GZIP_RESPONSE=PASS checks=12') -and $evidence.Contains('HTTP_STREAM=PASS checks=12')){
+            if($evidence.Contains('ARTISTS=1') -and $evidence.Contains('RELEASES=5') -and $evidence.Contains('TRACK_SELECTION_RECOVERY=PASS') -and $evidence.Contains('MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000') -and $evidence.Contains('ORIGINAL_GZIP_RESPONSE=PASS checks=12') -and $evidence.Contains('HTTP_STREAM=PASS checks=22')){
                 $populated=$true;break
             }
         }
@@ -622,7 +622,7 @@ FILE "synthetic-side-b.wav" WAVE
     if(-not $populated){throw 'No native populated artist/release tree evidence.'}
     Write-Host "DISCOGGER_MEMORY_CACHE_LOOKUP_${Architecture}=PASS checks=11 reads=3000"
     Write-Host "DISCOGGER_ORIGINAL_GZIP_RESPONSE_${Architecture}=PASS checks=12"
-    Write-Host "DISCOGGER_HTTP_STREAM_${Architecture}=PASS checks=12"
+    Write-Host "DISCOGGER_HTTP_STREAM_${Architecture}=PASS checks=22"
     if(-not [DiscoggerWindowTest]::Responsive($reopened)){
         throw 'Populated native Find Releases GUI became unresponsive.'
     }

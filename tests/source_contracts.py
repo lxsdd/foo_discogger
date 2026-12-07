@@ -331,7 +331,7 @@ assert "if (done == 0) { out.set_size(used); return true; }" in stream_reader
 for path in (".github/workflows/validation.yml", "scripts/run-msvc-unit-tests.ps1"):
     assert "http_stream_test.cpp" in (root / path).read_text(encoding="utf-8-sig")
 assert "discogger_http_qa::run<MemoryBlock>" in (root / "tests/native-media-writer-qa.inc").read_text(encoding="utf-8-sig")
-assert "HTTP_STREAM=PASS checks=12" in (root / "scripts/host-discogger-gui.ps1").read_text(encoding="utf-8-sig")
+assert "HTTP_STREAM=PASS checks=22" in (root / "scripts/host-discogger-gui.ps1").read_text(encoding="utf-8-sig")
 assert fetcher.count("discogger_net::acceptable_http_decoded_size(") == 2
 simple_log = fetcher[fetcher.index("void Fetcher::fetch_html_simple_log("):fetcher.index("void Fetcher::set_oauth(")]
 assert 'html = "";' in simple_log[:simple_log.index("try {")]
@@ -408,7 +408,8 @@ assert 'out.set_size(0);' in network_fetch[network_fetch.index("catch (const std
 assert 'throw network_exception("Discogs request failed; response discarded.");' in network_fetch
 # An already-aborted request must not pretend success with a reused output
 # array; the normal modeless cancellation path must be reached.
-preflight = network_fetch[:network_fetch.index("pfc::string8 msg_average;")]
+network_impl = network_fetch[network_fetch.index("void Fetcher::fetch_url_impl("):]
+preflight = network_impl[:network_impl.index("pfc::string8 msg_average;")]
 assert "out.set_size(0);" in preflight
 assert preflight.index("out.set_size(0);") < preflight.index("p_abort.check();")
 assert "catch (exception_aborted)" not in preflight
@@ -4209,3 +4210,16 @@ metadata_host_fixture = (root / 'tests/native-media-writer-qa.inc').read_text(en
 assert 'DISCOGGER_NATIVE_METADATA_SNAPSHOT_IDENTITY=PASS' in metadata_host_fixture
 assert metadata_host_fixture.index('if (!replaced_rejected || replaced_callback ||') < metadata_host_fixture.index('const auto marker = folder / "qa-stale-disk-rejected.txt";')
 print('PASS: physical metadata snapshots retain and revoke file IDs; actual host replacement/no-op/recovery regression is mandatory.')
+
+network_source = (root / 'fetcher.cpp').read_text(encoding='utf-8-sig')
+public_text_boundary = network_source.split('void Fetcher::fetch_html(', 1)[1].split('void Fetcher::fetch_url(', 1)[0]
+public_byte_boundary = network_source.split('void Fetcher::fetch_url(', 1)[1].split('void Fetcher::fetch_url_impl(', 1)[0]
+assert 'discard_failed_http_output' in public_text_boundary and 'html = ""' in public_text_boundary
+assert 'p_abort.check();' in public_text_boundary
+assert 'discard_failed_http_output' in public_byte_boundary and 'out.set_size(0)' in public_byte_boundary
+assert 'p_abort.check();' in public_byte_boundary
+assert 'fetch_url_impl(url, params, out, p_abort, use_oauth, content_type)' in public_byte_boundary
+assert 'Cancellation after EOF/decode still invalidates publication.' in network_source
+assert 'if (stream_checks != 22)' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+assert 'python3 tests/fetch_output_original_test.py' in (root / '.github/workflows/validation.yml').read_text()
+print('PASS: original public response boundaries discard failures and retain expanded mandatory native publication regression.')

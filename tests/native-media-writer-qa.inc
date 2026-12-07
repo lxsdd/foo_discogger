@@ -282,7 +282,7 @@ void run_populated_search_gui_qa() {
     std::size_t stream_checks = 0;
     try {
         stream_checks = discogger_http_qa::run<MemoryBlock>(folder / "native-http-stream");
-        if (stream_checks != 12) throw std::runtime_error("Missing original PFC HTTP stream checks");
+        if (stream_checks != 22) throw std::runtime_error("Missing original PFC HTTP stream/publication checks");
         gzip_checks = run_gzip_response_fixture(myUncompress);
         if (gzip_checks != 12) throw std::runtime_error("Missing original gzip response checks");
         DiscogsInterface isolated;

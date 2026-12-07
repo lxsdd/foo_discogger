@@ -66,12 +66,22 @@ std::ostream& operator<<(std::ostream& os, std::chrono::nanoseconds ns)
 }
 
 void Fetcher::fetch_html(const pfc::string8 &url, const pfc::string8 &params, pfc::string8 &html, abort_callback &p_abort, bool use_oauth) {
-	pfc::array_t<t_uint8> buffer;
-	fetch_url(url, params, buffer, p_abort, use_oauth, "application/xml");
-	html = pfc::string8((char*)buffer.get_ptr(), buffer.get_size());
+    discogger_net::discard_failed_http_output([&] {
+        pfc::array_t<t_uint8> buffer;
+        fetch_url(url, params, buffer, p_abort, use_oauth, "application/xml");
+        p_abort.check();
+        html = pfc::string8((char*)buffer.get_ptr(), buffer.get_size());
+    }, [&] { html = ""; });
 }
 
 void Fetcher::fetch_url(const pfc::string8 &url, const pfc::string8 &params, pfc::array_t<t_uint8> & out, abort_callback &p_abort, bool use_oauth, const pfc::string8 &content_type) {
+    discogger_net::discard_failed_http_output([&] {
+        fetch_url_impl(url, params, out, p_abort, use_oauth, content_type);
+        p_abort.check();
+    }, [&] { out.set_size(0); });
+}
+
+void Fetcher::fetch_url_impl(const pfc::string8 &url, const pfc::string8 &params, pfc::array_t<t_uint8> & out, abort_callback &p_abort, bool use_oauth, const pfc::string8 &content_type) {
 
     // Cancellation is not a successful, empty HTTP response. A caller may
     // reuse its output buffer, so invalidate it before checking the abort.
@@ -328,6 +338,8 @@ void Fetcher::fetch_url(const pfc::string8 &url, const pfc::string8 &params, pfc
                         throw network_exception("Invalid or truncated gzip response.");
 					out = unzipped;
 				}
+                // Cancellation after EOF/decode still invalidates publication.
+                p_abort.check();
 				break;
 			}
 			catch (http_429_exception) {
