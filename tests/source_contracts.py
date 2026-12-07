@@ -4235,3 +4235,17 @@ for begin, end in (("// RATE_PREPARE_BEGIN:", "// RATE_PREPARE_END"),
     assert "interruptible_wait(" not in transaction
 assert "tests/fetch_rate_original_test.py" in workflow
 print("PASS: short rate state transactions exclude logging, network and throttle sleeps; behavioral contention tests wired.")
+
+# Original OAuth lifetime regressions run in portable and both native lanes.
+oauth_header = (root / "fetcher.h").read_text(encoding="utf-8-sig")
+assert "std::shared_ptr<oauth_state> m_oauth_state;" in oauth_header
+assert "std::mutex m_oauth_mutex;" in oauth_header
+assert "delete oauth;" not in oauth_header
+assert "request_token->setPin(" not in fetcher
+assert "attempt != m_request_attempt" in fetcher
+assert "request != request_token" in fetcher
+assert "tests/fetch_oauth_original_test.py" in workflow
+native_units = (root / "scripts/run-msvc-unit-tests.ps1").read_text()
+assert "tests/fetch_oauth_original_test.py" in native_units
+assert "--compiler cl --qa" in native_units
+print("PASS: original OAuth ownership, allocation, concurrent signing and stale exchange regressions wired to both native lanes.")

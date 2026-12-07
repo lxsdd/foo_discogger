@@ -573,64 +573,57 @@ void Fetcher::set_oauth(const pfc::string8 &token, const pfc::string8 &token_sec
 	if (any && (!all || !runner || std::strcmp(runner, "true") != 0)) {
 		throw foo_discogs_exception("Incomplete or unauthorized runner OAuth configuration.");
 	}
-	if (all) {
-		consumer = new OAuth::Consumer(key, secret);
-		oauth_token = access;
-		oauth_token_secret = access_secret;
-		init_oauth();
-		return;
-	}
+    if (all) {
+        std::lock_guard<std::mutex> lock(m_oauth_mutex);
+        auto next = std::make_shared<oauth_state>(key, secret, access, access_secret);
+        m_oauth_state = std::move(next);
+        request_token.reset();
+        m_request_attempt.reset();
+        return;
+    }
 #endif
-	consumer = new OAuth::Consumer(CONSUMER_KEY, CONSUMER_SECRET);
-	oauth_token = token;
-	oauth_token_secret = token_secret;
-	init_oauth();
+    std::lock_guard<std::mutex> lock(m_oauth_mutex);
+    auto next = std::make_shared<oauth_state>(CONSUMER_KEY, CONSUMER_SECRET, token, token_secret);
+    m_oauth_state = std::move(next);
+    request_token.reset();
+    m_request_attempt.reset();
 }
 
 void Fetcher::init_oauth() {
-	if (!oauth_token.get_length() && !oauth_token_secret.get_length()) {
-		if (oauth != nullptr) {
-			delete oauth;
-			oauth = nullptr;
-		}
-		if (access_token != nullptr) {
-			delete access_token;
-			access_token = nullptr;
-		}
-		oauth = new OAuth::Client(consumer);
-	}
-	else {
-		if (access_token != nullptr) {
-			delete access_token;
-			access_token = nullptr;
-		}
-		if (oauth != nullptr) {
-			delete oauth;
-			oauth = nullptr;
-		}
-		access_token = new OAuth::Token(oauth_token.get_ptr(), oauth_token_secret.get_ptr());
-		oauth = new OAuth::Client(consumer, access_token);
-	}
+    std::lock_guard<std::mutex> lock(m_oauth_mutex);
+    auto current = m_oauth_state;
+    auto next = current ? std::make_shared<oauth_state>(current->consumer.key(), current->consumer.secret(),
+                                                      current->token, current->secret)
+                        : std::make_shared<oauth_state>(CONSUMER_KEY, CONSUMER_SECRET, "", "");
+    m_oauth_state = std::move(next);
+    request_token.reset();
+    m_request_attempt.reset();
 }
 
 void Fetcher::update_oauth(const pfc::string8 &token, const pfc::string8 &token_secret) {
-	if (token == oauth_token && token_secret == oauth_token_secret) {
-		return;
-	}
-	oauth_token = token;
-	oauth_token_secret = token_secret;
-	init_oauth();
+    std::lock_guard<std::mutex> lock(m_oauth_mutex);
+    auto current = m_oauth_state;
+    if (current && token == current->token && token_secret == current->secret) return;
+    auto next = current ? std::make_shared<oauth_state>(current->consumer.key(), current->consumer.secret(),
+                                                      token, token_secret)
+                        : std::make_shared<oauth_state>(CONSUMER_KEY, CONSUMER_SECRET, token, token_secret);
+    m_oauth_state = std::move(next);
+    request_token.reset();
+    m_request_attempt.reset();
 }
 
 void Fetcher::test_oauth(const pfc::string8 &token, const pfc::string8 &token_secret, abort_callback &p_abort) {
-	OAuth::Consumer c = OAuth::Consumer(CONSUMER_KEY, CONSUMER_SECRET);
-	OAuth::Token at = OAuth::Token(token.get_ptr(), token_secret.get_ptr());
-	OAuth::Client oa = OAuth::Client(&c, &at);
+    pfc::string8 url;
+    {
+        std::lock_guard<std::mutex> lock(m_oauth_mutex);
+        OAuth::Consumer c = OAuth::Consumer(CONSUMER_KEY, CONSUMER_SECRET);
+        OAuth::Token at = OAuth::Token(token.get_ptr(), token_secret.get_ptr());
+        OAuth::Client oa = OAuth::Client(&c, &at);
 
-	const char *identity = "https://api.discogs.com/oauth/identity"; 
-	pfc::string8 url = "";
-	url << identity << "?";
-	url << oa.getURLQueryString(OAuth::Http::Get, identity, "").c_str();
+        const char *identity = "https://api.discogs.com/oauth/identity"; 
+        url << identity << "?";
+        url << oa.getURLQueryString(OAuth::Http::Get, identity, "").c_str();
+    }
 
 	pfc::string8 html;
 	// throws network_exception on error
@@ -638,61 +631,75 @@ void Fetcher::test_oauth(const pfc::string8 &token, const pfc::string8 &token_se
 }
 
 pfc::string8 Fetcher::oauth_sign_url_header(const pfc::string8& url, const pfc::string8& params) {
-	pfc::string8 oauth_header;
-	if (params.get_length()) {
-		pfc::string8 tmp = url;
-		tmp << "?" << params;
-		oauth_header = oauth->getFormattedHttpHeader(OAuth::Http::Get, tmp.get_ptr()).c_str();
-	}
-	else {
-		oauth_header = oauth->getFormattedHttpHeader(OAuth::Http::Get, url.get_ptr()).c_str();
-	}
-
-	return oauth_header;
+    std::lock_guard<std::mutex> lock(m_oauth_mutex);
+    auto state = m_oauth_state;
+    if (!state) throw network_exception("OAuth is not initialized.");
+    pfc::string8 signed_url(url);
+    if (params.get_length()) signed_url << "?" << params;
+    return state->client->getFormattedHttpHeader(OAuth::Http::Get, signed_url.get_ptr()).c_str();
 }
 
 pfc::string8 Fetcher::get_oauth_authorize_url(abort_callback &p_abort) {
-	OAuth::Client oa = OAuth::Client(consumer);
-
-	pfc::string8 oauth_query_str = oa.getURLQueryString(OAuth::Http::Get, REQUEST_TOKEN_URL).c_str();
-
-	pfc::string8 html;
-	fetch_html(REQUEST_TOKEN_URL, oauth_query_str, html, p_abort, false);
-
-	// Contains oauth_token and oauth_token_secret; never log raw body.
+    p_abort.check();
+    std::shared_ptr<oauth_state> state;
+    auto attempt = std::make_shared<const char>(0);
+    pfc::string8 oauth_query_str;
+    {
+        std::lock_guard<std::mutex> lock(m_oauth_mutex);
+        state = m_oauth_state;
+        if (!state) throw network_exception("OAuth is not initialized.");
+        OAuth::Client oa(&state->consumer);
+        oauth_query_str = oa.getURLQueryString(OAuth::Http::Get, REQUEST_TOKEN_URL).c_str();
+        m_request_attempt = attempt;
+        request_token.reset();
+    }
+    pfc::string8 html;
+    fetch_html(REQUEST_TOKEN_URL, oauth_query_str, html, p_abort, false);
+    p_abort.check();
     log_msg("OAuth request-token response received (redacted).");
-
-	if (request_token != nullptr) {
-		delete request_token;
-		request_token = nullptr;
-	}
-	OAuth::Token t = OAuth::Token::extract(html.get_ptr());
-	request_token = new OAuth::Token(t.key(), t.secret());
-
-	pfc::string8 auth_url;
-	auth_url << AUTHORIZE_URL << "?oauth_token=" << request_token->key().c_str();
-	return auth_url;
+    // Contains credentials: neither the response nor signed query is logged.
+    OAuth::Token parsed = OAuth::Token::extract(html.get_ptr());
+    auto next = std::make_shared<OAuth::Token>(parsed.key(), parsed.secret());
+    pfc::string8 auth_url;
+    auth_url << AUTHORIZE_URL << "?oauth_token=" << next->key().c_str();
+    {
+        std::lock_guard<std::mutex> lock(m_oauth_mutex);
+        p_abort.check();
+        if (state != m_oauth_state || attempt != m_request_attempt)
+            throw network_exception("OAuth authorization changed; request a fresh PIN.");
+        request_token = std::move(next);
+    }
+    return auth_url;
 }
 
 OAuth::Token * Fetcher::generate_oauth(pfc::string8 &code, abort_callback &p_abort) {
-	if (request_token == nullptr) {
-		return nullptr;
-	}
-	request_token->setPin(code.get_ptr());
-
-	OAuth::Client oa = OAuth::Client(consumer, request_token);
-
-	pfc::string8 oauth_query_str= oa.getURLQueryString(OAuth::Http::Get, ACCESS_TOKEN_URL, "", true).c_str();
-
-	pfc::string8 html;
-	fetch_html(ACCESS_TOKEN_URL, oauth_query_str, html, p_abort, false);
-
-	// Contains persistent access token and secret; never log raw body.
+    p_abort.check();
+    std::shared_ptr<oauth_state> state;
+    std::shared_ptr<OAuth::Token> request;
+    pfc::string8 oauth_query_str;
+    {
+        std::lock_guard<std::mutex> lock(m_oauth_mutex);
+        state = m_oauth_state;
+        request = request_token;
+        if (!request) return nullptr;
+        if (!state) throw network_exception("OAuth is not initialized.");
+        // PIN belongs to this exchange, never mutate a shared request token.
+        OAuth::Token pinned(request->key(), request->secret(), code.get_ptr());
+        OAuth::Client oa(&state->consumer, &pinned);
+        oauth_query_str = oa.getURLQueryString(OAuth::Http::Get, ACCESS_TOKEN_URL, "", true).c_str();
+    }
+    pfc::string8 html;
+    fetch_html(ACCESS_TOKEN_URL, oauth_query_str, html, p_abort, false);
+    p_abort.check();
     log_msg("OAuth access-token response received (redacted).");
-
-	OAuth::KeyValuePairs access_token_resp_data = OAuth::ParseKeyValuePairs(html.get_ptr());
-	OAuth::Token t = OAuth::Token::extract(access_token_resp_data);
-
-	OAuth::Token *generated_token = new OAuth::Token(t.key(), t.secret());
-	return generated_token;
+    OAuth::KeyValuePairs data = OAuth::ParseKeyValuePairs(html.get_ptr());
+    OAuth::Token parsed = OAuth::Token::extract(data);
+    auto generated = std::make_unique<OAuth::Token>(parsed.key(), parsed.secret());
+    {
+        std::lock_guard<std::mutex> lock(m_oauth_mutex);
+        p_abort.check();
+        if (state != m_oauth_state || request != request_token)
+            throw network_exception("OAuth authorization changed; request a fresh PIN.");
+    }
+    return generated.release();
 }
