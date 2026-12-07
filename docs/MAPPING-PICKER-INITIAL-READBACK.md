@@ -1,0 +1,7 @@
+# Mapping picker initial readback readiness
+
+CHAT parent 857a8c118ae4665ecd375b6f2dcc882d8b556f9b, push 47921045537: portable-core, windows-baseline, both MSVC unit jobs and nine SDK hard gates passed; actual Win32 predecessor upgrade failed in job 146984682901, enter_path -> read -> check_edit, f.usable false. No exact native qualification of that SHA. The log does not reveal the transient readiness bit or establish root cause.
+
+Bound only the initial observational readback after the single input attempt to the existing five-second deadline. Keep complete selected field identity, unique inventory, unchanged confirmation HWND, owner/foreground and live edit checks. No read while unavailable; no retry on identity errors; no input replay after attempted entry, including failures. Existing strict read(), post-entry snapshots, confirmation, actual upgrade/export/No-op/Cancel and all workflow gates remain unchanged.
+
+Four new original adapter regression methods cover four readiness transitions, timeout/replay denial, eight identity mutations and incorrect text. Existing tests for strict post-entry checks remain. No local full-suite or native PASS asserted before CI. AGENT f6fcb488d1037089bf026b7025400824368e73c3 receives previously qualified staged-filter/request ownership; its current native run is independent. No donor reimplementation, no changes to PR26, no protected OAuth, real-media writes or release. R9 version-row replacement remains separate while this red gate is repaired.

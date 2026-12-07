@@ -4409,3 +4409,17 @@ assert 'm_async_master_publication' in selection_changed_frag
 assert master_completion.index('if (!allow_autofill ||') < master_completion.index('uSetWindowText(m_edit_release, std::to_string(autofill_id).c_str());')
 assert 'Native release edit epoch did not supersede pending autofill.' in search_dialog_cpp
 print('PASS: asynchronous master data acceptance cannot overwrite a superseding release edit or selection.')
+
+# Initial readback may wait for readiness, but cannot replay input or accept
+# changed identity; post-entry snapshot and confirmation remain strict.
+picker_entry = picker_source.split('    def enter_path(self, edit, path):', 1)[1].split('    def write(self, edit, path):', 1)[0]
+assert picker_entry.count('type_exact(') == 1
+assert picker_entry.index('type_exact(') < picker_entry.index('def settled():')
+assert 'require(len(fields) == 1' in picker_entry
+assert 'self.same_field_identity(selected, current)' in picker_entry
+assert 'self.same_field_identity(selected, live)' in picker_entry
+assert 'if not (current.usable and live.usable):' in picker_entry
+assert 'return self.read(edit) == path' in picker_entry
+assert "self.d.wait(settled, 'native filename text entry', 5)" in picker_entry
+assert picker_write.index('self.entry_attempted = True') < picker_write.index('self.enter_path(edit, path)')
+print('PASS: bounded initial readback with no input replay and unchanged strict confirmation.')

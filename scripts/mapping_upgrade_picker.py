@@ -76,6 +76,7 @@ class NativeFilePicker:
         self.d, self.u, self.picker, self.owner, self.title = dialog, dialog.u, picker, owner, title
         self.last_target = None
         self.entered_path = None
+        self.entry_attempted = False
         self.field_diagnostics = []
         self.callback = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
         for name, args, restype in (
@@ -245,19 +246,47 @@ class NativeFilePicker:
         # Focusing the Shell edit may briefly disable/make it read-only.
         # Poll only readiness of the SAME owned target before Unicode input;
         # identity/owner/ancestry/foreground failures still escape immediately.
-        # No text/input operation is retried, and post-entry reads stay strict.
+        # No text/input operation is retried; confirmation reads stay strict.
         return self.d.wait(lambda: self.check_edit(edit, require_ready=False),
                            'native filename edit readiness', 3)
 
     def enter_path(self, edit, path):
+        # The first readback after SendInput is observational, not another
+        # input action. Shell controls can temporarily lose readiness while
+        # processing the already submitted Unicode input. Pin the complete
+        # field identity before entry and wait only on that same candidate.
+        selected = self.field(edit)
+        self.check_edit(edit, require_ready=False)
+        require(selected is not None, 'filename edit identity changed')
+        target = self.last_target
         type_exact(NativePickerInput(self), edit, path, lambda: self.wait_edit_ready(edit))
-        self.d.wait(lambda: self.read(edit) == path, 'native filename text entry', 5)
+
+        def settled():
+            self.identity()
+            fields = self.fields()
+            require(len(fields) == 1, 'missing or ambiguous native filename edit')
+            current = fields[0]
+            require(self.same_field_identity(selected, current), 'filename edit identity changed')
+            require(self.last_target == target and
+                    self.d.control(self.picker, 1, 'Button') == target.button,
+                    'file picker target changed during initial readback')
+            self.identity()
+            live = self.field(edit)
+            require(self.same_field_identity(selected, live), 'filename edit identity changed')
+            if not (current.usable and live.usable):
+                return False
+            # read() still applies the existing strict action fence. Any
+            # identity error or new readiness race there remains terminal.
+            return self.read(edit) == path
+
+        self.d.wait(settled, 'native filename text entry', 5)
 
     def write(self, edit, path):
         # Snapshot readiness is not a reservation: the same Shell edit can
         # become unavailable before write() begins. Wait before ANY input,
         # preserving exact identity/uniqueness and without replaying actions.
         require(self.entered_path is None, 'native picker text already entered')
+        require(not self.entry_attempted, 'native picker text entry already attempted')
         target = self.last_target
         require(target is not None and edit == target.edit, 'unsafe filename edit action')
         def ready():
@@ -271,6 +300,8 @@ class NativeFilePicker:
             usable = self.check_edit(edit, require_ready=False)
             return field.usable and usable
         self.d.wait(ready, 'native filename pre-write readiness', 3)
+        # Even a failed or partial SendInput attempt cannot be replayed.
+        self.entry_attempted = True
         self.enter_path(edit, path)
         self.entered_path = path
 
