@@ -4353,6 +4353,16 @@ assert 'python3 tests/tree_coordinate_original_test.py' in (root / '.github/work
 assert "'tests/tree_coordinate_original_test.py'" in (root / 'scripts/run-msvc-unit-tests.ps1').read_text()
 print('PASS: checked packed coordinates reject sentinel, overflow and signed-key aliases in original and host regressions.')
 
+# Last pre-input boundary waits only on the same unique owned filename Edit.
+picker_source = (root / 'scripts/mapping_upgrade_picker.py').read_text()
+picker_write = picker_source.split('    def write(self, edit, path):', 1)[1].split('    def read(self, edit):', 1)[0]
+assert "require(self.entered_path is None, 'native picker text already entered')" in picker_write
+assert "require(len(fields) == 1, 'missing or ambiguous native filename edit')" in picker_write
+assert "require(current == target, 'file picker target changed before text entry')" in picker_write
+assert picker_write.index("'native filename pre-write readiness', 3") < picker_write.index('self.enter_path(edit, path)')
+assert (root / '.github/workflows/validation.yml').read_text().count("-p 'test_mapping_upgrade_picker*.py'") == 2
+print('PASS: original picker write-entry readiness is bounded, identity-fenced and qualified on Linux/Windows.')
+
 # Filtering prepares every cache row before destructive GUI publication.
 filter_entry = tree_source.split('LRESULT CFindReleaseTree::apply_filter(', 1)[1].split('void CFindReleaseTree::expand_releases(', 1)[0]
 planning = filter_entry.split('// Plan on the existing cache', 1)[1].split('// Commit starts here.', 1)[0]

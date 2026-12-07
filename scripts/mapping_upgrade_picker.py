@@ -254,7 +254,23 @@ class NativeFilePicker:
         self.d.wait(lambda: self.read(edit) == path, 'native filename text entry', 5)
 
     def write(self, edit, path):
-        self.check_edit(edit)
+        # Snapshot readiness is not a reservation: the same Shell edit can
+        # become unavailable before write() begins. Wait before ANY input,
+        # preserving exact identity/uniqueness and without replaying actions.
+        require(self.entered_path is None, 'native picker text already entered')
+        target = self.last_target
+        require(target is not None and edit == target.edit, 'unsafe filename edit action')
+        def ready():
+            self.identity()
+            fields = self.fields()
+            require(len(fields) == 1, 'missing or ambiguous native filename edit')
+            field = fields[0]
+            current = Target(field.hwnd, self.d.control(self.picker, 1, 'Button'),
+                             field_layout(field), field.ancestors, field.ancestor_ids)
+            require(current == target, 'file picker target changed before text entry')
+            usable = self.check_edit(edit, require_ready=False)
+            return field.usable and usable
+        self.d.wait(ready, 'native filename pre-write readiness', 3)
         self.enter_path(edit, path)
         self.entered_path = path
 
