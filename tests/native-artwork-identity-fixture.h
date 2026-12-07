@@ -151,10 +151,14 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     write(snapshot_file, "identical-metadata-fixture");
     const auto snapshot_time = std::filesystem::last_write_time(snapshot_file);
     const auto snapshot_path = p(snapshot_file);
-    const auto snapshot_id = identity(snapshot_path.c_str());
+    // Match production preview lifetimes: retain the ID bytes, not an open
+    // provider handle across an external replacement. Each admission is a
+    // new read-only observation, not an exclusive filesystem transaction.
+    const auto snapshot_id = make_artwork_native_identity_reader()(snapshot_path.c_str());
     const auto snapshot_admission = [&](const std::string& expected) {
+        auto current_identity = make_artwork_native_identity_reader();
         return inspect_metadata_target_identities(1, [](std::size_t) { return true; },
-            [&](std::size_t) { return snapshot_path.c_str(); }, identity,
+            [&](std::size_t) { return snapshot_path.c_str(); }, current_identity,
             [&](std::size_t, const std::string& observed) {
                 return metadata_snapshot_identity_matches(expected, observed);
             });
@@ -162,15 +166,17 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     check(snapshot_admission(snapshot_id) == metadata_identity_result::ready,
           "Unchanged native metadata snapshot was rejected");
     write(replacement_file, read(snapshot_file));
-    require(MoveFileExW(replacement_file.c_str(), snapshot_file.c_str(),
-        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0, "Cannot replace synthetic metadata identity fixture");
+    const BOOL replaced_snapshot = MoveFileExW(replacement_file.c_str(), snapshot_file.c_str(),
+        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    const DWORD replace_error = replaced_snapshot ? ERROR_SUCCESS : GetLastError();
+    require(replaced_snapshot != 0, "Cannot replace synthetic metadata identity fixture, Win32=" + std::to_string(replace_error));
     std::filesystem::last_write_time(snapshot_file, snapshot_time);
     check(read(snapshot_file) == "identical-metadata-fixture" &&
           std::filesystem::last_write_time(snapshot_file) == snapshot_time,
           "Synthetic replacement did not preserve bytes and timestamp");
     check(snapshot_admission(snapshot_id) == metadata_identity_result::stale,
           "Replacement with identical bytes acquired stale snapshot admission");
-    check(snapshot_admission(identity(snapshot_path.c_str())) == metadata_identity_result::ready,
+    check(snapshot_admission(make_artwork_native_identity_reader()(snapshot_path.c_str())) == metadata_identity_result::ready,
           "Fresh snapshot did not recover after native replacement");
     phase = "physical-alias-denial";
     for (const auto& alias : {hard, lower, through_junction}) {
