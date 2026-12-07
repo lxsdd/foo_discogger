@@ -1783,10 +1783,12 @@ assert tree_source.count("discogger_tree::count_cached_tracks(release)") == 2
 tree_hooks = tree_source[tree_source.index("pfc::string8 CFindReleaseTree::run_hook_columns("):
                          tree_source.index("void CFindReleaseTree::rebuild_treeview()")]
 assert "discogger_tree::valid_row_indices(kind" in tree_hooks
-assert "if (!m_find_release_artist) return unavailable();" in tree_hooks
+assert "const Artist_ptr artist = m_find_release_artist;" in tree_hooks
+assert "if (!artist) return unavailable();" in tree_hooks
 assert "if (!master) return unavailable();" in tree_hooks
-assert "if (kind == discogger_tree::row_kind::subrelease &&" in tree_hooks
-assert "if (kind == discogger_tree::row_kind::standalone &&" in tree_hooks
+assert "release = children->sub_releases[myparam.release_ndx];" in tree_hooks
+assert "release = artist->releases[myparam.release_ndx];" in tree_hooks
+assert "kind != discogger_tree::row_kind::master && !release" in tree_hooks
 assert "main_release->id" not in tree_hooks
 assert "row_data.id = -1;" in tree_hooks
 assert "row_data.col_data_list.emplace_back(0, label);" in tree_hooks
@@ -4423,3 +4425,20 @@ assert 'return self.read(edit) == path' in picker_entry
 assert "self.d.wait(settled, 'native filename text entry', 5)" in picker_entry
 assert picker_write.index('self.entry_attempted = True') < picker_write.index('self.enter_path(edit, path)')
 print('PASS: bounded initial readback with no input replay and unchanged strict confirmation.')
+
+# Formatter context must be scoped to the exact synchronous call.
+assert "titleformat_hook_impl_multiformat hook(&artist);" in tree_hooks
+assert "if (master) hook.set_master(&master);" in tree_hooks
+assert "if (release) hook.set_release(&release);" in tree_hooks
+assert "!staged_master->loaded_releases || staged_master == master" in tree_hooks
+assert "staged_master->id != master->id" in tree_hooks
+assert "parse_positive_discogs_id(master->id.get_ptr(), id)" in tree_hooks
+assert "parse_positive_discogs_id(release->id.get_ptr(), id)" in tree_hooks
+assert "file_info_impl row_info;" in tree_hooks
+assert tree_hooks.count("m_location, &row_info, &hook") == 3
+assert "m_hook" not in tree_source and "m_info_p" not in tree_source
+assert 'python3 tests/tree_formatter_original_test.py' in (root / '.github/workflows/validation.yml').read_text()
+assert "'tests/tree_formatter_original_test.py'" in (root / 'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'TREE_FORMATTER_IDENTITY=PASS' in (root / 'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('TREE_FORMATTER_IDENTITY=PASS')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: isolated exact-object release-row formatting.")

@@ -21,7 +21,7 @@ pfc::string8 uGetWindowText(HWND w){return w==2?filter:edit;}
 pfc::string8 trim(pfc::string8 s){return s;}
 struct threaded_process_status{void set_item(const char*){}};using fake_threaded_process_status=threaded_process_status;
 struct abort_callback{void check(){}};using abort_callback_dummy=abort_callback;
-struct Release{int id=1;};using Release_ptr=std::shared_ptr<Release>;
+struct Release{int id=1;static inline bool fail_copy=false;Release()=default;Release(const Release& other):id(other.id){if(fail_copy)throw std::runtime_error("child copy");}};using Release_ptr=std::shared_ptr<Release>;
 struct versions:std::vector<Release_ptr>{void append_single(Release_ptr r){push_back(std::move(r));}};
 struct MasterRelease{pfc::string8 id;versions sub_releases;bool loaded_releases=false;explicit MasterRelease(const char*s):id(s){}void load_releases(threaded_process_status&,abort_callback&,bool,pfc::string8,int,int,bool){loaded_releases=true;}};using MasterRelease_ptr=std::shared_ptr<MasterRelease>;
 struct fake_tree {int generation=7;int current_cache_generation(){return generation;}};
@@ -48,6 +48,7 @@ int main(){unsigned checks=0;
  {expand_master_release_process_callback a(master);a.start(1);dialog.fail_publish=true;try{a.complete();CHECK(false);}catch(const std::runtime_error&){}CHECK(!a.m_version_request);dialog.fail_publish=false;}
  {expand_master_release_process_callback a(master);filter_live=false;a.start(1);CHECK(!a.m_version_request);filter_live=true;a.start(5);CHECK(!a.m_version_request);master->loaded_releases=true;a.start(1);CHECK(!a.m_version_request);master->loaded_releases=false;}
  {expand_master_release_process_callback a(master),b(master);a.start(1);a.on_error(1);b.start(1);CHECK(b.m_version_request);a.on_abort(1);CHECK(dialog.m_version_requests.owns(b.m_version_request));b.on_abort(1);}
+ {auto separate=std::make_shared<MasterRelease>("11");expand_master_release_process_callback a(master),b(separate);b.start(1);CHECK(b.m_version_request);Release::fail_copy=true;try{a.start(1);CHECK(false);}catch(const std::runtime_error&){}Release::fail_copy=false;CHECK(!a.m_version_request&&dialog.m_version_requests.owns(b.m_version_request));a.start(1);CHECK(a.m_version_request&&a.m_staged_master->sub_releases[0]!=master->sub_releases[0]);a.on_abort(1);b.on_error(1);}
  std::cout<<"VERSION_CALLBACKS_MOCK_PASS checks="<<checks<<'\n';
 }
 '''
