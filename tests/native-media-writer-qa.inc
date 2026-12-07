@@ -282,7 +282,7 @@ void run_populated_search_gui_qa() {
     std::size_t stream_checks = 0;
     try {
         stream_checks = discogger_http_qa::run<MemoryBlock>(folder / "native-http-stream");
-        if (stream_checks != 12) throw std::runtime_error("Missing original PFC HTTP stream checks");
+        if (stream_checks != 22) throw std::runtime_error("Missing original PFC HTTP stream/publication checks");
         gzip_checks = run_gzip_response_fixture(myUncompress);
         if (gzip_checks != 12) throw std::runtime_error("Missing original gzip response checks");
         DiscogsInterface isolated;
@@ -606,6 +606,59 @@ void run_disposable_stale_disk_qa() {
     if (after.meta_get_count_by_name("DISCOGGER_QA_EXTERNAL_CHANGE") != 1 ||
         after.meta_get_count_by_name("DISCOGGER_QA_STALE") != 0)
         throw std::runtime_error("Fresh external edits or stale write rejection were lost.");
+    // Original manager: identical physical bytes/tags and restored timestamp
+    // cannot authorize reuse of a preview after the file object was replaced.
+    const auto identity_file = folder / "metadata-snapshot-identity.mp3";
+    const auto identity_replacement = folder / "metadata-snapshot-replacement.mp3";
+    if (std::filesystem::exists(identity_file) || std::filesystem::exists(identity_replacement))
+        throw std::runtime_error("Identity snapshot fixture already exists");
+    std::filesystem::copy_file(mp3, identity_file);
+    const auto identity_url = "file://" + discogger_native_identity_qa::utf8_path(identity_file);
+    metadb_handle_list identity_targets;
+    identity_targets.add_item(metadb::get()->handle_create(identity_url.c_str(), 0));
+    auto identity_manager = std::make_shared<file_info_manager>(identity_targets);
+    const auto stage_identity_noop = [&] {
+        if (!identity_manager->read_infos()) throw std::runtime_error("Cannot read identity snapshot MP3");
+        identity_manager->invalidate_all();
+        identity_manager->validate_item(0);
+    };
+    stage_identity_noop();
+    bool unchanged_callback = false;
+    {
+        auto lease = discogger_write_safety::acquire_physical_write_lease();
+        if (!lease) throw std::runtime_error("Identity no-op lease unavailable");
+        identity_manager->write_infos([&] { unchanged_callback = true; }, std::move(lease));
+    }
+    if (!unchanged_callback) throw std::runtime_error("Unchanged identity no-op was rejected");
+    stage_identity_noop();
+    const auto identity_bytes = discogger_native_identity_qa::read(identity_file);
+    const auto identity_time = std::filesystem::last_write_time(identity_file);
+    std::filesystem::copy_file(identity_file, identity_replacement);
+    if (!MoveFileExW(identity_replacement.c_str(), identity_file.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        throw std::runtime_error("Cannot replace synthetic MP3 identity");
+    std::filesystem::last_write_time(identity_file, identity_time);
+    bool replaced_rejected = false, replaced_callback = false;
+    try {
+        auto lease = discogger_write_safety::acquire_physical_write_lease();
+        if (!lease) throw std::runtime_error("Replacement identity lease unavailable");
+        identity_manager->write_infos([&] { replaced_callback = true; }, std::move(lease));
+    } catch (const foo_discogs_exception& e) {
+        replaced_rejected = std::string(e.what()).find("physical file identity changed since preview") != std::string::npos;
+    }
+    if (!replaced_rejected || replaced_callback ||
+        discogger_native_identity_qa::read(identity_file) != identity_bytes ||
+        std::filesystem::last_write_time(identity_file) != identity_time)
+        throw std::runtime_error("Original metadata manager accepted a replaced snapshot or changed fixture bytes");
+    stage_identity_noop();
+    bool refreshed_callback = false;
+    {
+        auto lease = discogger_write_safety::acquire_physical_write_lease();
+        if (!lease) throw std::runtime_error("Refreshed identity lease unavailable");
+        identity_manager->write_infos([&] { refreshed_callback = true; }, std::move(lease));
+    }
+    if (!refreshed_callback) throw std::runtime_error("Fresh physical identity snapshot did not recover");
+    log_msg("DISCOGGER_NATIVE_METADATA_SNAPSHOT_IDENTITY=PASS unchanged_noop replaced_denied fresh_read_recovery");
     const auto marker = folder / "qa-stale-disk-rejected.txt";
     if (std::filesystem::exists(marker))
         throw std::runtime_error("Stale QA evidence unexpectedly pre-existing.");

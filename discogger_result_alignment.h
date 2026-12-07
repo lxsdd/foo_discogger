@@ -1,10 +1,16 @@
 #pragma once
 #include <cstddef>
+#include <limits>
 
 // Generator approval flags have one row per enabled mapping; tag values and
 // originals may each be collapsed to one shared value. Reject stale shapes
 // before any in-memory mutation or physical write is scheduled.
 namespace discogger_result_alignment {
+// List-order routes iterate size_t offsets but native mappings store int.
+inline bool representable_track_coordinate(std::size_t value) noexcept {
+    return value <= static_cast<std::size_t>((std::numeric_limits<int>::max)());
+}
+
 // Discogs coordinates are signed in the native mapping structure. Do not
 // convert negative or stale indices to unsigned array offsets.
 inline bool valid_track_location(int disc, int track,

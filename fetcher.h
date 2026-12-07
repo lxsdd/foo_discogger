@@ -3,6 +3,8 @@
 #include "exception.h"
 #include "liboauthcpp\liboauthcpp.h"
 #include <chrono>
+#include <mutex>
+#include <memory>
 
 #define CONSUMER_KEY "<<key>>"
 #define CONSUMER_SECRET "<<consumer_secret>>"
@@ -65,14 +67,29 @@ public:
 class Fetcher
 {
 private:
-	// OAuth stuff
-	OAuth::Consumer *consumer;
-	OAuth::Client *oauth;
-	OAuth::Token *access_token;
-	pfc::string8 oauth_token;
-	pfc::string8 oauth_token_secret;
-	OAuth::Token *request_token;
+    // OAUTH_STATE_BEGIN: immutable credentials and dependent object ownership.
+    struct oauth_state {
+        OAuth::Consumer consumer;
+        pfc::string8 token, secret;
+        std::unique_ptr<OAuth::Token> access_token;
+        std::unique_ptr<OAuth::Client> client;
+        oauth_state(const std::string& key, const std::string& consumer_secret,
+                    const pfc::string8& value, const pfc::string8& value_secret)
+            : consumer(key, consumer_secret), token(value), secret(value_secret) {
+            if (token.get_length() || secret.get_length())
+                access_token = std::make_unique<OAuth::Token>(token.get_ptr(), secret.get_ptr());
+            client = access_token ? std::make_unique<OAuth::Client>(&consumer, access_token.get())
+                                  : std::make_unique<OAuth::Client>(&consumer);
+        }
+    };
+    std::mutex m_oauth_mutex;
+    std::shared_ptr<oauth_state> m_oauth_state;
+    std::shared_ptr<OAuth::Token> request_token;
+    std::shared_ptr<const char> m_request_attempt;
+    // OAUTH_STATE_END
 
+	// Guards all rate state after construction; never held over HTTP or sleeps.
+	std::mutex m_rate_mutex;
 	chrono::steady_clock::time_point m_last_fetch;
 	double m_fetch_wait_rolling_avg;
 	size_t m_ratelimit_max;
@@ -83,14 +100,12 @@ private:
 	size_t m_current_minute;
 
 	http_client::ptr client;
+	void fetch_url_impl(const pfc::string8& url, const pfc::string8& params,
+        pfc::array_t<t_uint8>& out, abort_callback& p_abort, bool use_oauth,
+        const pfc::string8& content_type);
 
 public:
 	Fetcher() {
-		consumer = nullptr;
-		oauth = nullptr;
-		access_token = nullptr;
-		request_token = nullptr;
-
 		m_last_fetch = chrono::steady_clock::now();
 		m_fetch_wait_rolling_avg = 1;
 		m_ratelimit_max = 60;
@@ -119,12 +134,7 @@ public:
 		log_msg("http_client service ready");
 	}
 
-	~Fetcher() {
-		delete consumer;
-		delete oauth;
-		delete access_token;
-		delete request_token;
-	}
+	~Fetcher() = default;
 
 	void fetch_html(const pfc::string8 &url,
 				const pfc::string8 &params,

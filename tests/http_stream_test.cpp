@@ -18,7 +18,7 @@ int main() {
         const auto folder = std::filesystem::temp_directory_path() /
             ("discogger-http-stream-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         const auto checks = discogger_http_qa::run<test_buffer>(folder);
-        if (checks != 12) return 2;
+        if (checks != 22) return 2;
         std::cout << "HTTP_STREAM=PASS checks=" << checks << '\n';
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

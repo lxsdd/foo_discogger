@@ -5,12 +5,14 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <new>
 #include <stdexcept>
 #include <string>
 
 namespace discogger_http_qa {
 struct cancelled {};
 struct io_failure {};
+struct http_failure { int status; };
 
 // Original shared reader; native host instantiates it with the original PFC
 // buffer. The inclusive/oversize cases read an actual disposable binary file.
@@ -120,6 +122,38 @@ std::size_t run(const std::filesystem::path& folder) {
             [&] { if (eof) throw cancelled{}; });
     } catch (const cancelled&) { caught = true; }
     check(caught && out.get_size() == 0);
+    // Same public-boundary helper as the original Fetcher wrappers. Failures
+    // after a body has been read (including decode and final abort) must not
+    // expose those bytes or a previous response, and must preserve type/data.
+    for (unsigned failure = 0; failure < 7; ++failure) {
+        out.set_size(9);
+        bool preserved = false;
+        try {
+            discogger_net::discard_failed_http_output([&] {
+                if (failure) out.set_size(5);
+                switch (failure) {
+                case 0: case 1: throw cancelled{};
+                case 2: throw io_failure{};
+                case 3: throw http_failure{429};
+                case 4: throw std::runtime_error("invalid synthetic gzip");
+                case 5: throw std::bad_alloc{};
+                default: throw 23;
+                }
+            }, [&] { out.set_size(0); });
+        } catch (const cancelled&) { preserved = failure < 2; }
+        catch (const io_failure&) { preserved = failure == 2; }
+        catch (const http_failure& e) { preserved = failure == 3 && e.status == 429; }
+        catch (const std::runtime_error& e) { preserved = failure == 4 && std::string(e.what()) == "invalid synthetic gzip"; }
+        catch (const std::bad_alloc&) { preserved = failure == 5; }
+        catch (int value) { preserved = failure == 6 && value == 23; }
+        check(preserved && out.get_size() == 0);
+    }
+    discogger_net::discard_failed_http_output([&] { out.set_size(3); }, [&] { out.set_size(0); });
+    check(out.get_size() == 3);
+    discogger_net::discard_failed_http_output([&] { out.set_size(0); }, [&] { out.set_size(0); });
+    check(out.get_size() == 0);
+    discogger_net::discard_failed_http_output([&] { out.set_size(7); }, [&] { out.set_size(0); });
+    check(out.get_size() == 7);
     return checks;
 }
 } // namespace discogger_http_qa

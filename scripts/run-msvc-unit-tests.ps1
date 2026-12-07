@@ -103,6 +103,16 @@ foreach ($file in $Sources) {
         $Commands.Add("echo DISCOGGER_DURATION_FP_FAST_${Architecture}=PASS")
     }
 }
+# Compile actual Fetcher OAuth method bodies with synthetic library/HTTP boundaries.
+# Executes in this batch's exact x86/x64 VC environment; no OAuth or network.
+$OauthOriginalTest = Join-Path $Repo 'tests/fetch_oauth_original_test.py'
+$Commands.Add("python `"$OauthOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 99')
+$Commands.Add("python `"$OauthOriginalTest`" --compiler cl --qa")
+$Commands.Add('if errorlevel 1 exit /b 100')
+$TitleOriginalTest = Join-Path $Repo 'tests/title_veto_original_test.py'
+$Commands.Add("python `"$TitleOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 101')
 $Commands.Add('exit /b 0')
 [IO.File]::WriteAllLines($Batch, $Commands, [Text.Encoding]::ASCII)
 Write-Host "Compiling portable Discogger unit tests with MSVC for $Architecture."

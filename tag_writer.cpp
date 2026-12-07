@@ -107,10 +107,15 @@ void TagWriter::match_tracks() {
             for (size_t d = 0; d < release->discs.get_count(); ++d) {
                 for (size_t t = 0; t < release->discs[d]->tracks.get_count(); ++t) {
                     if (ordinal >= candidate.get_count()) { status = MATCH_FAIL; break; }
+                    if (!discogger_result_alignment::representable_track_coordinate(d) ||
+                        !discogger_result_alignment::representable_track_coordinate(t)) {
+                        status = MATCH_FAIL;
+                        break;
+                    }
                     auto& tm = candidate[ordinal++];
                     tm.enabled = true;
-                    tm.discogs_disc = d;
-                    tm.discogs_track = t;
+                    tm.discogs_disc = static_cast<int>(d);
+                    tm.discogs_track = static_cast<int>(t);
                 }
             }
         }
@@ -283,7 +288,8 @@ bool TagWriter::conflicting_track_title_hints(const track_mappings_list_type& ma
     const size_t files = m_finfo_manager->items.get_count();
     std::vector<std::string> titles;
     std::vector<size_t> disc_offsets;
-    titles.reserve(release->get_total_track_count());
+    // Count helper dereferences discs before our null guard. Grow titles only
+    // while walking the validated tree below; malformed trees fail closed.
     disc_offsets.reserve(release->discs.get_count());
     for (size_t d = 0; d < release->discs.get_count(); ++d) {
         const auto& disc = release->discs[d];

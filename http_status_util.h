@@ -6,6 +6,15 @@
 // Independent of the foobar2000 SDK so parsing can be tested on every CI host.
 // Returns 0 for an unrecognized / malformed status line.
 namespace discogger_net {
+// Public response boundaries must discard old/partially decoded output on
+// every failure, including typed HTTP/abort errors. Discard must not throw;
+// the SDK callers use only non-allocating empty/reset operations.
+template <typename Work, typename Discard>
+void discard_failed_http_output(Work work, Discard discard) {
+    try { work(); }
+    catch (...) { discard(); throw; }
+}
+
 // Cap both compressed HTTP responses and their declared decoded size.
 // A hostile gzip ISIZE must never allocate an unbounded buffer before inflate.
 inline constexpr std::size_t max_http_response_bytes = 64u * 1024u * 1024u;

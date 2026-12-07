@@ -331,7 +331,7 @@ assert "if (done == 0) { out.set_size(used); return true; }" in stream_reader
 for path in (".github/workflows/validation.yml", "scripts/run-msvc-unit-tests.ps1"):
     assert "http_stream_test.cpp" in (root / path).read_text(encoding="utf-8-sig")
 assert "discogger_http_qa::run<MemoryBlock>" in (root / "tests/native-media-writer-qa.inc").read_text(encoding="utf-8-sig")
-assert "HTTP_STREAM=PASS checks=12" in (root / "scripts/host-discogger-gui.ps1").read_text(encoding="utf-8-sig")
+assert "HTTP_STREAM=PASS checks=22" in (root / "scripts/host-discogger-gui.ps1").read_text(encoding="utf-8-sig")
 assert fetcher.count("discogger_net::acceptable_http_decoded_size(") == 2
 simple_log = fetcher[fetcher.index("void Fetcher::fetch_html_simple_log("):fetcher.index("void Fetcher::set_oauth(")]
 assert 'html = "";' in simple_log[:simple_log.index("try {")]
@@ -408,7 +408,8 @@ assert 'out.set_size(0);' in network_fetch[network_fetch.index("catch (const std
 assert 'throw network_exception("Discogs request failed; response discarded.");' in network_fetch
 # An already-aborted request must not pretend success with a reused output
 # array; the normal modeless cancellation path must be reached.
-preflight = network_fetch[:network_fetch.index("pfc::string8 msg_average;")]
+network_impl = network_fetch[network_fetch.index("void Fetcher::fetch_url_impl("):]
+preflight = network_impl[:network_impl.index("pfc::string8 msg_average;")]
 assert "out.set_size(0);" in preflight
 assert preflight.index("out.set_size(0);") < preflight.index("p_abort.check();")
 assert "catch (exception_aborted)" not in preflight
@@ -4192,3 +4193,79 @@ for name,lookup in [('get_release_from_cache','try_get'),('get_master_release_fr
 assert 'MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000' in (root/'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
 assert 'isolated.runner_test_cache_lookup()' in (root/'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
 print('PASS: atomic original object-cache lookup/copy and actual native API/reset stress are wired.')
+
+# Supplemental wiring fence; behavior is exercised by portable and real native fixtures.
+metadata_manager = (root / 'file_info_manager.cpp').read_text(encoding='utf-8-sig')
+assert '#include "discogger_metadata_targets.h"' in metadata_manager
+assert metadata_manager.index('inspect_metadata_target_identities(') < metadata_manager.index('auto payload = std::make_shared<discogger_async_tag_payload>();')
+assert 'count, [&](size_t i) { return info_wrappers[i]->mask; }' in metadata_manager
+metadata_native_fixture = (root / 'tests/native-artwork-identity-fixture.h').read_text(encoding='utf-8-sig')
+assert 'metadata_identity(alias) == metadata_identity_result::duplicate' in metadata_native_fixture
+assert 'metadata_identity(other) == metadata_identity_result::ready' in metadata_native_fixture
+assert 'metadata_identity(missing) == metadata_identity_result::unverified' in metadata_native_fixture
+print('PASS: selected physical metadata IDs are checked before SDK payload admission; real native alias regressions wired.')
+
+metadata_snapshot_header = (root / 'file_info_manager.h').read_text(encoding='utf-8-sig')
+assert 'wrapper->original_physical_identity = wrapper->physical_identity;' in metadata_snapshot_header
+assert 'wrapper->physical_identity.clear();' in metadata_snapshot_header
+assert 'wrapper->original_physical_identity.clear();' in metadata_snapshot_header
+assert 'info_wrappers[n]->physical_identity = before_identity;' in metadata_manager
+assert 'info_wrappers[i]->original_physical_identity, observed' in metadata_manager
+assert 'snapshot_admission(snapshot_id) == metadata_identity_result::stale' in metadata_native_fixture
+metadata_host_fixture = (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+assert 'DISCOGGER_NATIVE_METADATA_SNAPSHOT_IDENTITY=PASS' in metadata_host_fixture
+assert metadata_host_fixture.index('if (!replaced_rejected || replaced_callback ||') < metadata_host_fixture.index('const auto marker = folder / "qa-stale-disk-rejected.txt";')
+print('PASS: physical metadata snapshots retain and revoke file IDs; actual host replacement/no-op/recovery regression is mandatory.')
+
+network_source = (root / 'fetcher.cpp').read_text(encoding='utf-8-sig')
+public_text_boundary = network_source.split('void Fetcher::fetch_html(', 1)[1].split('void Fetcher::fetch_url(', 1)[0]
+public_byte_boundary = network_source.split('void Fetcher::fetch_url(', 1)[1].split('void Fetcher::fetch_url_impl(', 1)[0]
+assert 'discard_failed_http_output' in public_text_boundary and 'html = ""' in public_text_boundary
+assert 'p_abort.check();' in public_text_boundary
+assert 'discard_failed_http_output' in public_byte_boundary and 'out.set_size(0)' in public_byte_boundary
+assert 'p_abort.check();' in public_byte_boundary
+assert 'fetch_url_impl(url, params, out, p_abort, use_oauth, content_type)' in public_byte_boundary
+assert 'Cancellation after EOF/decode still invalidates publication.' in network_source
+assert 'if (stream_checks != 22)' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+assert 'python3 tests/fetch_output_original_test.py' in (root / '.github/workflows/validation.yml').read_text()
+print('PASS: original public response boundaries discard failures and retain expanded mandatory native publication regression.')
+
+# Both mutable rate transactions use the same cancellation-aware guard.
+assert "std::mutex m_rate_mutex;" in (root / "fetcher.h").read_text()
+for begin, end in (("// RATE_PREPARE_BEGIN:", "// RATE_PREPARE_END"),
+                   ("// RATE_REPLY_BEGIN:", "// RATE_REPLY_END")):
+    transaction = fetcher.split(begin, 1)[1].split(end, 1)[0]
+    assert "interruptible_lock(m_rate_mutex, p_abort)" in transaction
+    assert "log_msg(" not in transaction
+    assert "run_ex(" not in transaction
+    assert "interruptible_wait(" not in transaction
+assert "tests/fetch_rate_original_test.py" in workflow
+print("PASS: short rate state transactions exclude logging, network and throttle sleeps; behavioral contention tests wired.")
+
+# Original OAuth lifetime regressions run in portable and both native lanes.
+oauth_header = (root / "fetcher.h").read_text(encoding="utf-8-sig")
+assert "std::shared_ptr<oauth_state> m_oauth_state;" in oauth_header
+assert "std::mutex m_oauth_mutex;" in oauth_header
+assert "delete oauth;" not in oauth_header
+assert "request_token->setPin(" not in fetcher
+assert "attempt != m_request_attempt" in fetcher
+assert "request != request_token" in fetcher
+assert "tests/fetch_oauth_original_test.py" in workflow
+native_units = (root / "scripts/run-msvc-unit-tests.ps1").read_text()
+assert "tests/fetch_oauth_original_test.py" in native_units
+assert "--compiler cl --qa" in native_units
+print("PASS: original OAuth ownership, allocation, concurrent signing and stale exchange regressions wired to both native lanes.")
+
+# Original matching publication/title and malformed-tree regression in both lanes.
+title_guard = matching.split('bool TagWriter::conflicting_track_title_hints(', 1)[1].split('int TagWriter::route_discogs_track_order(', 1)[0]
+assert 'get_total_track_count()' not in title_guard
+assert 'if (!disc) return true;' in title_guard
+assert 'tests/title_veto_original_test.py' in workflow
+assert 'tests/title_veto_original_test.py' in native_units
+assert '--compiler cl' in native_units
+print('PASS: original title veto publication and null-disc guard regressions wired without weakening native host gates.')
+
+assert 'representable_track_coordinate(d)' in matching
+assert 'representable_track_coordinate(t)' in matching
+assert 'tm.discogs_disc = static_cast<int>(d);' in matching
+assert 'tm.discogs_track = static_cast<int>(t);' in matching
