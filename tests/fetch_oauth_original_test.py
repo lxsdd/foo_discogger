@@ -228,8 +228,12 @@ int main(int argc,char** argv){
 with tempfile.TemporaryDirectory(prefix='discogger-oauth-') as tmp:
  cpp=Path(tmp)/'oauth.cpp';cpp.write_text(harness)
  exe=Path(tmp)/('oauth.exe' if a.compiler=='cl' else 'oauth')
- cmd=['cl','/nologo','/std:c++17','/EHsc','/W4','/WX','/O2',str(cpp),'/Fe:'+str(exe),'/Fo:'+str(Path(tmp)/'oauth.obj')] if a.compiler=='cl' else ['g++','-std=c++17','-Wall','-Wextra','-Werror','-pedantic','-pthread','-O2',str(cpp),'-o',str(exe)]
+ cmd=['cl','/D_CRT_SECURE_NO_DEPRECATE','/nologo','/std:c++17','/EHsc','/W4','/WX','/O2',str(cpp),'/Fe:'+str(exe),'/Fo:'+str(Path(tmp)/'oauth.obj')] if a.compiler=='cl' else ['g++','-std=c++17','-Wall','-Wextra','-Werror','-pedantic','-pthread','-O2',str(cpp),'-o',str(exe)]
  if a.qa: cmd.insert(1, "/DDISCOGGER_RUNNER_MEDIA_QA" if a.compiler=="cl" else "-DDISCOGGER_RUNNER_MEDIA_QA")
+ # Match the existing real Release project's CRT declaration policy; retain
+ # /W4 /WX and all lifetime/concurrency assertions (no numeric warning disables).
+ if a.compiler=='cl':
+  assert '_CRT_SECURE_NO_DEPRECATE' in (ROOT/'foo_discogger.vcxproj').read_text(encoding='utf-8-sig')
  subprocess.run(cmd,check=True)
  env={k:v for k,v in os.environ.items() if not k.startswith("DISCOGS_OAUTH_")}
  subprocess.run([str(exe),a.case],check=True,timeout=15,env=env)
