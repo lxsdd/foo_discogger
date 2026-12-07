@@ -642,7 +642,7 @@ pfc::string8 Fetcher::oauth_sign_url_header(const pfc::string8& url, const pfc::
 pfc::string8 Fetcher::get_oauth_authorize_url(abort_callback &p_abort) {
     p_abort.check();
     std::shared_ptr<oauth_state> state;
-    auto attempt = std::make_shared<const char>(0);
+    auto attempt = std::make_shared<const char>(char{});
     pfc::string8 oauth_query_str;
     {
         std::lock_guard<std::mutex> lock(m_oauth_mutex);
