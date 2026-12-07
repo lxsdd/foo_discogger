@@ -4029,9 +4029,9 @@ assert duration_route.index('unique_nearest_unclaimed(deltas, claimed)') < durat
 assert 'if (!known_duration) return MATCH_NA;' in duration_route
 assert 'track_titles.emplace_back(track->title.c_str());' in duration_route
 assert 'info.meta_get_count_by_name("TITLE") == 1' in duration_route
-assert 'discogger_search::unique_exact_track_title(title, track_titles)' in duration_route
+assert 'title_identity.unique_exact(title)' in duration_route
 assert 'numbered_nearest(deltas, claimed, exact)' in duration_route
-assert duration_route.index('unique_nearest_unclaimed(deltas, claimed)') < duration_route.index('unique_exact_track_title(title, track_titles)') < duration_route.index('track_duration_admissible(file_length, track_lengths[selected])')
+assert duration_route.index('unique_nearest_unclaimed(deltas, claimed)') < duration_route.index('title_identity.unique_exact(title)') < duration_route.index('track_duration_admissible(file_length, track_lengths[selected])')
 assert 'title_tie("Song", "Other", "Song", "Other", MATCH_FAIL, "Other");' in domain_qa
 assert 'title_tie("Song", "Other", "Song", "Other", MATCH_SUCCESS);' in domain_qa
 assert 'per_track_duration_cases();' in (root / 'tests/duration_match_test.cpp').read_text(encoding='utf-8-sig')
@@ -4113,6 +4113,12 @@ assert 'partial(180, 120, 120, 180, "2", nullptr, MATCH_FAIL, review_reason::num
 assert 'verify_reason(review_reason::duration, "CHECK LENGTHS");' in number_qa_source
 assert 'verify_reason(review_reason::insufficient, "NO EVIDENCE");' in number_qa_source
 assert 'reason = review_reason::version;' in match_entry
+assert 'conflicting_track_title_hints(candidate)' in match_entry
+assert match_entry.index('!compatible_local_release_hints(candidate, reason)') < match_entry.index('conflicting_track_title_hints(candidate)') < match_entry.index('candidate[i].enabled = false;')
+assert 'reason = review_reason::title;' in match_entry
+assert 'verify_reason(review_reason::title, "CHECK TITLES");' in number_qa_source
+assert 'review_reason::title, "Sunrise", "Sunset");' in domain_qa
+assert 'identity.conflicts(local, assigned)' in matching
 assert 'reason = review_reason::release_id;' in edition_guard
 assert 'review_suffix(m_tag_writer->m_match_review_reason)' in number_qa_source
 assert 'Native track-version reason stale or absent' in number_qa_source

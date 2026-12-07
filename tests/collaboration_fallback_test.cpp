@@ -601,6 +601,19 @@ int main() {
     assert(unique_exact_track_title("", {"", "Other"}) == no_title);
     assert(unique_exact_track_title("   ", {"", "Other"}) == no_title);
     assert(unique_exact_track_title("...", {"...", "Other"}) == no_title);
+    const track_title_identity_index two_titles({"Sunrise", "Sunset"});
+    assert(two_titles.conflicts("Sunset", 0));
+    assert(two_titles.conflicts("  SUNRISE ", 1));
+    assert(!two_titles.conflicts("Sunrise", 0));
+    assert(!two_titles.conflicts("Unknown", 0));
+    assert(!two_titles.conflicts("", 0));
+    assert(!two_titles.conflicts("Sunrise", 99));
+    assert(!track_title_identity_index({"Other", "Sunset", "Sunset"}).conflicts("Sunset", 0));
+    assert(!track_title_identity_index({"Other", "Café", "Cafe"}).conflicts("Cafe", 0));
+    assert(!track_title_identity_index({"Other", "Sunset", "Sunset (Mix)"}).conflicts("Sunset", 0));
+    assert(!track_title_identity_index({"Other", "Sunset", ""}).conflicts("Sunset", 0));
+    assert(!track_title_identity_index({"Other", "Sunset"}).conflicts("Sunset (Mix)", 0));
+    assert(track_title_identity_index({"Other", "Jóga"}).conflicts("Jóga", 0));
     // Explicit-version comparison remains a negative-only veto.
     assert(explicit_track_version_conflict("Song (Radio Edit)", "Song [Extended Mix]"));
     assert(explicit_track_version_conflict("Song (John Remix)", "Song - Jane Remix"));

@@ -373,27 +373,66 @@ inline std::string fold_title_words(std::string_view text) {
 // punctuation, diacritics, subtitles or mix descriptors to approve a track.
 // Unknown titles and lossy discovery-fold collisions (including a possibly
 // unqualified base title) only veto an otherwise exact match.
+class track_title_identity_index {
+    struct entry {
+        std::string exact;
+        std::string folded;
+    };
+    std::vector<entry> entries_;
+    bool complete_ = true;
+
+    static bool prefix(std::string_view a, std::string_view b) {
+        return a.size() < b.size() && b.compare(0, a.size(), a) == 0 && b[a.size()] == ' ';
+    }
+
+    std::size_t unique_normalized(std::string_view exact) const {
+        if (!complete_ || exact.empty()) return std::string_view::npos;
+        const auto folded = fold_title_words(exact);
+        if (folded.empty()) return std::string_view::npos;
+        std::size_t selected = std::string_view::npos;
+        bool seen_fold = false;
+        for (std::size_t i = 0; i < entries_.size(); ++i) {
+            const auto& candidate = entries_[i];
+            if (candidate.folded != folded && !prefix(candidate.folded, folded) &&
+                !prefix(folded, candidate.folded)) continue;
+            if (seen_fold) return std::string_view::npos;
+            seen_fold = true;
+            if (candidate.exact == exact) selected = i;
+        }
+        return selected;
+    }
+
+public:
+    explicit track_title_identity_index(const std::vector<std::string>& titles) {
+        entries_.reserve(titles.size());
+        for (const auto& title : titles) {
+            auto exact = ascii_lower(trim_copy(title));
+            auto folded = fold_title_words(exact);
+            if (folded.empty()) complete_ = false;
+            entries_.push_back({std::move(exact), std::move(folded)});
+        }
+    }
+
+    std::size_t unique_exact(std::string_view local) const {
+        return unique_normalized(ascii_lower(trim_copy(local)));
+    }
+
+    // Negative evidence only: a full local title uniquely identifies a
+    // DIFFERENT release row. Exact assigned titles, absent titles, unknown
+    // release titles, duplicate/prefix/fold collisions and unrelated text
+    // cannot supply a veto. They cannot approve a mapping either.
+    bool conflicts(std::string_view local, std::size_t assigned) const {
+        if (!complete_ || assigned >= entries_.size()) return false;
+        const auto exact = ascii_lower(trim_copy(local));
+        if (exact.empty() || exact == entries_[assigned].exact) return false;
+        const auto other = unique_normalized(exact);
+        return other != std::string_view::npos && other != assigned;
+    }
+};
+
 inline std::size_t unique_exact_track_title(std::string_view local,
         const std::vector<std::string>& titles) {
-    const auto exact = ascii_lower(trim_copy(local));
-    const auto folded = fold_title_words(exact);
-    if (exact.empty() || folded.empty()) return std::string_view::npos;
-    const auto prefix = [](std::string_view a, std::string_view b) {
-        return a.size() < b.size() && b.compare(0, a.size(), a) == 0 && b[a.size()] == ' ';
-    };
-    std::size_t selected = std::string_view::npos;
-    bool seen_fold = false;
-    for (std::size_t i = 0; i < titles.size(); ++i) {
-        const auto candidate = ascii_lower(trim_copy(titles[i]));
-        const auto candidate_fold = fold_title_words(candidate);
-        if (candidate_fold.empty()) return std::string_view::npos;
-        if (candidate_fold != folded && !prefix(candidate_fold, folded) &&
-            !prefix(folded, candidate_fold)) continue;
-        if (seen_fold) return std::string_view::npos;
-        seen_fold = true;
-        if (candidate == exact) selected = i;
-    }
-    return selected;
+    return track_title_identity_index(titles).unique_exact(local);
 }
 // Compare complete release title fields independently of a display credit.
 // The same version rule must be applied to the very title that matched,
