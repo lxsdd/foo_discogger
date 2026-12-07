@@ -91,13 +91,29 @@ void TagWriter::ResetMask() {
 }
 
 
+matching_file_snapshot TagWriter::capture_matching_files() const {
+    matching_file_snapshot snapshot;
+    if (!m_finfo_manager) return snapshot;
+    const auto& items = m_finfo_manager->items;
+    const size_t count = items.get_count();
+    snapshot.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        const auto& item = items[i];
+        auto info = std::make_unique<file_info_impl>();
+        if (!item || !item->get_info(*info)) info.reset();
+        snapshot.emplace_back(std::move(info));
+    }
+    return snapshot;
+}
+
 void TagWriter::match_tracks() {
     // Publish one fully checked candidate. A late disc-hint conflict must
     // disable every approval, including those supplied by duration matching.
     track_mappings_list_type candidate;
     using discogger_match_policy::review_reason;
     auto reason = review_reason::none;
-    int status = route_discogs_track_order(candidate, reason);
+    const auto snapshot = capture_matching_files();
+    int status = route_discogs_track_order(candidate, reason, snapshot);
     const auto action = discogger_match_policy::for_status(status, MATCH_SUCCESS, MATCH_ASSUME);
     if (action == discogger_match_policy::action::assume) {
         // Only an explicitly configured assumption may use list order.
@@ -122,26 +138,26 @@ void TagWriter::match_tracks() {
     }
     if ((action == discogger_match_policy::action::preserve ||
          action == discogger_match_policy::action::assume) && status != MATCH_FAIL &&
-        CONF.match_tracks_using_number && !numbered_release_hints_match(candidate)) {
+        CONF.match_tracks_using_number && !numbered_release_hints_match(candidate, snapshot)) {
         reason = review_reason::numbering;
         status = MATCH_FAIL;
     }
     // Number, duration and explicitly assumed order cannot erase a known
     // different mix of the same track. Manual mapping remains available.
     if ((status == MATCH_SUCCESS || status == MATCH_ASSUME) &&
-        conflicting_track_version_hints(candidate)) {
+        conflicting_track_version_hints(candidate, snapshot)) {
         reason = review_reason::version;
         status = MATCH_FAIL;
     }
     if ((status == MATCH_SUCCESS || status == MATCH_ASSUME) &&
-        !compatible_local_release_hints(candidate, reason)) {
+        !compatible_local_release_hints(candidate, reason, snapshot)) {
         status = MATCH_FAIL;
     }
     // A definite other-track title is contradictory evidence, regardless of
     // which automatic route produced the otherwise admissible candidate.
     // Keep established number, mix and edition veto priority.
     if ((status == MATCH_SUCCESS || status == MATCH_ASSUME) &&
-        conflicting_track_title_hints(candidate)) {
+        conflicting_track_title_hints(candidate, snapshot)) {
         reason = review_reason::title;
         status = MATCH_FAIL;
     }
@@ -154,18 +170,18 @@ void TagWriter::match_tracks() {
     m_match_review_reason = reason;
 }
 
-bool TagWriter::numbered_release_hints_match(const track_mappings_list_type& mappings) {
+bool TagWriter::numbered_release_hints_match(const track_mappings_list_type& mappings, const matching_file_snapshot& snapshot) {
     // Missing positions do not erase independent disc/edition counter hints.
     const size_t release_tracks = release ? release->get_total_track_count() : 0;
     const size_t release_discs = release ? release->discs.get_count() : 0;
     for (size_t i = 0; i < mappings.get_count(); ++i) {
         const auto& mapping = mappings[i];
         if (!mapping.enabled || !valid_enabled_track_mapping(
-                release, mapping, m_finfo_manager->items.get_count())) return false;
-        const auto& item = m_finfo_manager->items[mapping.file_index];
+                release, mapping, snapshot.size())) return false;
+        const auto& captured = snapshot[mapping.file_index];
+        if (!captured) return false;
+        const auto& info = *captured;
         const auto& target_disc = release->discs[mapping.discogs_disc];
-        file_info_impl info;
-        if (!item || !item->get_info(info)) return false;
         const char* disc_value = info.meta_get("DISCNUMBER", 0);
         int disc = 0;
         if (disc_value) {
@@ -212,11 +228,11 @@ bool TagWriter::numbered_release_hints_match(const track_mappings_list_type& map
 }
 
 bool TagWriter::compatible_local_release_hints(const track_mappings_list_type& mappings,
-                                               discogger_match_policy::review_reason& reason) {
+                                               discogger_match_policy::review_reason& reason, const matching_file_snapshot& snapshot) {
     using discogger_match_policy::review_reason;
     reason = review_reason::release_id;
     if (!release || !m_finfo_manager) return false;
-    const size_t files = m_finfo_manager->items.get_count();
+    const size_t files = snapshot.size();
     // Only the loaded concrete release supplies edition fields. Search
     // summary formats/catalog strings are not authoritative label metadata.
     discogger_search::edition_catalogs catalogs;
@@ -231,9 +247,9 @@ bool TagWriter::compatible_local_release_hints(const track_mappings_list_type& m
         const auto& mapping = mappings[i];
         if (!mapping.enabled || !valid_enabled_track_mapping(release, mapping, files))
             return false;
-        const auto& item = m_finfo_manager->items[mapping.file_index];
-        file_info_impl info;
-        if (!item || !item->get_info(info)) return false;
+        const auto& captured = snapshot[mapping.file_index];
+        if (!captured) return false;
+        const auto& info = *captured;
         const size_t count = info.meta_get_count_by_name("DISCOGS_RELEASE_ID");
         if (!discogger_search::compatible_local_release_id(release->id.c_str(), count,
                 count ? info.meta_get("DISCOGS_RELEASE_ID", 0) : nullptr))
@@ -260,18 +276,17 @@ bool TagWriter::compatible_local_release_hints(const track_mappings_list_type& m
     return !edition_conflict;
 }
 
-bool TagWriter::conflicting_track_version_hints(const track_mappings_list_type& mappings) {
+bool TagWriter::conflicting_track_version_hints(const track_mappings_list_type& mappings, const matching_file_snapshot& snapshot) {
     if (!m_finfo_manager) return true;
-    const size_t files = m_finfo_manager->items.get_count();
+    const size_t files = snapshot.size();
     for (size_t i = 0; i < mappings.get_count(); ++i) {
         const auto& mapping = mappings[i];
         if (!mapping.enabled || !valid_enabled_track_mapping(release, mapping, files))
             return true;
-        const auto& item = m_finfo_manager->items[mapping.file_index];
-        if (!item) return true;
-        file_info_impl info;
-        // An unavailable or absent TITLE is not explicit version evidence.
-        if (!item->get_info(info)) continue;
+        const auto& captured = snapshot[mapping.file_index];
+        // Unavailable metadata must not become positive evidence.
+        if (!captured) return true;
+        const auto& info = *captured;
         const auto& track = release->discs[mapping.discogs_disc]->tracks[mapping.discogs_track];
         const size_t titles = info.meta_get_count_by_name("TITLE");
         for (size_t j = 0; j < titles; ++j) {
@@ -283,9 +298,9 @@ bool TagWriter::conflicting_track_version_hints(const track_mappings_list_type& 
     return false;
 }
 
-bool TagWriter::conflicting_track_title_hints(const track_mappings_list_type& mappings) {
+bool TagWriter::conflicting_track_title_hints(const track_mappings_list_type& mappings, const matching_file_snapshot& snapshot) {
     if (!release || !m_finfo_manager) return true;
-    const size_t files = m_finfo_manager->items.get_count();
+    const size_t files = snapshot.size();
     std::vector<std::string> titles;
     std::vector<size_t> disc_offsets;
     // Count helper dereferences discs before our null guard. Grow titles only
@@ -306,9 +321,9 @@ bool TagWriter::conflicting_track_title_hints(const track_mappings_list_type& ma
         const auto& mapping = mappings[i];
         if (!mapping.enabled || !valid_enabled_track_mapping(release, mapping, files))
             return true;
-        const auto& item = m_finfo_manager->items[mapping.file_index];
-        file_info_impl info;
-        if (!item || !item->get_info(info)) return true;
+        const auto& captured = snapshot[mapping.file_index];
+        if (!captured) return true;
+        const auto& info = *captured;
         // A multi-valued local TITLE does not identify a unique alternative.
         if (info.meta_get_count_by_name("TITLE") != 1) continue;
         const char* local = info.meta_get("TITLE", 0);
@@ -319,10 +334,14 @@ bool TagWriter::conflicting_track_title_hints(const track_mappings_list_type& ma
 }
 
 int TagWriter::route_discogs_track_order(track_mappings_list_type &mappings,
-                                        discogger_match_policy::review_reason& reason) {
+                                        discogger_match_policy::review_reason& reason, const matching_file_snapshot& snapshot) {
     using discogger_match_policy::review_reason;
 
-	const size_t citems = m_finfo_manager->items.get_count();
+	if (!m_finfo_manager) {
+        reason = review_reason::insufficient;
+        return MATCH_FAIL;
+    }
+    const size_t citems = snapshot.size();
 	const size_t ctracks = release ? release->get_total_track_count() : 0;
 	const size_t cmappings = ctracks;
 	mappings.force_reset();
@@ -338,7 +357,7 @@ int TagWriter::route_discogs_track_order(track_mappings_list_type &mappings,
 			cf_ndx++;
 		}
 	}
-	if (ctracks != m_finfo_manager->items.get_count()) {
+	if (ctracks != citems) {
 		return MATCH_FAIL;
 	}
 
@@ -350,12 +369,12 @@ int TagWriter::route_discogs_track_order(track_mappings_list_type &mappings,
 
     // Valid partial numbering constrains known rows; every remaining row
     // must independently obtain a unique, admissible duration match.
-    const int numbered = order_tracks_by_number(temp);
+    const int numbered = order_tracks_by_number(temp, snapshot);
     if (numbered == MATCH_FAIL) {
         reason = review_reason::numbering;
         return MATCH_FAIL;
     }
-    const int duration = order_tracks_by_duration(temp, numbered == MATCH_SUCCESS || numbered == match_partial);
+    const int duration = order_tracks_by_duration(temp, numbered == MATCH_SUCCESS || numbered == match_partial, snapshot);
     if (duration == MATCH_FAIL) {
         reason = review_reason::duration;
         return MATCH_FAIL;
@@ -391,9 +410,9 @@ void copy(size_t **s, size_t **d, size_t n) {
 	}
 }
 
-int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool numbered) {
+int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool numbered, const matching_file_snapshot& snapshot) {
     if (!CONF.match_tracks_using_duration || !release) return MATCH_NA;
-    const size_t citems = m_finfo_manager->items.get_count();
+    const size_t citems = snapshot.size();
     const size_t ctracks = release->get_total_track_count();
 
     // Validate and snapshot every release duration before applicability or
@@ -428,9 +447,9 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
     std::vector<bool> claimed(ctracks, false);
     const discogger_search::track_title_identity_index title_identity(track_titles);
     for (size_t i = 0; i < citems; ++i) {
-        const metadb_handle_ptr item = m_finfo_manager->items.get_item(i);
+        const auto& captured = snapshot[i];
         int file_length = 0;
-        if (!item || !discogger_matching::rounded_duration(item->get_length(), file_length))
+        if (!captured || !discogger_matching::rounded_duration(captured->get_length(), file_length))
             return MATCH_FAIL;
         std::vector<int> deltas;
         deltas.reserve(ctracks);
@@ -458,8 +477,8 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
             if (selected == static_cast<size_t>(-1)) {
                 // Use a single full local title only to resolve an otherwise
                 // unresolved duration tie; never choose a more distant track.
-                file_info_impl info;
-                if (item->get_info(info) && info.meta_get_count_by_name("TITLE") == 1) {
+                const auto& info = *captured;
+                if (info.meta_get_count_by_name("TITLE") == 1) {
                     const char* title = info.meta_get("TITLE", 0);
                     if (title) {
                         const size_t exact = title_identity.unique_exact(title);
@@ -483,19 +502,17 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
     return MATCH_SUCCESS;
 }
 
-int TagWriter::order_tracks_by_number(track_mappings_list_type &mappings) {
+int TagWriter::order_tracks_by_number(track_mappings_list_type &mappings, const matching_file_snapshot& snapshot) {
     if (!CONF.match_tracks_using_number) return MATCH_NA;
     if (!release || !m_finfo_manager) return MATCH_FAIL;
 
-    const size_t citems = m_finfo_manager->items.get_count();
+    const size_t citems = snapshot.size();
     size_t missing = 0, ambiguous = 0;
     pfc::array_t<std::pair<size_t, size_t>> used;
-    file_info_impl finfo;
-
     for (size_t i = 0; i < citems; ++i) {
-        const metadb_handle_ptr item = m_finfo_manager->items.get_item(i);
-        if (!item) return MATCH_FAIL;
-        if (!item->get_info(finfo)) return MATCH_FAIL;
+        const auto& captured = snapshot[i];
+        if (!captured) return MATCH_FAIL;
+        const auto& finfo = *captured;
 
         // Missing numbering may use the explicitly configured assumption.
         // Present but malformed/multivalued numbering must never be discarded

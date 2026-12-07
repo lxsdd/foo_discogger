@@ -2018,7 +2018,7 @@ duration_route = tag_writer[tag_writer.index("int TagWriter::order_tracks_by_dur
 assert '#include "discogger_duration_match.h"' in tag_writer
 assert "unique_nearest_unclaimed(deltas, claimed)" in duration_route
 assert "numbered_nearest(deltas, claimed, selected)" in duration_route
-assert "order_tracks_by_duration(temp, numbered == MATCH_SUCCESS || numbered == match_partial)" in tag_writer
+assert "order_tracks_by_duration(temp, numbered == MATCH_SUCCESS || numbered == match_partial, snapshot)" in tag_writer
 assert "if (numbered == MATCH_FAIL) {" in tag_writer
 assert "if (numbered && mappings[i].enabled)" in duration_route
 assert "if (selected == static_cast<size_t>(-1)" in duration_route
@@ -2027,7 +2027,7 @@ assert "return MATCH_FAIL;" in duration_route
 assert "deltas[i] == best" in duration_helper
 assert "claimed[i] && deltas[i] <= best" in duration_helper
 # Arithmetic is checked before casting, adding or scoring untrusted lengths.
-for required in ('try_duration_seconds(seconds)', 'rounded_duration(item->get_length(), file_length)',
+for required in ('try_duration_seconds(seconds)', 'rounded_duration(captured->get_length(), file_length)',
                  'duration_difference(file_length, length, difference)',
                  'duration_budget(citems, max_delta)', 'add_duration_difference('):
     assert required in duration_route, required
@@ -2544,7 +2544,7 @@ print("PASS: ambiguous multidisc track numbers cannot auto-approve the first hit
 # Present but invalid/unmatched numbering is conflicting evidence. It must
 # never become MATCH_NA and fall through to enabled positional assignments.
 assert 'std::stoi' not in numbered_body
-assert 'if (!item->get_info(finfo)) return MATCH_FAIL;' in numbered_body
+assert 'if (!captured) return MATCH_FAIL;' in numbered_body
 assert 'finfo.meta_get_count_by_name("DISCNUMBER") > 1' in numbered_body
 assert 'finfo.meta_get_count_by_name("TRACKNUMBER") > 1' in numbered_body
 assert 'parse_number(disc_number_s, disc_number)' in numbered_body
@@ -2579,17 +2579,17 @@ assert '#include "discogger_match_policy.h"' in matching
 assert "discogger_match_policy::for_status(" in match_entry
 assert "action::disable" in match_entry and "action::preserve" in match_entry
 assert "track_mappings_list_type candidate;" in match_entry
-assert "route_discogs_track_order(candidate, reason)" in match_entry
+assert "route_discogs_track_order(candidate, reason, snapshot)" in match_entry
 assert "candidate[i].enabled = false;" in match_entry
-assert 'CONF.match_tracks_using_number && !numbered_release_hints_match(candidate)' in match_entry
-assert match_entry.index('tm.enabled = true;') < match_entry.index('numbered_release_hints_match(candidate)')
-assert match_entry.index('numbered_release_hints_match(candidate)') < match_entry.index('candidate[i].enabled = false;')
+assert 'CONF.match_tracks_using_number && !numbered_release_hints_match(candidate, snapshot)' in match_entry
+assert match_entry.index('tm.enabled = true;') < match_entry.index('numbered_release_hints_match(candidate, snapshot)')
+assert match_entry.index('numbered_release_hints_match(candidate, snapshot)') < match_entry.index('candidate[i].enabled = false;')
 assert match_entry.index('candidate[i].enabled = false;') < match_entry.index('m_track_mappings = std::move(candidate);')
 assert "m_match_status != MATCH_SUCCESS" not in match_entry
 hint_guard = matching.split('bool TagWriter::numbered_release_hints_match(', 1)[1].split(
     'int TagWriter::route_discogs_track_order(', 1)[0]
-for required in ('valid_enabled_track_mapping(', 'mappings[i]', 'items[mapping.file_index]',
-                 '!item->get_info(info)', 'parse_number(disc_value, disc, &total)',
+for required in ('valid_enabled_track_mapping(', 'mappings[i]', 'snapshot[mapping.file_index]',
+                 '!captured', 'parse_number(disc_value, disc, &total)',
                  'target_disc->disc_number != disc', 'parse_number(track_value, track, &total)',
                  'parse_total(value, total)', 'track_total_matches(', 'disc_total_matches(',
                  'total_matches("TOTALTRACKS", false)', 'total_matches("TOTALDISCS", true)'):
@@ -4063,8 +4063,8 @@ assert 'DISCOGGER_NATIVE_EXPLICIT_EDITION_DISCOVERY_QA=PASS' in native_fallback
 print('PASS: named edition requires concrete matching version evidence to end optional discovery; original rows and bounded review-only fallback preserved.')
 
 # Explicit contradictory track versions veto all existing automatic routes.
-assert 'conflicting_track_version_hints(candidate)' in match_entry
-assert match_entry.index('conflicting_track_version_hints(candidate)') < match_entry.index('candidate[i].enabled = false;')
+assert 'conflicting_track_version_hints(candidate, snapshot)' in match_entry
+assert match_entry.index('conflicting_track_version_hints(candidate, snapshot)') < match_entry.index('candidate[i].enabled = false;')
 assert 'discogger_search::explicit_track_version_conflict(value, track->title.c_str())' in matching
 assert 'Native explicit track-version veto failed' in number_qa_source
 assert '"Song (Radio Edit)", "Song [Extended Mix]"' in domain_qa
@@ -4078,8 +4078,8 @@ assert '"Jóga (Howie B Main Mix)", "Jóga (Howie B Alternate Mix)"' in domain_q
 print('PASS: named Mix/Edit labels participate in bounded discovery and negative track evidence.')
 
 # Local concrete release IDs are review vetoes, not a new approval route.
-assert '!compatible_local_release_hints(candidate, reason)' in match_entry
-assert match_entry.index('!compatible_local_release_hints(candidate, reason)') < match_entry.index('candidate[i].enabled = false;')
+assert '!compatible_local_release_hints(candidate, reason, snapshot)' in match_entry
+assert match_entry.index('!compatible_local_release_hints(candidate, reason, snapshot)') < match_entry.index('candidate[i].enabled = false;')
 edition_guard = matching.split('bool TagWriter::compatible_local_release_hints(', 1)[1].split('bool TagWriter::conflicting_track_version_hints(', 1)[0]
 for required in ('DISCOGS_MASTER_RELEASE_ID', 'DISCOGS_COUNTRY', 'DISCOGS_RELEASE_YEAR', 'DISCOGS_CATALOG',
                  'catalogs.observe(label->catalog.c_str())', 'release->loaded ? remote : ""',
@@ -4114,8 +4114,8 @@ assert 'partial(180, 120, 120, 180, "2", nullptr, MATCH_FAIL, review_reason::num
 assert 'verify_reason(review_reason::duration, "CHECK LENGTHS");' in number_qa_source
 assert 'verify_reason(review_reason::insufficient, "NO EVIDENCE");' in number_qa_source
 assert 'reason = review_reason::version;' in match_entry
-assert 'conflicting_track_title_hints(candidate)' in match_entry
-assert match_entry.index('!compatible_local_release_hints(candidate, reason)') < match_entry.index('conflicting_track_title_hints(candidate)') < match_entry.index('candidate[i].enabled = false;')
+assert 'conflicting_track_title_hints(candidate, snapshot)' in match_entry
+assert match_entry.index('!compatible_local_release_hints(candidate, reason, snapshot)') < match_entry.index('conflicting_track_title_hints(candidate, snapshot)') < match_entry.index('candidate[i].enabled = false;')
 assert 'reason = review_reason::title;' in match_entry
 assert 'verify_reason(review_reason::title, "CHECK TITLES");' in number_qa_source
 assert 'review_reason::title, "Sunrise", "Sunset");' in domain_qa
@@ -4269,3 +4269,15 @@ assert 'representable_track_coordinate(d)' in matching
 assert 'representable_track_coordinate(t)' in matching
 assert 'tm.discogs_disc = static_cast<int>(d);' in matching
 assert 'tm.discogs_track = static_cast<int>(t);' in matching
+
+# The current matching attempt owns read-only cached metadata, not disk-write receipts.
+matching_capture = matching.split('matching_file_snapshot TagWriter::capture_matching_files()', 1)[1].split('void TagWriter::match_tracks()', 1)[0]
+assert 'item->get_info(*info)' in matching_capture
+assert 'if (!item || !item->get_info(*info)) info.reset();' in matching_capture
+assert 'snapshot.emplace_back(std::move(info));' in matching_capture
+matching_pipeline = matching.split('void TagWriter::match_tracks()', 1)[1].split('bool check_multiple_results(', 1)[0]
+assert '->get_info(' not in matching_pipeline
+assert 'item->get_length()' not in matching_pipeline
+assert 'const auto snapshot = capture_matching_files();' in match_entry
+assert 'std::vector<std::unique_ptr<const file_info_impl>>' in (root / 'tag_writer.h').read_text(encoding='utf-8-sig')
+print('PASS: all automatic matching phases share one per-attempt local metadata snapshot; physical write guards remain independent.')
