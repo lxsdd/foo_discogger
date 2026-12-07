@@ -38,6 +38,34 @@ int main() {
             [](const char*) -> std::string { throw std::runtime_error("identity unavailable"); });
     } catch (const std::runtime_error&) { identity_failed = true; }
     assert(identity_failed);
+    std::vector<std::string> expected_ids{"one", "two"};
+    target_ids = expected_ids;
+    const auto inspect_snapshot = [&] {
+        return discogger_write_safety::inspect_metadata_target_identities(
+            target_ids.size(), [&](size_t i) { return selected_ids[i]; },
+            [](size_t i) { return i == 0 ? "first" : "alias"; },
+            [&](const char* path) { return target_ids[path[0] == 'f' ? 0 : 1]; },
+            [&](size_t i, const std::string& observed) {
+                return discogger_write_safety::metadata_snapshot_identity_matches(expected_ids[i], observed);
+            });
+    };
+    assert(inspect_snapshot() == id_decision::ready);
+    target_ids[1] = "replacement";
+    assert(inspect_snapshot() == id_decision::stale);
+    selected_ids[1] = false;
+    assert(inspect_snapshot() == id_decision::ready);
+    selected_ids[1] = true;
+    target_ids = expected_ids;
+    expected_ids[1].clear();
+    assert(inspect_snapshot() == id_decision::stale);
+    target_ids[1].clear();
+    assert(inspect_snapshot() == id_decision::unverified);
+    expected_ids = target_ids = {std::string("id\0one", 6), std::string("id\0two", 6)};
+    assert(inspect_snapshot() == id_decision::ready);
+    target_ids[1] = std::string("id\0new", 6);
+    assert(inspect_snapshot() == id_decision::stale);
+    expected_ids[1] = target_ids[1] = target_ids[0];
+    assert(inspect_snapshot() == id_decision::duplicate);
     using discogger_write_safety::unchanged_single_value;
     assert(unchanged_single_value(0, nullptr, ""));
     assert(!unchanged_single_value(0, nullptr, "New"));

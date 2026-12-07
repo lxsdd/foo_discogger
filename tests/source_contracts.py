@@ -4197,3 +4197,15 @@ assert 'metadata_identity(alias) == metadata_identity_result::duplicate' in meta
 assert 'metadata_identity(other) == metadata_identity_result::ready' in metadata_native_fixture
 assert 'metadata_identity(missing) == metadata_identity_result::unverified' in metadata_native_fixture
 print('PASS: selected physical metadata IDs are checked before SDK payload admission; real native alias regressions wired.')
+
+metadata_snapshot_header = (root / 'file_info_manager.h').read_text(encoding='utf-8-sig')
+assert 'wrapper->original_physical_identity = wrapper->physical_identity;' in metadata_snapshot_header
+assert 'wrapper->physical_identity.clear();' in metadata_snapshot_header
+assert 'wrapper->original_physical_identity.clear();' in metadata_snapshot_header
+assert 'info_wrappers[n]->physical_identity = before_identity;' in metadata_manager
+assert 'info_wrappers[i]->original_physical_identity, observed' in metadata_manager
+assert 'snapshot_admission(snapshot_id) == metadata_identity_result::stale' in metadata_native_fixture
+metadata_host_fixture = (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+assert 'DISCOGGER_NATIVE_METADATA_SNAPSHOT_IDENTITY=PASS' in metadata_host_fixture
+assert metadata_host_fixture.index('if (!replaced_rejected || replaced_callback ||') < metadata_host_fixture.index('const auto marker = folder / "qa-stale-disk-rejected.txt";')
+print('PASS: physical metadata snapshots retain and revoke file IDs; actual host replacement/no-op/recovery regression is mandatory.')

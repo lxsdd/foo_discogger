@@ -6,6 +6,7 @@
 #include "discogger_async_write_lease.h"
 #include <functional>
 #include <memory>
+#include <string>
 #include <utility>
 
 class file_info_manager;
@@ -64,6 +65,8 @@ public:
 	file_info_impl info;
 	// Snapshot taken before Discogger modifies the selected physical file_info.
 	file_info_impl original_info;
+	std::string physical_identity;
+	std::string original_physical_identity;
 	bool original_captured = false;
 	bool mask = false;
 };
@@ -97,6 +100,8 @@ public:
                 if (wrapper) {
                     wrapper->original_captured = false;
                     wrapper->mask = false;
+                    wrapper->physical_identity.clear();
+                    wrapper->original_physical_identity.clear();
                 }
             });
     }
@@ -165,6 +170,7 @@ public:
 		for (size_t p_index = 0; p_index < count; p_index++) {
 			auto& wrapper = info_wrappers[p_index];
 			wrapper->original_info = wrapper->info;
+			wrapper->original_physical_identity = wrapper->physical_identity;
 			wrapper->original_captured = true;
 			wrapper->mask = false;
 		}

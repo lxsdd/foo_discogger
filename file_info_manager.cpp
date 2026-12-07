@@ -78,12 +78,18 @@ bool file_info_manager::read_infos() {
             try {
                 const char* path = items[n]->get_path();
                 if (!path || !*path) throw std::runtime_error("missing physical path");
+                auto identify = discogger_write_safety::make_artwork_native_identity_reader();
+                const auto before_identity = identify(path);
+                if (before_identity.empty()) throw std::runtime_error("missing physical identity");
                 abort_callback_dummy abort;
                 service_ptr_t<input_info_reader> reader;
                 input_entry::g_open_for_info_read(reader, nullptr, path, abort);
                 file_info_impl physical;
                 reader->get_info(0, physical, abort);
+                if (!discogger_write_safety::metadata_snapshot_identity_matches(before_identity, identify(path)))
+                    throw std::runtime_error("physical identity changed during read");
                 info_wrappers[n]->info = physical;
+                info_wrappers[n]->physical_identity = before_identity;
             } catch (...) {
                 val = false;
             }
@@ -142,10 +148,16 @@ void file_info_manager::write_infos(std::function<void()> after_success,
         auto identify = discogger_write_safety::make_artwork_native_identity_reader();
         const auto identity = discogger_write_safety::inspect_metadata_target_identities(
             count, [&](size_t i) { return info_wrappers[i]->mask; },
-            [&](size_t i) { return items[i]->get_path(); }, identify);
+            [&](size_t i) { return items[i]->get_path(); }, identify,
+            [&](size_t i, const std::string& observed) {
+                return discogger_write_safety::metadata_snapshot_identity_matches(
+                    info_wrappers[i]->original_physical_identity, observed);
+            });
         using identity_decision = discogger_write_safety::metadata_target_identity_decision;
         if (identity == identity_decision::duplicate)
             throw foo_discogs_exception("Tagging stopped: selected paths address the same physical file.");
+        if (identity == identity_decision::stale)
+            throw foo_discogs_exception("Tagging stopped: physical file identity changed since preview; reload before writing.");
         if (identity != identity_decision::ready)
             throw foo_discogs_exception("Tagging stopped: physical file identity could not be verified.");
     } catch (const foo_discogs_exception&) {
@@ -170,6 +182,10 @@ void file_info_manager::write_infos(std::function<void()> after_success,
             // The actual file-level tags live at physical subsong 0, including
             // when the input also exposes virtual tracks from an embedded CUE.
             reader->get_info(0, current_physical, abort);
+            auto identify = discogger_write_safety::make_artwork_native_identity_reader();
+            if (!discogger_write_safety::metadata_snapshot_identity_matches(
+                    info_wrappers[i]->original_physical_identity, identify(path)))
+                throw foo_discogs_exception("Tagging stopped: physical file identity changed since preview; reload before writing.");
             if (!file_info::g_is_meta_equal(
                     current_physical, info_wrappers[i]->original_info) ||
                 !replaygain_info::g_equal(
