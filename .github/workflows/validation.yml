@@ -61,6 +61,8 @@ jobs:
         run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 tests/http_stream_test.cpp -o /tmp/discogger-http-stream && /tmp/discogger-http-stream
       - name: Original gzip decoder complete-response and rejection regressions
         run: python3 tests/gzip_original_function_test.py
+      - name: Original Fetcher concurrent rate transactions and cancellation
+        run: python3 tests/fetch_rate_original_test.py
       - name: Original public Fetcher output failure and recovery regressions
         run: python3 tests/fetch_output_original_test.py
       - name: Compile and run abort-responsive network wait regressions

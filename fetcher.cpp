@@ -110,98 +110,100 @@ void Fetcher::fetch_url_impl(const pfc::string8 &url, const pfc::string8 &params
     // This must remain separate from the API rate-limit classification.
     const bool isImageUrl = discogger_net::should_throttle_discogs_image(url.c_str());
 
-	if (isImageUrl) {
+    unsigned throttle_wait = 0;
+    // RATE_PREPARE_BEGIN: keep state transactions short and cancellable.
+    {
+        auto rate_lock = discogger_net::interruptible_lock(m_rate_mutex, p_abort);
+        if (isImageUrl) {
 
-		time_t currentTime;
-		struct tm* localTime;
+            time_t currentTime;
+            struct tm* localTime;
 
-		time(&currentTime);
-		localTime = localtime(&currentTime);
+            time(&currentTime);
+            localTime = localtime(&currentTime);
 
-		int Min = localTime->tm_min;
+            const size_t Min = static_cast<size_t>(localTime->tm_min);
 
-		m_ratelimit_max = 60/3;
-		m_ratelimit_threshold = 30/3;
+            m_ratelimit_max = 60/3;
+            m_ratelimit_threshold = 30/3;
 
-		if (!use_api) {
-			m_ratelimit_max = 20;
-			if (m_ratelimit_remaining > m_ratelimit_max) {
-				m_ratelimit_remaining = m_ratelimit_max;
-			}
-			else if (Min != m_current_minute) {
-				m_ratelimit_remaining = m_ratelimit_max;
-			}
-			else if (m_ratelimit_remaining == 0) {
-                // Keep exhausted counters at zero; never wrap the unsigned value.
-                m_ratelimit_remaining = 0;
+            if (!use_api) {
+                m_ratelimit_max = 20;
+                if (m_ratelimit_remaining > m_ratelimit_max) {
+                    m_ratelimit_remaining = m_ratelimit_max;
+                }
+                else if (Min != m_current_minute) {
+                    m_ratelimit_remaining = m_ratelimit_max;
+                }
+                else if (m_ratelimit_remaining == 0) {
+                    // Keep exhausted counters at zero; never wrap the unsigned value.
+                    m_ratelimit_remaining = 0;
+                }
             }
-		}
-		m_current_minute = Min;
-	}
-	else {
-		m_ratelimit_max = 60;
-		m_ratelimit_threshold = 30;
-	}
+            m_current_minute = Min;
+        }
+        else {
+            m_ratelimit_max = 60;
+            m_ratelimit_threshold = 30;
+        }
 
-	//log: url and oauth status
-	log_msg("Discogs HTTP request (URL and query redacted).");
-	if (use_oauth) {
-		log_msg("Url OAuth enabled");
-	}
+        if (use_api || isImageUrl) {
+            chrono::steady_clock::time_point time_now = chrono::steady_clock::now();
+            chrono::duration<double> time_span = time_now - m_last_fetch;
 
-	if (use_api || isImageUrl) {
-		chrono::steady_clock::time_point time_now = chrono::steady_clock::now();
-		chrono::duration<double> time_span = time_now - m_last_fetch;
+            m_fetch_wait_rolling_avg = ROLLING_AVG_ALPHA * time_span.count() + (1.0 - ROLLING_AVG_ALPHA) * m_fetch_wait_rolling_avg;
+            m_fetch_wait_rolling_avg = (std::min)(m_fetch_wait_rolling_avg, 1.0);
 
-		m_fetch_wait_rolling_avg = ROLLING_AVG_ALPHA * time_span.count() + (1.0 - ROLLING_AVG_ALPHA) * m_fetch_wait_rolling_avg;
-		m_fetch_wait_rolling_avg = (std::min)(m_fetch_wait_rolling_avg, 1.0);
+            //record time
+            m_last_fetch = time_now;
 
-		//record time
-		m_last_fetch = time_now;
+            //log: average and last delta
+            if (time_span != chrono::steady_clock::duration::zero()) {
+                msg_average << "Lapse: ";
+                //double microsecs = time_span.count();
+                pfc::string8 msg_delta;
+                if (m_throttle_delta) {
+                    std::stringstream human_read_time;
+                    human_read_time.precision(2);
+                    human_read_time << std::fixed << m_throttle_delta;
+                    msg_delta << " (+ " << human_read_time.str().c_str();
+                    msg_delta << ")";
+                }
 
-		//log: average and last delta
-		if (time_span != chrono::steady_clock::duration::zero()) {
-			msg_average << "Lapse: ";
-			//double microsecs = time_span.count();
-			pfc::string8 msg_delta;
-			if (m_throttle_delta) {
-				std::stringstream human_read_time;
-				human_read_time.precision(2);
-				human_read_time << std::fixed << m_throttle_delta;
-				msg_delta << " (+ " << human_read_time.str().c_str();
-				msg_delta << ")";
-			}
-
-			std::stringstream human_read_time;
-			human_read_time << std::setprecision(3) << time_span.count();
-			msg_average << pfc::string8(human_read_time.str().c_str()) << msg_delta;
-		}
+                std::stringstream human_read_time;
+                human_read_time << std::setprecision(3) << time_span.count();
+                msg_average << pfc::string8(human_read_time.str().c_str()) << msg_delta;
+            }
 
 
-		//reset when rate remaining reaches max m_value again
-		m_ratelimit_cruise &= (m_ratelimit_remaining < m_ratelimit_max); //60
+            //reset when rate remaining reaches max m_value again
+            m_ratelimit_cruise &= (m_ratelimit_remaining < m_ratelimit_max); //60
 
-		m_ratelimit_cruise |= isImageUrl;
+            m_ratelimit_cruise |= isImageUrl;
 
-		log_msg(msg_average);
 
-		//apply delta/set cruise mode
-		if (m_ratelimit_cruise ||
-			(m_fetch_wait_rolling_avg < discogger_net::discogs_rate_interval(m_ratelimit_max) && m_ratelimit_remaining <= m_ratelimit_threshold)) {
+            //apply delta/set cruise mode
+            if (m_ratelimit_cruise ||
+                (m_fetch_wait_rolling_avg < discogger_net::discogs_rate_interval(m_ratelimit_max) && m_ratelimit_remaining <= m_ratelimit_threshold)) {
 
-			m_ratelimit_cruise = true;
+                m_ratelimit_cruise = true;
 
-			chrono::duration<double, std::milli> time_span_milli = time_span;
-			double sleep_base = m_ratelimit_remaining < (m_ratelimit_max / 6) ? 5000 : m_ratelimit_remaining < (m_ratelimit_max / 3) ? 2000 : 1000;
-			m_throttle_delta = (std::max)(sleep_base - (isImageUrl ? 0 : time_span_milli.count()), 0.0);
+                chrono::duration<double, std::milli> time_span_milli = time_span;
+                double sleep_base = m_ratelimit_remaining < (m_ratelimit_max / 6) ? 5000 : m_ratelimit_remaining < (m_ratelimit_max / 3) ? 2000 : 1000;
+                m_throttle_delta = (std::max)(sleep_base - (isImageUrl ? 0 : time_span_milli.count()), 0.0);
 
-			DWORD dw = static_cast<DWORD>((int)m_throttle_delta);
-			discogger_net::interruptible_wait(dw, p_abort);
-		}
-		else {
-			m_throttle_delta = 0;
-		}
-	}
+                throttle_wait = static_cast<unsigned>(m_throttle_delta);
+            }
+            else {
+                m_throttle_delta = 0;
+            }
+        }
+    }
+    // RATE_PREPARE_END
+    log_msg("Discogs HTTP request (URL and query redacted).");
+    if (use_oauth) log_msg("Url OAuth enabled");
+    if (use_api || isImageUrl) log_msg(msg_average);
+    if (throttle_wait) discogger_net::interruptible_wait(throttle_wait, p_abort);
 
 	try {
 		const http_request::ptr request = client->create_request("GET");
@@ -234,55 +236,59 @@ void Fetcher::fetch_url_impl(const pfc::string8 &url, const pfc::string8 &params
 				pfc::string8 status;
 				r->get_status(status);
 
-				pfc::string8 rate_header_buffer;
-				pfc::string8 msg_ratelimits;
+                pfc::string8 msg_ratelimits;
+                // RATE_REPLY_BEGIN: no transport, sleeping or logging under this lock.
+                {
+                    auto rate_lock = discogger_net::interruptible_lock(m_rate_mutex, p_abort);
+                    pfc::string8 rate_header_buffer;
 
-				if (r->get_http_header("X-Discogs-Ratelimit", rate_header_buffer)) {
-                    std::size_t parsed = 0;
-                    if (discogger_net::parse_discogs_rate_header(
-                            rate_header_buffer.c_str(), 600, parsed, false)) {
-                        m_ratelimit_max = parsed;
-                        m_ratelimit_threshold = discogger_net::discogs_rate_threshold(parsed);
-                        if (m_ratelimit_remaining > parsed) m_ratelimit_remaining = parsed;
-                        msg_ratelimits << "RL: " << parsed;
+                    if (r->get_http_header("X-Discogs-Ratelimit", rate_header_buffer)) {
+                        std::size_t parsed = 0;
+                        if (discogger_net::parse_discogs_rate_header(
+                                rate_header_buffer.c_str(), 600, parsed, false)) {
+                            m_ratelimit_max = parsed;
+                            m_ratelimit_threshold = discogger_net::discogs_rate_threshold(parsed);
+                            if (m_ratelimit_remaining > parsed) m_ratelimit_remaining = parsed;
+                            msg_ratelimits << "RL: " << parsed;
+                        }
+                    }
+                    if (r->get_http_header("X-Discogs-Ratelimit-Used", rate_header_buffer)) {
+                        msg_ratelimits << " - Used: " << rate_header_buffer;
+                    }
+                    if (r->get_http_header("X-Discogs-Ratelimit-Remaining", rate_header_buffer)) {
+                        std::size_t parsed = 0;
+                        if (discogger_net::parse_discogs_rate_header(
+                                rate_header_buffer.c_str(), m_ratelimit_max, parsed)) {
+                            m_ratelimit_remaining = parsed;
+                            msg_ratelimits << " - RMNG: " << parsed;
+                        }
+                    }
+
+                    if (isImageUrl && !use_api) {
+                        m_ratelimit_max = 20;
+                        m_ratelimit_remaining = discogger_net::consume_discogs_rate(m_ratelimit_remaining);
+                        msg_ratelimits << "RL: " << m_ratelimit_max;
+                        msg_ratelimits << " - Used: " << m_ratelimit_max - m_ratelimit_remaining;
+                        msg_ratelimits << " - RMNG: " << m_ratelimit_remaining;
+                    }
+
+                    if (m_throttle_delta) {
+                        std::stringstream human_read_time;
+                        human_read_time << std::setprecision(3) << m_throttle_delta;
+                        if (msg_ratelimits.get_length()) {
+                            msg_ratelimits << " - Throttle engaged (" << pfc::string8(human_read_time.str().c_str()) << "\xCE\xBCs)";
+                        }
+                        else {
+                            msg_ratelimits << "Image Throttle engaged (" << pfc::string8(human_read_time.str().c_str()) << "\xCE\xBCs)";
+                        }
+                    }
+
+                    if (!msg_ratelimits.length()) {
+                        m_ratelimit_remaining = m_ratelimit_threshold; //if rate info is empty reset to threshold
                     }
                 }
-				if (r->get_http_header("X-Discogs-Ratelimit-Used", rate_header_buffer)) {
-					msg_ratelimits << " - Used: " << rate_header_buffer;
-				}
-				if (r->get_http_header("X-Discogs-Ratelimit-Remaining", rate_header_buffer)) {
-                    std::size_t parsed = 0;
-                    if (discogger_net::parse_discogs_rate_header(
-                            rate_header_buffer.c_str(), m_ratelimit_max, parsed)) {
-                        m_ratelimit_remaining = parsed;
-                        msg_ratelimits << " - RMNG: " << parsed;
-                    }
-                }
-
-				if (isImageUrl && !use_api) {
-					m_ratelimit_max = 20;
-                    m_ratelimit_remaining = discogger_net::consume_discogs_rate(m_ratelimit_remaining);
-					msg_ratelimits << "RL: " << m_ratelimit_max;
-					msg_ratelimits << " - Used: " << m_ratelimit_max - m_ratelimit_remaining;
-					msg_ratelimits << " - RMNG: " << m_ratelimit_remaining;
-				}
-
-				if (m_throttle_delta) {
-					std::stringstream human_read_time;
-					human_read_time << std::setprecision(3) << m_throttle_delta;
-					if (msg_ratelimits.get_length()) {
-						msg_ratelimits << " - Throttle engaged (" << pfc::string8(human_read_time.str().c_str()) << "\xCE\xBCs)";
-					}
-					else {
-						msg_ratelimits << "Image Throttle engaged (" << pfc::string8(human_read_time.str().c_str()) << "\xCE\xBCs)";
-					}
-				}
-
-				if (msg_ratelimits.length())
-					log_msg(msg_ratelimits);
-				else {
-					m_ratelimit_remaining = m_ratelimit_threshold; //if rate info is empty reset to threshold
-				}
+                // RATE_REPLY_END
+                if (msg_ratelimits.length()) log_msg(msg_ratelimits);
 
 				// Parse the actual HTTP status before considering query-specific hints.
 				// In particular, Discogs search requests must retain 429 so the

@@ -3,6 +3,7 @@
 #include "exception.h"
 #include "liboauthcpp\liboauthcpp.h"
 #include <chrono>
+#include <mutex>
 
 #define CONSUMER_KEY "<<key>>"
 #define CONSUMER_SECRET "<<consumer_secret>>"
@@ -73,6 +74,8 @@ private:
 	pfc::string8 oauth_token_secret;
 	OAuth::Token *request_token;
 
+	// Guards all rate state after construction; never held over HTTP or sleeps.
+	std::mutex m_rate_mutex;
 	chrono::steady_clock::time_point m_last_fetch;
 	double m_fetch_wait_rolling_avg;
 	size_t m_ratelimit_max;

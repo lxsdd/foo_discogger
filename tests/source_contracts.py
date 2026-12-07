@@ -4223,3 +4223,15 @@ assert 'Cancellation after EOF/decode still invalidates publication.' in network
 assert 'if (stream_checks != 22)' in (root / 'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
 assert 'python3 tests/fetch_output_original_test.py' in (root / '.github/workflows/validation.yml').read_text()
 print('PASS: original public response boundaries discard failures and retain expanded mandatory native publication regression.')
+
+# Both mutable rate transactions use the same cancellation-aware guard.
+assert "std::mutex m_rate_mutex;" in (root / "fetcher.h").read_text()
+for begin, end in (("// RATE_PREPARE_BEGIN:", "// RATE_PREPARE_END"),
+                   ("// RATE_REPLY_BEGIN:", "// RATE_REPLY_END")):
+    transaction = fetcher.split(begin, 1)[1].split(end, 1)[0]
+    assert "interruptible_lock(m_rate_mutex, p_abort)" in transaction
+    assert "log_msg(" not in transaction
+    assert "run_ex(" not in transaction
+    assert "interruptible_wait(" not in transaction
+assert "tests/fetch_rate_original_test.py" in workflow
+print("PASS: short rate state transactions exclude logging, network and throttle sleeps; behavioral contention tests wired.")
