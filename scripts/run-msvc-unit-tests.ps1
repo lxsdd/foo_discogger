@@ -110,6 +110,9 @@ $Commands.Add("python `"$OauthOriginalTest`" --compiler cl")
 $Commands.Add('if errorlevel 1 exit /b 99')
 $Commands.Add("python `"$OauthOriginalTest`" --compiler cl --qa")
 $Commands.Add('if errorlevel 1 exit /b 100')
+$TitleOriginalTest = Join-Path $Repo 'tests/title_veto_original_test.py'
+$Commands.Add("python `"$TitleOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 101')
 $Commands.Add('exit /b 0')
 [IO.File]::WriteAllLines($Batch, $Commands, [Text.Encoding]::ASCII)
 Write-Host "Compiling portable Discogger unit tests with MSVC for $Architecture."

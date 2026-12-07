@@ -939,6 +939,46 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         check(120, 180, 0, 180, 120, 0, MATCH_SUCCESS);
         check(120, 180, 0, 0, 120, 180, MATCH_ASSUME);
         check(120, 180, -1, 180, 0, 0, MATCH_ASSUME, false, true, false);
+        // A unique other-track title vetoes any automatic route. Duration
+        // and numbering cannot overwrite this independent contradictory evidence.
+        check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, true,
+              "Sunset", "Sunrise", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::title, "Sunrise", "Sunset");
+        check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, false,
+              "Sunset", "Sunrise", nullptr, nullptr, "1", "2", true,
+              review_reason::title, "Sunrise", "Sunset");
+        check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, false,
+              "Sunset", "Sunrise", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::title, "Sunrise", "Sunset");
+        // A later row must disable the entire candidate, not just its row.
+        check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, true,
+              "Sunrise", "Sunrise", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::title, "Sunrise", "Sunset");
+        // Preserve the established concrete release-ID conflict priority.
+        check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, true,
+              "Sunset", "Sunrise", "411003", nullptr, nullptr, nullptr, false,
+              review_reason::release_id, "Sunrise", "Sunset");
+        // Missing, unrelated and non-unique titles are not veto evidence.
+        check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
+              "Sunrise", "Sunrise", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::none, "Sunset", "Sunset");
+        check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
+              "Unrelated", "Sunrise", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::none, nullptr, "Sunset");
+        check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
+              "Sunset", "Sunrise", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::none, nullptr, "Sunset", "Unrelated");
+        check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
+              "Sunset", nullptr, nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::none, "Sunset", "Sunset");
+        // Exact full titles that differ only by a possible base/suffix
+        // relationship are not unique contradictory evidence.
+        check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
+              "Sunset (Mix)", "Sunset", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::none, "Sunset (Mix)", "Sunset (Mix)");
+        check(180, 120, 120, 180, 0, 0, MATCH_SUCCESS, true, true, true,
+              "Sunset", "Sunset", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::none, "Sunrise", "Sunrise");
         // Same duration (including reversed mappings), but different explicit mix.
         check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, true,
               "Song (Radio Edit)", "Song (Extended Mix)");
@@ -2006,6 +2046,7 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
             verify_reason(review_reason::version, "MIX CONFLICT");
             verify_reason(review_reason::release_id, "CHECK RELEASE ID");
             verify_reason(review_reason::edition, "CHECK EDITION");
+            verify_reason(review_reason::title, "CHECK TITLES");
             // Manual override must hide stale automatic veto reasons.
             dialog.match_message_update(match_manual);
             pfc::string8 caption;

@@ -61,6 +61,8 @@ jobs:
         run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 tests/http_stream_test.cpp -o /tmp/discogger-http-stream && /tmp/discogger-http-stream
       - name: Original gzip decoder complete-response and rejection regressions
         run: python3 tests/gzip_original_function_test.py
+      - name: Original title veto publication and malformed release-tree regressions
+        run: python3 tests/title_veto_original_test.py
       - name: Original OAuth ownership, concurrent signing and stale exchange regressions
         run: |
           python3 tests/fetch_oauth_original_test.py

@@ -132,6 +132,14 @@ void TagWriter::match_tracks() {
         !compatible_local_release_hints(candidate, reason)) {
         status = MATCH_FAIL;
     }
+    // A definite other-track title is contradictory evidence, regardless of
+    // which automatic route produced the otherwise admissible candidate.
+    // Keep established number, mix and edition veto priority.
+    if ((status == MATCH_SUCCESS || status == MATCH_ASSUME) &&
+        conflicting_track_title_hints(candidate)) {
+        reason = review_reason::title;
+        status = MATCH_FAIL;
+    }
     if (discogger_match_policy::for_status(status, MATCH_SUCCESS, MATCH_ASSUME) ==
         discogger_match_policy::action::disable) {
         for (size_t i = 0; i < candidate.get_count(); ++i) candidate[i].enabled = false;
@@ -270,6 +278,41 @@ bool TagWriter::conflicting_track_version_hints(const track_mappings_list_type& 
     return false;
 }
 
+bool TagWriter::conflicting_track_title_hints(const track_mappings_list_type& mappings) {
+    if (!release || !m_finfo_manager) return true;
+    const size_t files = m_finfo_manager->items.get_count();
+    std::vector<std::string> titles;
+    std::vector<size_t> disc_offsets;
+    // Count helper dereferences discs before our null guard. Grow titles only
+    // while walking the validated tree below; malformed trees fail closed.
+    disc_offsets.reserve(release->discs.get_count());
+    for (size_t d = 0; d < release->discs.get_count(); ++d) {
+        const auto& disc = release->discs[d];
+        if (!disc) return true;
+        disc_offsets.push_back(titles.size());
+        for (size_t t = 0; t < disc->tracks.get_count(); ++t) {
+            const auto& track = disc->tracks[t];
+            if (!track) return true;
+            titles.emplace_back(track->title.c_str());
+        }
+    }
+    const discogger_search::track_title_identity_index identity(titles);
+    for (size_t i = 0; i < mappings.get_count(); ++i) {
+        const auto& mapping = mappings[i];
+        if (!mapping.enabled || !valid_enabled_track_mapping(release, mapping, files))
+            return true;
+        const auto& item = m_finfo_manager->items[mapping.file_index];
+        file_info_impl info;
+        if (!item || !item->get_info(info)) return true;
+        // A multi-valued local TITLE does not identify a unique alternative.
+        if (info.meta_get_count_by_name("TITLE") != 1) continue;
+        const char* local = info.meta_get("TITLE", 0);
+        const size_t assigned = disc_offsets[mapping.discogs_disc] + mapping.discogs_track;
+        if (local && identity.conflicts(local, assigned)) return true;
+    }
+    return false;
+}
+
 int TagWriter::route_discogs_track_order(track_mappings_list_type &mappings,
                                         discogger_match_policy::review_reason& reason) {
     using discogger_match_policy::review_reason;
@@ -378,6 +421,7 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
     size_t max_delta = 0, total_delta = 0;
     if (!discogger_matching::duration_budget(citems, max_delta)) return MATCH_FAIL;
     std::vector<bool> claimed(ctracks, false);
+    const discogger_search::track_title_identity_index title_identity(track_titles);
     for (size_t i = 0; i < citems; ++i) {
         const metadb_handle_ptr item = m_finfo_manager->items.get_item(i);
         int file_length = 0;
@@ -413,7 +457,7 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
                 if (item->get_info(info) && info.meta_get_count_by_name("TITLE") == 1) {
                     const char* title = info.meta_get("TITLE", 0);
                     if (title) {
-                        const size_t exact = discogger_search::unique_exact_track_title(title, track_titles);
+                        const size_t exact = title_identity.unique_exact(title);
                         selected = discogger_matching::numbered_nearest(deltas, claimed, exact);
                     }
                 }
