@@ -349,6 +349,78 @@ class ChurnTests(unittest.TestCase):
         self.assertFalse(any(x[0] == 'unicode' for x in self.u.actions))
         self.assert_no_confirm()
 
+    def snapshot_transition(self, attr, unavailable, recover, *, second_snapshot=True):
+        original_control = self.p.d.control
+        original_wait = self.p.d.wait
+        calls = 0
+        def control(*args):
+            nonlocal calls
+            calls += 1
+            if calls == (2 if second_snapshot else 1):
+                setattr(self.u.nodes[7], attr, unavailable)
+            return original_control(*args)
+        def wait(test, label, timeout=15):
+            if label == 'native filename snapshot readiness':
+                self.assertEqual(timeout, 3)
+                self.assertFalse(test())
+                self.assertEqual(self.u.actions, [])
+                recover()
+            return original_wait(test, label, timeout)
+        self.p.d.control, self.p.d.wait = control, wait
+
+    def test_snapshot_transient_same_field_before_entry(self):
+        for attr, unavailable, available in [('enabled', False, True),
+                ('visible', False, True), ('style', 0x50010800, 0x50010000),
+                ('style', 0x50010020, 0x50010000)]:
+            for second in (False, True):
+                with self.subTest(attr=attr, unavailable=unavailable, second=second):
+                    self.setUp()
+                    self.snapshot_transition(attr, unavailable,
+                        lambda: setattr(self.u.nodes[7], attr, available),
+                        second_snapshot=second)
+                    self.assertEqual(self.submit(), 'shell')
+                    self.assertEqual(self.u.actions, [('write',7),('read',7),('read',7),('confirm',8)])
+
+    def test_snapshot_readiness_timeout_before_entry(self):
+        self.snapshot_transition('enabled', False, lambda: None)
+        with self.assertRaisesRegex(RuntimeError, 'native filename snapshot readiness'):
+            self.submit()
+        self.assertEqual(self.u.actions, [])
+
+    def test_snapshot_readiness_identity_failures_before_entry(self):
+        for mode in ('replace', 'foreign', 'reparent', 'duplicate', 'foreground', 'owner', 'button'):
+            with self.subTest(mode=mode):
+                self.setUp()
+                def change():
+                    self.u.nodes[7].enabled = True
+                    if mode == 'replace': self.u.nodes[70] = self.u.nodes.pop(7)
+                    elif mode == 'foreign': self.u.nodes[7].owned = False
+                    elif mode == 'reparent':
+                        self.u.nodes[60] = self.u.nodes.pop(6)
+                        self.u.nodes[7].parent = 60
+                    elif mode == 'duplicate': self.u.nodes[70] = Window('Edit', 6, 1001)
+                    elif mode == 'foreground': self.u.foreground = 99
+                    elif mode == 'owner': self.u.owner = 99
+                    else:
+                        old = self.p.d.control
+                        self.p.d.control = lambda *args: 80 if old(*args) == 8 else 8
+                self.snapshot_transition('enabled', False, change)
+                with self.assertRaises(RuntimeError): self.submit()
+                self.assertEqual(self.u.actions, [])
+
+    def test_snapshot_readiness_does_not_retry_after_write(self):
+        original_control = self.p.d.control
+        original_wait = self.p.d.wait
+        def control(*args):
+            if self.p.entered_path is not None: self.u.nodes[7].enabled = False
+            return original_control(*args)
+        def wait(test, label, timeout=15):
+            self.assertNotEqual(label, 'native filename snapshot readiness')
+            return original_wait(test, label, timeout)
+        self.p.d.control, self.p.d.wait = control, wait
+        with self.assertRaisesRegex(RuntimeError, 'filename edit changed'): self.submit()
+        self.assertEqual(self.u.actions, [('write',7)])
+
     def actual_click(self, before_point, recover, hwnd=7):
         # Original picker and point/click fences, synthetic OS input only.
         self.p.snapshot()

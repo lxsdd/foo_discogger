@@ -1,4 +1,5 @@
 #include "../discogger_write_safety.h"
+#include "../discogger_metadata_targets.h"
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -6,6 +7,37 @@
 #include <string>
 
 int main() {
+    using id_decision = discogger_write_safety::metadata_target_identity_decision;
+    std::vector<std::string> target_ids{"volume:one", "volume:two"};
+    std::vector<bool> selected_ids{true, true};
+    const auto inspect_ids = [&] {
+        return discogger_write_safety::inspect_metadata_target_identities(
+            target_ids.size(), [&](size_t i) { return selected_ids[i]; },
+            [](size_t i) { return i == 0 ? "first" : "alias"; },
+            [&](const char* path) { return target_ids[path[0] == 'f' ? 0 : 1]; });
+    };
+    assert(inspect_ids() == id_decision::ready);
+    target_ids[1] = target_ids[0];
+    assert(inspect_ids() == id_decision::duplicate);
+    selected_ids[1] = false;
+    assert(inspect_ids() == id_decision::ready);
+    selected_ids[1] = true;
+    target_ids[1].clear();
+    assert(inspect_ids() == id_decision::unverified);
+    target_ids = {std::string("id\0one", 6), std::string("id\0two", 6)};
+    assert(inspect_ids() == id_decision::ready);
+    target_ids[1] = target_ids[0];
+    assert(inspect_ids() == id_decision::duplicate);
+    assert(discogger_write_safety::inspect_metadata_target_identities(1,
+        [](size_t) { return true; }, [](size_t) -> const char* { return nullptr; },
+        [](const char*) { assert(false); return std::string(); }) == id_decision::unverified);
+    bool identity_failed = false;
+    try {
+        discogger_write_safety::inspect_metadata_target_identities(1,
+            [](size_t) { return true; }, [](size_t) { return "first"; },
+            [](const char*) -> std::string { throw std::runtime_error("identity unavailable"); });
+    } catch (const std::runtime_error&) { identity_failed = true; }
+    assert(identity_failed);
     using discogger_write_safety::unchanged_single_value;
     assert(unchanged_single_value(0, nullptr, ""));
     assert(!unchanged_single_value(0, nullptr, "New"));

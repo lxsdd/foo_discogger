@@ -3,6 +3,8 @@
 #include "file_info_manager.h"
 #include "discogger_write_safety.h"
 #include "discogger_physical_targets.h"
+#include "discogger_metadata_targets.h"
+#include "discogger_artwork_identity.h"
 #include "SDK/input.h"
 #include <cstring>
 #include <exception>
@@ -132,6 +134,25 @@ void file_info_manager::write_infos(std::function<void()> after_success,
 	case discogger_write_safety::snapshot_batch_decision::reject_missing_snapshot:
 		throw foo_discogs_exception("Tagging stopped: original physical metadata snapshot is missing.");
 	}
+    // Distinct handle paths may still name the same physical file. Resolve
+    // selected existing-file IDs before any payload or SDK write is staged.
+    // The existing native reader holds queried objects during admission but
+    // does not exclusively lock the asynchronous host commit.
+    try {
+        auto identify = discogger_write_safety::make_artwork_native_identity_reader();
+        const auto identity = discogger_write_safety::inspect_metadata_target_identities(
+            count, [&](size_t i) { return info_wrappers[i]->mask; },
+            [&](size_t i) { return items[i]->get_path(); }, identify);
+        using identity_decision = discogger_write_safety::metadata_target_identity_decision;
+        if (identity == identity_decision::duplicate)
+            throw foo_discogs_exception("Tagging stopped: selected paths address the same physical file.");
+        if (identity != identity_decision::ready)
+            throw foo_discogs_exception("Tagging stopped: physical file identity could not be verified.");
+    } catch (const foo_discogs_exception&) {
+        throw;
+    } catch (...) {
+        throw foo_discogs_exception("Tagging stopped: physical file identity could not be verified.");
+    }
     // Freshness guard against an external tag editor changing a selected file
     // between Discogger's initial snapshot and its async commit. Check ALL
     // selected physical targets before staging even the first write. A failed

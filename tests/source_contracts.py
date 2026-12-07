@@ -4186,3 +4186,14 @@ for name,lookup in [('get_release_from_cache','try_get'),('get_master_release_fr
 assert 'MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000' in (root/'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
 assert 'isolated.runner_test_cache_lookup()' in (root/'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
 print('PASS: atomic original object-cache lookup/copy and actual native API/reset stress are wired.')
+
+# Supplemental wiring fence; behavior is exercised by portable and real native fixtures.
+metadata_manager = (root / 'file_info_manager.cpp').read_text(encoding='utf-8-sig')
+assert '#include "discogger_metadata_targets.h"' in metadata_manager
+assert metadata_manager.index('inspect_metadata_target_identities(') < metadata_manager.index('auto payload = std::make_shared<discogger_async_tag_payload>();')
+assert 'count, [&](size_t i) { return info_wrappers[i]->mask; }' in metadata_manager
+metadata_native_fixture = (root / 'tests/native-artwork-identity-fixture.h').read_text(encoding='utf-8-sig')
+assert 'metadata_identity(alias) == metadata_identity_result::duplicate' in metadata_native_fixture
+assert 'metadata_identity(other) == metadata_identity_result::ready' in metadata_native_fixture
+assert 'metadata_identity(missing) == metadata_identity_result::unverified' in metadata_native_fixture
+print('PASS: selected physical metadata IDs are checked before SDK payload admission; real native alias regressions wired.')

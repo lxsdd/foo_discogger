@@ -3,6 +3,7 @@
 // Every file/junction is created beneath the caller's fresh synthetic root.
 #include "../discogger_artwork_identity.h"
 #include "../discogger_artwork_restart_marker.h"
+#include "../discogger_metadata_targets.h"
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -126,6 +127,24 @@ std::size_t run(const std::filesystem::path& root, Writer writer) {
     check(identity(p(hard).c_str()) == first, "Hard link did not preserve native identity");
     check(identity(p(other).c_str()) != first, "Distinct files collapsed to one identity");
     check(identity(p(missing).c_str()).empty(), "Absent file reported an existing identity");
+    phase = "metadata-native-alias-admission";
+    const auto metadata_identity = [&](const std::filesystem::path& second, bool selected = true) {
+        const std::string paths[] = {p(media), p(second)};
+        return inspect_metadata_target_identities(2,
+            [&](std::size_t i) { return i == 0 || selected; },
+            [&](std::size_t i) { return paths[i].c_str(); }, identity);
+    };
+    using metadata_identity_result = metadata_target_identity_decision;
+    check(metadata_identity(other) == metadata_identity_result::ready,
+          "Distinct native metadata files were rejected");
+    for (const auto& alias : {hard, lower, through_junction}) {
+        check(metadata_identity(alias) == metadata_identity_result::duplicate,
+              "Native metadata file alias was accepted twice");
+        check(metadata_identity(alias, false) == metadata_identity_result::ready,
+              "Unselected metadata alias entered the write batch");
+    }
+    check(metadata_identity(missing) == metadata_identity_result::unverified,
+          "Missing metadata file acquired write admission");
     phase = "physical-alias-denial";
     for (const auto& alias : {hard, lower, through_junction}) {
         artwork_journal journal;
