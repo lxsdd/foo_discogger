@@ -1756,7 +1756,7 @@ void CFindReleaseDialog::on_expand_master_release_done(const MasterRelease_ptr& 
 
 void CFindReleaseDialog::call_expand_master_service(MasterRelease_ptr& release, int pos) {
 
-	if (release->loaded_releases && release->sub_releases.get_size()) {
+	if (!release || release->loaded_releases) {
 
 		//already loaded
 		return;
@@ -3412,6 +3412,9 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
     if (!m_dctree.runner_qa_autofill_identity())
         throw std::runtime_error("Native autofill accepted stale or malformed provider identity.");
     log_msg("DISCOGGER_NATIVE_AUTOFILL_IDENTITY_QA=PASS cases=12");
+    if (!m_dctree.runner_qa_coordinate_identity())
+        throw std::runtime_error("Native tree coordinate aliased another row identity.");
+    log_msg("DISCOGGER_NATIVE_TREE_COORDINATE_QA=PASS cases=10");
 
     // Native Jansson/Discogs parser: the matching partial version is at
     // index 0 while the provider's page index is 1. Indexing the partial

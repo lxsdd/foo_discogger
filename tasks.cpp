@@ -1599,37 +1599,36 @@ void search_artist_process_callback::on_error(HWND p_wnd) {
 }
 
 void expand_master_release_process_callback::start(HWND parent) {
+    PFC_ASSERT(core_api::is_main_thread());
+    if (m_version_request || !m_master_release || m_master_release->loaded_releases ||
+        !parent || !::IsWindow(parent) || !g_discogs || !g_discogs->find_release_dialog ||
+        g_discogs->find_release_dialog->m_hWnd != parent) return;
+    CFindReleaseDialog* dialog = g_discogs->find_release_dialog;
+    if (!::IsWindow(dialog->m_edit_filter)) return;
     m_owner_window = parent;
-    // Snapshot on the UI thread: a worker must not mutate the master
-    // whose sub_releases are currently rendered by the TreeView.
-    m_staged_master.reset();
-    if (g_discogs && g_discogs->find_release_dialog &&
-        g_discogs->find_release_dialog->m_hWnd == parent) {
-        CFindReleaseDialog* dialog = g_discogs->find_release_dialog;
-        if (m_master_release) {
-            m_staged_master = std::make_shared<MasterRelease>(m_master_release->id.get_ptr());
-            // Copy each child object, not just its shared_ptr. The background
-            // parser updates preview fields and must never mutate a visible
-            // partial child before the UI accepts this search/filter ticket.
-            for (const Release_ptr& child : m_master_release->sub_releases) {
-                m_staged_master->sub_releases.append_single(
-                    child ? std::make_shared<Release>(*child) : Release_ptr());
-            }
-            m_staged_master->loaded_releases = m_master_release->loaded_releases;
+    m_search_ticket = dialog->current_search_request();
+    m_filter_ticket = dialog->current_filter_request();
+    m_filter_text = trim(uGetWindowText(dialog->m_edit_filter));
+    m_version_request = dialog->m_version_requests.acquire({m_master_release.get(),
+        m_search_ticket, m_filter_ticket, static_cast<size_t>(m_query_mode), m_pos,
+        dialog->m_dctree.current_cache_generation(), m_offlineArtist_id.get_ptr(), m_filter_text.get_ptr()});
+    if (!m_version_request) return;
+    try {
+        // Copy children only after owning this exact request. No duplicate
+        // worker mutates or retains the visible preview array.
+        m_staged_master = std::make_shared<MasterRelease>(m_master_release->id.get_ptr());
+        for (const Release_ptr& child : m_master_release->sub_releases) {
+            m_staged_master->sub_releases.append_single(
+                child ? std::make_shared<Release>(*child) : Release_ptr());
         }
-        m_search_ticket = dialog->current_search_request();
-        m_filter_ticket = dialog->current_filter_request();
-        if (::IsWindow(dialog->m_edit_filter))
-            m_filter_text = trim(uGetWindowText(dialog->m_edit_filter));
+        m_staged_master->loaded_releases = m_master_release->loaded_releases;
+        threaded_process::g_run_modeless(this,
+            threaded_process::flag_show_item | threaded_process::flag_show_delayed,
+            parent, "Expanding master release...");
+    } catch (...) {
+        m_version_request.reset();
+        throw;
     }
-	threaded_process::g_run_modeless(
-		this,
-		threaded_process::flag_show_item |
-		//threaded_process::flag_show_abort |
-		threaded_process::flag_show_delayed,
-		parent,
-		"Expanding master release..."
-		);
 }
 
 void expand_master_release_process_callback::safe_run(threaded_process_status &p_status, abort_callback &p_abort) {
@@ -1646,10 +1645,13 @@ void expand_master_release_process_callback::safe_run(threaded_process_status &p
 
 void expand_master_release_process_callback::on_success(HWND p_wnd) {
     PFC_ASSERT(core_api::is_main_thread());
+    const auto request = std::move(m_version_request);
     if (!m_master_release || !m_staged_master || !m_staged_master->loaded_releases ||
         !m_owner_window || !::IsWindow(m_owner_window) ||
         !g_discogs || !g_discogs->find_release_dialog ||
         g_discogs->find_release_dialog->m_hWnd != m_owner_window ||
+        !g_discogs->find_release_dialog->m_version_requests.owns(request) ||
+        g_discogs->find_release_dialog->m_dctree.current_cache_generation() != request->tree_generation ||
         !g_discogs->find_release_dialog->is_current_search_request(m_search_ticket) ||
         !g_discogs->find_release_dialog->is_current_filter_request(m_filter_ticket) ||
         g_discogs->find_release_dialog->GetSearchMode() != static_cast<size_t>(m_query_mode) ||
@@ -1665,11 +1667,11 @@ void expand_master_release_process_callback::on_success(HWND p_wnd) {
 }
 
 void expand_master_release_process_callback::on_abort(HWND p_wnd) {
-	//..
+	m_version_request.reset();
 }
 
 void expand_master_release_process_callback::on_error(HWND p_wnd) {
-	//..
+	m_version_request.reset();
 }
 
 

@@ -13,6 +13,7 @@
 #include "find_artist_list.h"
 #include "find_artist_list_ILO.h"
 #include "discogger_search_request.h"
+#include "discogger_version_requests.h"
 
 class expand_master_release_process_callback;
 class get_artist_process_callback;
@@ -665,6 +666,7 @@ private:
     discogger_async::search_request_epoch m_profile_request_epoch;
     discogger_async::search_request_epoch m_search_request_epoch;
     discogger_async::search_request_epoch m_filter_request_epoch;
+    discogger_async::version_request_registry m_version_requests;
 	size_t m_query_mode = SearchMode::DEFAULT_SEARCH;
 	QueryDefMap m_qdm_search_query = {};
 

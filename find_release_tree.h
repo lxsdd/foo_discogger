@@ -132,6 +132,7 @@ public:
     bool runner_qa_staged_master_publication(); // Native original-host test only.
     bool runner_qa_preview_child_filter();
     bool runner_qa_autofill_identity();
+    bool runner_qa_coordinate_identity();
 #endif
 
 	//artist done, update releases & apply filter
@@ -149,6 +150,7 @@ public:
 
 	titleformat_hook_impl_multiformat_ptr get_hook() { return m_hook; }
 
+	int current_cache_generation() { return m_rt_cache.get_Version(); }
 	const Artist_ptr Get_Artist();
 	size_t Get_Artist_List_Position();
 	size_t Get_Size();

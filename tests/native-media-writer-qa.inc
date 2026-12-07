@@ -313,6 +313,7 @@ void run_populated_search_gui_qa() {
     out << "HTTP_STREAM=PASS checks=" << stream_checks << "\\n";
     out << "MATCHING_TOPOLOGY=PASS cases=4\\n";
     out << "AUTOFILL_IDENTITY=PASS cases=12\\n";
+    out << "TREE_COORDINATE=PASS cases=10\\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");
 }
