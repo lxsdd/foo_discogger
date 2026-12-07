@@ -2,6 +2,8 @@
 #include <cstddef>
 #include <limits>
 #include <utility>
+#include <set>
+#include <vector>
 
 // Read-only tree label accounting; a cached release may be absent or partial.
 namespace discogger_tree {
@@ -47,4 +49,25 @@ bool copy_cached_display_row(const Cache* cache, int key, Text& text, Row& row) 
     row = it->second.first;
     return true;
 }
+// Ordered, deduplicated filter keys. Planning never changes live cache flags.
+class filter_row_plan {
+public:
+    bool contains(int key) const { return seen_.count(key) != 0; }
+    const std::vector<int>& keys() const noexcept { return keys_; }
+
+    template<typename Cache>
+    bool append(const Cache& cache, int key) {
+        const auto found = cache.find(key);
+        if (found == cache.end() || found->second.first.col_data_list.empty())
+            return false;
+        if (contains(key)) return true;
+        // A failed allocation aborts the entire uncommitted plan.
+        keys_.push_back(key);
+        seen_.insert(key);
+        return true;
+    }
+private:
+    std::set<int> seen_;
+    std::vector<int> keys_;
+};
 } // namespace discogger_tree

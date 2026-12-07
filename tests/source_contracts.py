@@ -4310,6 +4310,13 @@ assert 'if (m_hit == accepted) m_hit = nullptr;' in tree_header
 assert 'growing.cache.emplace(i' in tree_source
 assert 'growing.SetCacheFlag(missing' in tree_source
 print('PASS: stable cache iterators, missing-row flag guards and exact pending expansion target checks.')
+cache_original = (root / 'tests/release_cache_original_test.py').read_text()
+assert '-D_GLIBCXX_DEBUG' in cache_original
+assert '/D_ITERATOR_DEBUG_LEVEL=2' in cache_original and '/MTd' in cache_original
+assert 'python3 tests/release_cache_original_test.py' in (root / '.github/workflows/validation.yml').read_text()
+assert "'tests/release_cache_original_test.py'" in (root / 'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'm_vec_ptr->clear(); m_cache_ptr->cache.clear();' in tree_header
+print('PASS: original cache lifetime regression runs with checked GCC and native MSVC iterators.')
 
 # Reject invalid topology and clear prior approval before evidence capture/routes.
 topology = matching.split('bool TagWriter::matching_release_tree_ready() const', 1)[1].split('matching_file_snapshot TagWriter::capture_matching_files()', 1)[0]
@@ -4322,3 +4329,14 @@ assert 'Native matching retained invalid topology approval' in number_qa_source
 assert 'MATCHING_TOPOLOGY=PASS cases=4' in (root / 'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('MATCHING_TOPOLOGY=PASS cases=4')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
 print('PASS: invalid topology and read/route exceptions cannot retain prior matching approvals; original host topology proof required.')
+
+# Filtering prepares every cache row before destructive GUI publication.
+filter_entry = tree_source.split('LRESULT CFindReleaseTree::apply_filter(', 1)[1].split('void CFindReleaseTree::expand_releases(', 1)[0]
+planning = filter_entry.split('// Plan on the existing cache', 1)[1].split('// Commit starts here.', 1)[0]
+assert 'plan.append(cache_ptr->cache, static_cast<int>(row.lparam()))' in planning
+assert 'TreeView_DeleteAllItems' not in planning and 'SetCacheFlag' not in planning
+assert 'if (p_abort.is_aborting()) return FALSE;' in planning
+assert 'SetCacheFlag(it->first, NodeFlag::filterok' not in filter_entry
+assert 'TreeView_Expand(m_hwndTreeView, hnode, TVE_EXPAND)' in filter_entry
+assert 'SetCacheFlag(pItemExpanding->lParam, NodeFlag::expanded, &ivalex)' not in tree_source
+print('PASS: filter plans packed keys before deleting visible rows.')

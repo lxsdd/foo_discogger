@@ -55,7 +55,8 @@ private:
 
 	//update releases
 
-	rppair_t init_filter(const Artist_ptr artist, pfc::string8 filter, bool brolemaini, bool expanded, bool fast, bool no_alloc, id_tracer* tracer_p);
+	rppair_t init_filter(const Artist_ptr artist, pfc::string8 filter, bool brolemaini, bool expanded, bool fast, bool no_alloc, id_tracer* tracer_p,
+		std::vector<std::pair<size_t, size_t>>* staged_filter = nullptr);
 	void expand_releases(const pfc::string8& filter, t_size master_index, t_size master_list_pos, id_tracer* tracer_p);
 
 	std::pair<rppair_t, rppair_t> update_releases(const pfc::string8 & filter, updRelSrc updsrc,

@@ -961,7 +961,8 @@ void CFindReleaseTree::on_get_artist_done(cupdRelSrc cupdsrc, const Artist_ptr a
 
 const foo_conf* release_tree_cache::get_conf() { return &m_rt_manager->m_dlg->config(); }
 
-rppair_t release_tree_cache::init_filter(const Artist_ptr artist, pfc::string8 filter, bool brolemain_filter, bool expanded, bool fast, bool no_alloc, id_tracer* tracer_p) {
+rppair_t release_tree_cache::init_filter(const Artist_ptr artist, pfc::string8 filter, bool brolemain_filter, bool expanded, bool fast, bool no_alloc, id_tracer* tracer_p,
+	std::vector<std::pair<size_t, size_t>>* staged_filter) {
 
 	int pos = -1;
 	int master_ndx = 0;
@@ -982,7 +983,8 @@ rppair_t release_tree_cache::init_filter(const Artist_ptr artist, pfc::string8 f
 		fast = false; expanded = true;
 	}
 
-	m_vec_filter.clear();
+	auto& filter_rows = staged_filter ? *staged_filter : m_vec_filter;
+	filter_rows.clear();
 
 	pfc::array_t<pfc::string> lcf_words;
 	bool filtered = filter.get_length() && tokenize_filter(filter, lcf_words);
@@ -1048,7 +1050,7 @@ rppair_t release_tree_cache::init_filter(const Artist_ptr artist, pfc::string8 f
 				// ** EMPLACE MASTER FILTER
 
 				if (!no_alloc)
-					m_vec_filter.emplace_back(std::pair<int, int>(master_ndx, pfc_infinite));
+					filter_rows.emplace_back(std::pair<int, int>(master_ndx, pfc_infinite));
 
 				reserve.first++;
 
@@ -1098,7 +1100,7 @@ rppair_t release_tree_cache::init_filter(const Artist_ptr artist, pfc::string8 f
 					// ** EMPLACE SUB-RELEASE FILTER
 
 					if (!no_alloc)
-						m_vec_filter.emplace_back(std::pair<size_t, size_t>(master_ndx, j));
+						filter_rows.emplace_back(std::pair<size_t, size_t>(master_ndx, j));
 
 					reserve.second++;
 
@@ -1162,7 +1164,7 @@ rppair_t release_tree_cache::init_filter(const Artist_ptr artist, pfc::string8 f
 				// ** EMPLACE NON-MASTER RELEASE FILTER
 
 				if (!no_alloc)
-					m_vec_filter.emplace_back(std::pair<int, int>(pfc_infinite, release_ndx));
+					filter_rows.emplace_back(std::pair<int, int>(pfc_infinite, release_ndx));
 
 				reserve.second++;
 				release_done = true; master_done = true;
@@ -1425,158 +1427,90 @@ LRESULT CFindReleaseTree::apply_filter(pfc::string8 filter, bool brolemain, bool
 			return FALSE;
 		}
 
-		m_filter_disabled_title_mismatch = false;
-
-		// VER ++
-
-		m_rt_cache.get_bulk()->_ver++;
+		if (p_abort.is_aborting()) return FALSE;
 
 		if (!force_rebuild && filter.get_length() == 0) {
 
+			m_filter_disabled_title_mismatch = false;
+			m_rt_cache.new_Version();
 			m_rt_cache.vec_Clear();
-
 			m_idtracer_p->release_reset();
 
-			// * UPDATE RELELASES *
-
 			resource_stat = update_releases(filter, updRelSrc::Filter, true, brolemain);
-
 			cc_filtered_root = resource_stat.first.first.first;
 			cc_filtered_expanded = resource_stat.first.first.second;
 		}
 		else {
-
-			// * FILTER RELEASES *
-
-
-			SendMessage(m_hwndTreeView, WM_SETREDRAW, 0, 0);
-
-			m_hit = nullptr;
-		TreeView_DeleteAllItems(m_hwndTreeView);
-
-			SendMessage(m_hwndTreeView, WM_SETREDRAW, 1, 0);
-
-			m_rt_cache.vec_Clear();
-
-			m_rt_cache.new_Version();
-
-
-			//reset tracer
-			m_idtracer_p->release_reset();
-
-			//init vfilter
-			rppair_t res = m_rt_cache.init_filter(m_find_release_artist, filter, brolemain, false, false, false, m_idtracer_p);
-
-			//reset release position (keep ids)
-			m_idtracer_p->release_reset();
+			// Plan on the existing cache before changing visible rows, flags or
+			// the live tracer. Cancellation and missing rows leave them intact.
+			id_tracer staged_tracer = *m_idtracer_p;
+			staged_tracer.release_reset();
+			std::vector<std::pair<size_t, size_t>> staged_filter;
+			m_rt_cache.init_filter(m_find_release_artist, filter, brolemain,
+				false, false, false, &staged_tracer, &staged_filter);
+			staged_tracer.release_reset();
 
 			pfc::array_t<pfc::string> lcf_words;
-			bool filtered = tokenize_filter(filter, lcf_words);
-
-			std::vector<std::pair<size_t, size_t>>::iterator it;
-
-			// APPLY VFILTER 
-
-			const std::shared_ptr<vec_t> vec_items = m_rt_cache.get_vec();
-			std::vector<std::pair<size_t, size_t>> vec_filter = m_rt_cache.get_filter_vec();
-
-			for (it = vec_filter.begin(); it != vec_filter.end(); it++) {
-
-				if (p_abort.is_aborting()) {
-					return FALSE;
-				}
-
-				t_size master_ndx = it->first;
-				t_size release_ndx = it->second;
-
-				const mounted_param myparam = { master_ndx, release_ndx, master_ndx != -1, release_ndx != -1 };
-
-				pfc::string8 item;
-				row_col_data row_data;
-
-				if (myparam.is_master()) {
-					//..
-				}
-				else {
-					cache_iterator_t parent_it;
-					if (myparam.is_release()) {
-						std::vector<std::pair<int, int>>::iterator it_parent;
-						int master_id = atoi(m_find_release_artist->master_releases[myparam.master_ndx]->id);
-						mounted_param parent_mp(myparam.master_ndx, ~0, true, false);
-						int parent_lparam = parent_mp.lparam();
-
-						vec_iterator_t parent;
-						find_vec_by_lparam(*vec_items, parent_lparam, parent);
-						if (parent != vec_items->end()) {
-
-							parent_it = parent->first;
-
-							//PARENT FOUND
-
-							bool bexp = false;
-							bool bthisver = m_rt_cache.get_bulk()->GetCacheFlag(parent->first, NodeFlag::expanded, &bexp);
-							int ival = bexp ? 1 : 0;
-							m_rt_cache.get_bulk()->SetCacheFlag(parent->first, NodeFlag::expanded, &ival);
-
+			const bool filtered = tokenize_filter(filter, lcf_words);
+			auto cache_ptr = m_rt_cache.get_bulk();
+			discogger_tree::filter_row_plan plan;
+			std::vector<int> synthesized_parents;
+			for (const auto& entry : staged_filter) {
+				if (p_abort.is_aborting()) return FALSE;
+				const mounted_param row(entry.first, entry.second,
+					entry.first != pfc_infinite, entry.second != pfc_infinite);
+				if (row.is_release()) {
+					const mounted_param parent(row.master_ndx, pfc_infinite, true, false);
+					const int parent_key = static_cast<int>(parent.lparam());
+					if (!plan.contains(parent_key)) {
+						const bool versions = m_dlg->config().find_release_filter_flag & FilterFlag::Versions;
+						if (!versions && filtered) {
+							if (row.master_ndx >= m_find_release_artist->master_releases.get_count()) return FALSE;
+							const auto master = m_find_release_artist->master_releases[row.master_ndx];
+							if (!master) return FALSE;
+							const std::string role(master->search_role);
+							if ((brolemain && role.find("Main") == role.npos) ||
+								!check_match(master->title, filter, lcf_words))
+								continue; // rejected child; no unrelated cache flag write
 						}
-						else {
-							//INSERT NOT-MATCHING PARENT
-							mounted_param mp_master(master_ndx, ~0, true, false);
-
-							bool bversions_filter = m_dlg->config().find_release_filter_flag & FilterFlag::Versions;
-							if (!bversions_filter) {
-								MasterRelease_ptr mr_p = m_find_release_artist->master_releases[master_ndx];
-								if (filtered) {
-									std::string str_role = std::string(mr_p->search_role);
-									bool matches_master = (!brolemain || (str_role.find("Main") != str_role.npos)) && check_match(mr_p->title, filter, lcf_words);
-									if (!matches_master) {
-										int ival = 0;
-										m_rt_cache.get_bulk()->SetCacheFlag(it->first, NodeFlag::filterok, &ival);
-										continue;
-									}
-								}
-							}
-
-							if (!m_rt_cache.get_cached_find_release_node(mp_master.lparam(), item, row_data))
-                                return FALSE;
-							parent_it = m_rt_cache.get_bulk()->cache.find(mp_master.lparam());
-
-							bool bexp = false;
-							bool bthisver = m_rt_cache.get_bulk()->GetCacheFlag(parent_it, NodeFlag::expanded, &bexp);
-							int ival = bexp ? 1 : 0;
-							m_rt_cache.get_bulk()->SetCacheFlag(parent_it, NodeFlag::expanded, &ival);
-
-							ival = 1;
-							m_rt_cache.get_bulk()->SetCacheFlag(parent_it, NodeFlag::added, &ival);
-							//in filter
-							m_rt_cache.get_bulk()->SetCacheFlag(parent_it, NodeFlag::filterok, &ival);
-
-							flagreg& insfr = parent_it->second.second;
-
-							// ** VEC PUSH **
-
-							m_rt_cache.vec_PushBack(std::pair<cache_iterator_t, HTREEITEM>(parent_it, nullptr));
-							vec_iterator_t  master_row;
-							find_vec_by_master_id(*vec_items, master_id, master_row);
-						}
+						if (!plan.append(cache_ptr->cache, parent_key)) return FALSE;
+						synthesized_parents.push_back(parent_key);
 					}
 				}
-				if (m_rt_cache.get_cached_find_release_node(myparam.lparam(), item, row_data) != true) {
+				if (!plan.append(cache_ptr->cache, static_cast<int>(row.lparam())))
 					return FALSE;
-				}
-
-				//
-
-				cache_iterator_t filtered_it = m_rt_cache.get_bulk()->cache.find(myparam.lparam());
-				int ival = 1;
-				m_rt_cache.get_bulk()->SetCacheFlag(filtered_it, NodeFlag::filterok, &ival);
-
-				// ** VEC_PUSH **
-				m_rt_cache.vec_PushBack(std::pair<cache_iterator_t, HTREEITEM>(filtered_it, nullptr));
-
-				cc_filtered_masters = m_rt_cache.vec_Size();
-				cc_non_master = m_rt_cache.bulk_Size() - cc_filtered_masters;
 			}
+
+			vec_t candidate;
+			candidate.reserve(plan.keys().size());
+			for (int key : plan.keys()) {
+				const auto found = cache_ptr->cache.find(key);
+				if (found == cache_ptr->cache.end()) return FALSE;
+				candidate.emplace_back(found, nullptr);
+			}
+			if (p_abort.is_aborting()) return FALSE;
+
+			// Commit starts here. Do not interrupt a destructive HWND rebuild
+			// on cancellation; the next filter request can supersede it.
+			SendMessage(m_hwndTreeView, WM_SETREDRAW, 0, 0);
+			m_hit = nullptr;
+			TreeView_DeleteAllItems(m_hwndTreeView);
+			SendMessage(m_hwndTreeView, WM_SETREDRAW, 1, 0);
+
+			m_filter_disabled_title_mismatch = false;
+			m_rt_cache.new_Version();
+			m_rt_cache.new_Version();
+			*m_idtracer_p = std::move(staged_tracer);
+			m_rt_cache.m_vec_filter.swap(staged_filter);
+			m_rt_cache.get_vec()->swap(candidate);
+			for (int key : synthesized_parents)
+				cache_ptr->SetCacheFlag(static_cast<t_size>(key), NodeFlag::added, true);
+			for (auto& row : *m_rt_cache.get_vec()) {
+				int set = 1;
+				cache_ptr->SetCacheFlag(row.first, NodeFlag::filterok, &set);
+			}
+			cc_filtered_masters = m_rt_cache.vec_Size();
+			cc_non_master = m_rt_cache.bulk_Size() - cc_filtered_masters;
 
 			// BUILD TREE ITEMS
 
@@ -1640,7 +1574,7 @@ LRESULT CFindReleaseTree::apply_filter(pfc::string8 filter, bool brolemain, bool
 			}
 
 			for (auto hnode : v_hItem_expanded_masters) {
-				TreeView_Expand(m_hwndTreeView, hnode, TVM_EXPAND);
+				TreeView_Expand(m_hwndTreeView, hnode, TVE_EXPAND);
 			}
 
 			//
@@ -2137,7 +2071,7 @@ LRESULT CFindReleaseTree::OnReleaseTreeExpanding(int, LPNMHDR hdr, BOOL&) {
 					cache_ptr->SetCacheFlag(pItemExpanding->lParam, NodeFlag::tree_created, ival);
 
 					int ivalex = 1; //and expanded
-					cache_ptr->SetCacheFlag(pItemExpanding->lParam, NodeFlag::expanded, &ivalex);
+					cache_ptr->SetCacheFlag(pItemExpanding->lParam, NodeFlag::expanded, ivalex);
 
 					//children #
 					pItemExpanding->cChildren = vchildren.size();
