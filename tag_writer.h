@@ -5,6 +5,8 @@
 #include "track_matching_utils.h"
 #include "discogger_mapping_snapshot.h"
 #include "discogger_match_policy.h"
+#include <memory>
+#include <vector>
 
 #define MATCH_NA       -1
 #define MATCH_SUCCESS   0
@@ -31,6 +33,9 @@ public:
 };
 
 typedef pfc::array_t<track_mapping> track_mappings_list_type;
+
+// Read-only per-attempt metadb evidence; never a physical write snapshot.
+using matching_file_snapshot = std::vector<std::unique_ptr<const file_info_impl>>;
 
 class tag_result {
 
@@ -75,17 +80,19 @@ private:
 
 	const t_size get_artists_art_count();
 
-	bool numbered_release_hints_match(const track_mappings_list_type& mappings);
-    bool conflicting_track_version_hints(const track_mappings_list_type& mappings);
-    bool conflicting_track_title_hints(const track_mappings_list_type& mappings);
+    bool matching_release_tree_ready() const;
+    matching_file_snapshot capture_matching_files() const;
+	bool numbered_release_hints_match(const track_mappings_list_type& mappings, const matching_file_snapshot& snapshot);
+    bool conflicting_track_version_hints(const track_mappings_list_type& mappings, const matching_file_snapshot& snapshot);
+    bool conflicting_track_title_hints(const track_mappings_list_type& mappings, const matching_file_snapshot& snapshot);
     bool compatible_local_release_hints(const track_mappings_list_type& mappings,
-                                        discogger_match_policy::review_reason& reason);
+                                        discogger_match_policy::review_reason& reason, const matching_file_snapshot& snapshot);
     // Internal provisional result, never a published automatic match status.
     static constexpr int match_partial = 3;
 	int route_discogs_track_order(track_mappings_list_type &mappings,
-                                  discogger_match_policy::review_reason& reason);
-	int order_tracks_by_duration(track_mappings_list_type &mappings, bool numbered);
-	int order_tracks_by_number(track_mappings_list_type &mappings);
+                                  discogger_match_policy::review_reason& reason, const matching_file_snapshot& snapshot);
+	int order_tracks_by_duration(track_mappings_list_type &mappings, bool numbered, const matching_file_snapshot& snapshot);
+	int order_tracks_by_number(track_mappings_list_type &mappings, const matching_file_snapshot& snapshot);
 	int order_tracks_by_assumption(track_mappings_list_type &mappings);
 
 public:
