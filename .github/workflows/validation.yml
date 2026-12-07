@@ -43,6 +43,8 @@ jobs:
         run: python3 scripts/host-discogger-package.py --selftest
       - name: Synthetic two-binary database upgrade regression
         run: python3 scripts/host-discogger-upgrade.py --selftest
+      - name: Original picker entry readiness, identity and no-replay regressions
+        run: python3 -m unittest discover -s scripts -p 'test_mapping_upgrade_picker*.py' -v
       - name: Validate 252 named HTML entities and malformed numeric guard
         run: python3 tests/html_entities_test.py
       - name: Compile and run portable Unicode numeric entity guard
@@ -159,6 +161,9 @@ jobs:
       - name: Check source contracts on Windows
         shell: pwsh
         run: python tests/source_contracts.py
+      - name: Original picker entry readiness, identity and no-replay regressions
+        shell: pwsh
+        run: python -m unittest discover -s scripts -p 'test_mapping_upgrade_picker*.py' -v
       - name: Test native package process isolation guard before costly build
         shell: pwsh
         run: python scripts/host-discogger-package.py --process-selftest

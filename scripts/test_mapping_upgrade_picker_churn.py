@@ -169,6 +169,7 @@ class ChurnTests(unittest.TestCase):
     def test_hidden_or_readonly_after_write(self):
         for attr,value in [('visible',False),('enabled',False),('style',0x50010800),('style',0x50010020)]:
             with self.subTest(attr=attr,value=value):
+                self.setUp()
                 self.u.nodes[7]=Window('Edit',6,1001)
                 self.u.actions.clear()
                 self.u.after_write=lambda:setattr(self.u.nodes[7],attr,value)
@@ -271,7 +272,8 @@ class ChurnTests(unittest.TestCase):
             return original(test,label,timeout)
         self.p.d.wait=wait
         with self.assertRaisesRegex(RuntimeError,'missing or ambiguous'):self.submit()
-        self.assertEqual(calls,['initial native filename control'])
+        self.assertEqual(calls,['initial native filename control',
+                                'native filename pre-write readiness'])
         self.assert_no_confirm()
     def test_shell_ancestor_id_change_blocks_confirmation(self):
         self.u.after_write=lambda:setattr(self.u.nodes[6],'cid',999)
@@ -501,5 +503,69 @@ class ChurnTests(unittest.TestCase):
                               lambda: self.fail('confirmation retried'), hwnd=8)
         self.assertEqual(self.clicks, [])
         self.assertEqual(self.click_waits, [])
+
+    def write_transition(self, attr, unavailable, recover):
+        original_write, original_wait = self.p.write, self.p.d.wait
+        def write(edit, path):
+            # Both original snapshots succeeded; change readiness at the
+            # actual write() entry which failed in SDK job 146905666958.
+            setattr(self.u.nodes[7], attr, unavailable)
+            return original_write(edit, path)
+        def wait(test, label, timeout=15):
+            if label == 'native filename pre-write readiness':
+                self.assertEqual(timeout, 3)
+                self.assertFalse(test())
+                self.assertEqual(self.u.actions, [])
+                recover()
+            return original_wait(test, label, timeout)
+        self.p.write, self.p.d.wait = write, wait
+
+    def test_write_entry_transient_same_field(self):
+        for attr, unavailable, available in [('enabled', False, True),
+                ('visible', False, True), ('style', 0x50010800, 0x50010000),
+                ('style', 0x50010020, 0x50010000)]:
+            with self.subTest(attr=attr):
+                self.setUp()
+                self.write_transition(attr, unavailable,
+                    lambda: setattr(self.u.nodes[7], attr, available))
+                self.assertEqual(self.submit(), 'shell')
+                self.assertEqual(self.u.actions,
+                    [('write',7),('read',7),('read',7),('confirm',8)])
+
+    def test_write_entry_permanent_unavailability_sends_no_input(self):
+        self.write_transition('enabled', False, lambda: None)
+        with self.assertRaisesRegex(RuntimeError, 'native filename pre-write readiness'):
+            self.submit()
+        self.assertEqual(self.u.actions, [])
+
+    def test_write_never_replays_an_entered_path(self):
+        self.p.snapshot()
+        self.p.write(7, 'C:\\runner\\first.tm')
+        first_actions = list(self.u.actions)
+        with self.assertRaisesRegex(RuntimeError, 'text already entered'):
+            self.p.write(7, 'C:\\runner\\second.tm')
+        self.assertEqual(self.u.actions, first_actions)
+        self.assertEqual(self.u.value, 'C:\\runner\\first.tm')
+
+    def test_write_entry_identity_changes_are_terminal(self):
+        for mode in ('replace', 'foreign', 'reparent', 'duplicate', 'foreground', 'owner', 'button'):
+            with self.subTest(mode=mode):
+                self.setUp()
+                def change():
+                    self.u.nodes[7].enabled = True
+                    if mode == 'replace': self.u.nodes[70] = self.u.nodes.pop(7)
+                    elif mode == 'foreign': self.u.nodes[7].owned = False
+                    elif mode == 'reparent':
+                        self.u.nodes[60] = self.u.nodes.pop(6)
+                        self.u.nodes[7].parent = 60
+                    elif mode == 'duplicate': self.u.nodes[70] = Window('Edit', 6, 1001)
+                    elif mode == 'foreground': self.u.foreground = 99
+                    elif mode == 'owner': self.u.owner = 99
+                    else:
+                        old = self.p.d.control
+                        self.p.d.control = lambda *args: 80 if old(*args) == 8 else 8
+                self.write_transition('enabled', False, change)
+                with self.assertRaises(RuntimeError): self.submit()
+                self.assertEqual(self.u.actions, [])
 
 if __name__ == '__main__': unittest.main()

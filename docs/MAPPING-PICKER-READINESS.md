@@ -58,3 +58,11 @@ Portable regressions exercise original snapshot and submit_path, including
 readiness loss between inventory and revalidation, timeout, identity changes
 and strict post-write failure. Native receiving-SHA qualification remains
 mandatory; the underlying native field transition is not conclusively known.
+
+## Write-entry follow-up (2026-12-07)
+
+CHAT source `5af4c35639d1e02a99d0cb70bb7e25319a97cdbf`, push `47897763993`, SDK job `146905666958` failed the x64 predecessor export at `mapping_upgrade_picker.py:write -> check_edit`, with `EvidenceError: unsafe filename edit action`. Win32 upgrade and nine SDK gates had passed. This shared script is byte-identical on the fully qualified AGENT review base `26de7af05b045a70dabe26fcc24b0d98d5f65b12`. No CHAT source is imported and no foreign ref is changed by this correction.
+
+Two successful pre-entry snapshots do not reserve the Edit's readiness until `write` starts. The actual original method now performs a bounded readiness wait at this last boundary before any click/text operation. Every poll rechecks the full inventory's unique filename candidate, same HWND/layout/ancestor handles and IDs, exact owned picker/owner/foreground and unchanged confirmation HWND. Only readiness may recover; ambiguity, replacement, reparenting, foreign ownership, foreground/owner loss or changed button is terminal. A second `write` after entered text is rejected; post-entry readback and confirmation remain strict. No action or whole submission is replayed.
+
+The original write boundary reproduces disabled, hidden, read-only and password-style transitions after both snapshots. Positive recovery, permanent timeout, seven identity-change cases and explicit second-write rejection join all existing input/snapshot/confirmation regressions. Independent post-write cases now each create their own picker rather than reusing an already-entered instance. Focused picker suites run explicitly on Linux and Windows baseline CI. These OS-boundary tests do not prove which native attribute changed in the failing run: that log did not distinguish identity from readiness. New exact-SHA real common-dialog and two-binary Win32/x64 upgrades must still pass all existing profile, export, No-op/Cancel and artifact gates. No gate is skipped or softened.

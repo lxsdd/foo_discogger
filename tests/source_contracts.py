@@ -4352,3 +4352,13 @@ assert "$evidence.Contains('TREE_COORDINATE=PASS cases=10')" in (root / 'scripts
 assert 'python3 tests/tree_coordinate_original_test.py' in (root / '.github/workflows/validation.yml').read_text()
 assert "'tests/tree_coordinate_original_test.py'" in (root / 'scripts/run-msvc-unit-tests.ps1').read_text()
 print('PASS: checked packed coordinates reject sentinel, overflow and signed-key aliases in original and host regressions.')
+
+# Last pre-input boundary waits only on the same unique owned filename Edit.
+picker_source = (root / 'scripts/mapping_upgrade_picker.py').read_text()
+picker_write = picker_source.split('    def write(self, edit, path):', 1)[1].split('    def read(self, edit):', 1)[0]
+assert "require(self.entered_path is None, 'native picker text already entered')" in picker_write
+assert "require(len(fields) == 1, 'missing or ambiguous native filename edit')" in picker_write
+assert "require(current == target, 'file picker target changed before text entry')" in picker_write
+assert picker_write.index("'native filename pre-write readiness', 3") < picker_write.index('self.enter_path(edit, path)')
+assert (root / '.github/workflows/validation.yml').read_text().count("-p 'test_mapping_upgrade_picker*.py'") == 2
+print('PASS: original picker write-entry readiness is bounded, identity-fenced and qualified on Linux/Windows.')
