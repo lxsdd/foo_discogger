@@ -4281,3 +4281,15 @@ assert 'item->get_length()' not in matching_pipeline
 assert 'const auto snapshot = capture_matching_files();' in match_entry
 assert 'std::vector<std::unique_ptr<const file_info_impl>>' in (root / 'tag_writer.h').read_text(encoding='utf-8-sig')
 print('PASS: all automatic matching phases share one per-attempt local metadata snapshot; physical write guards remain independent.')
+
+# The synthetic preview branch must filter the formatted child, never its parent.
+preview_child = tree_source.split('fake_hook_undefined_release(find_release_artist->master_releases[master_index]->sub_releases[j], search_formatted);', 1)[1].split('//set hook release', 1)[0]
+assert 'sub_item = search_formatted;' in preview_child
+assert '\n\t\t\t\t\t\t\titem = search_formatted;' not in preview_child
+assert 'const pfc::array_t<pfc::string>& filter_words_lowercase' in tree_source
+assert 'find_vec_by_id(' not in tree_source
+tree_utils = (root / 'find_release_utils.h').read_text(encoding='utf-8-sig')
+assert 'mounted_param(static_cast<LPARAM>(e.first->first)).is_master()' in tree_utils
+assert 'runner_qa_preview_child_filter()' in tree_source
+assert 'DISCOGGER_NATIVE_PREVIEW_CHILD_FILTER_QA=PASS' in (root / 'find_release_dialog.cpp').read_text(encoding='utf-8-sig')
+print('PASS: child preview filter uses child text and master identity lookup is row-kind scoped.')

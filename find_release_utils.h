@@ -349,10 +349,12 @@ namespace {
 			[&](const std::pair<cache_iterator_t, HTREEITEM> e) {
 				return e.first->first == lparam; });
 	}
-	void find_vec_by_id(vec_t& vec_items, int id, vec_iterator_t& out) {
+	// Discogs master IDs and release IDs are separate namespaces.
+	void find_vec_by_master_id(vec_t& vec_items, int id, vec_iterator_t& out) {
 		out = std::find_if(vec_items.begin(), vec_items.end(),
-			[&](const std::pair<cache_iterator_t, HTREEITEM> e) {
-				return e.first->second.first.id == id; });
+			[&](const std::pair<cache_iterator_t, HTREEITEM>& e) {
+				return mounted_param(static_cast<LPARAM>(e.first->first)).is_master() &&
+					e.first->second.first.id == id; });
 	}
 }
 

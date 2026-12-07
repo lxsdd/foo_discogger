@@ -129,6 +129,7 @@ public:
 	void on_expand_master_release_done(const MasterRelease_ptr& master_release, int list_index, threaded_process_status& p_status, abort_callback& p_abort, const MasterRelease_ptr& staged_master = nullptr);
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
     bool runner_qa_staged_master_publication(); // Native original-host test only.
+    bool runner_qa_preview_child_filter();
 #endif
 
 	//artist done, update releases & apply filter

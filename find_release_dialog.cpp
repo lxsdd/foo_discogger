@@ -3406,6 +3406,9 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
     if (m_dctree.Get_Size() != 5)
         throw std::runtime_error("Native staged master QA did not restore the search tree.");
     log_msg("DISCOGGER_NATIVE_MASTER_STAGED_PUBLICATION_QA=PASS");
+    if (!m_dctree.runner_qa_preview_child_filter())
+        throw std::runtime_error("Native preview child filtering/master namespace collision failed.");
+    log_msg("DISCOGGER_NATIVE_PREVIEW_CHILD_FILTER_QA=PASS");
 
     // Native Jansson/Discogs parser: the matching partial version is at
     // index 0 while the provider's page index is 1. Indexing the partial

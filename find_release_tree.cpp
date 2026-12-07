@@ -151,7 +151,7 @@ bool release_tree_cache::get_cached_find_release_node(int lparam, pfc::string8& 
         m_cache_ptr ? &m_cache_ptr->cache : nullptr, lparam, item, row_data);
 }
 
-bool check_match(pfc::string8 str, pfc::string8 filter, pfc::array_t<pfc::string> filter_words_lowercase) {
+bool check_match(const pfc::string8& str, const pfc::string8& filter, const pfc::array_t<pfc::string>& filter_words_lowercase) {
 	bool bres = true;
 	if (filter.get_length()) {
 		pfc::string item_lower = pfc::string(str.get_ptr()).toLower();
@@ -449,7 +449,7 @@ std::pair<rppair_t, rppair_t> release_tree_cache::update_releases(const pfc::str
 							row_data.col_data_list.emplace_back(std::make_pair(0/*walk_cfg.icol*/, search_formatted));
 							row_data.id = atoi(id);
 
-							item = search_formatted;
+							sub_item = search_formatted;
 
 						}
 						else {
@@ -486,7 +486,7 @@ std::pair<rppair_t, rppair_t> release_tree_cache::update_releases(const pfc::str
 						int master_id = atoi(find_release_artist->master_releases[master_index]->id);
 
 						vec_iterator_t parent;
-						find_vec_by_id(*m_vec_ptr, master_id, parent);
+						find_vec_by_master_id(*m_vec_ptr, master_id, parent);
 						inserted = parent != m_vec_ptr->end();
 
 						bool master_match_role = inserted;
@@ -1268,7 +1268,7 @@ int release_tree_cache::get_src_param(updRelSrc updsrc, id_tracer* tracer_p) {
 		}
 		else {
 			vec_iterator_t vec_lv_it;
-			find_vec_by_id(*m_vec_ptr, tracer_p->master_id, vec_lv_it);
+			find_vec_by_master_id(*m_vec_ptr, tracer_p->master_id, vec_lv_it);
 
 			if (vec_lv_it != m_vec_ptr->end()) {
 				src_lparam = vec_lv_it->first->first;
@@ -1553,7 +1553,7 @@ LRESULT CFindReleaseTree::apply_filter(pfc::string8 filter, bool brolemain, bool
 
 							m_rt_cache.vec_PushBack(std::pair<cache_iterator_t, HTREEITEM>(parent_it, nullptr));
 							vec_iterator_t  master_row;
-							find_vec_by_id(*vec_items, master_id, master_row);
+							find_vec_by_master_id(*vec_items, master_id, master_row);
 						}
 					}
 				}
@@ -1866,6 +1866,62 @@ void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& ma
 }
 
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
+bool CFindReleaseTree::runner_qa_preview_child_filter() {
+    PFC_ASSERT(core_api::is_main_thread());
+    // Native row lookup: identical numbers in distinct provider namespaces.
+    const int standalone_key = static_cast<int>(mounted_param(~size_t(0), 0, false, true).lparam());
+    const int master_key = static_cast<int>(mounted_param(0, ~size_t(0), true, false).lparam());
+    const int child_key = static_cast<int>(mounted_param(0, 0, true, true).lparam());
+    cache_t collision_cache;
+    row_col_data collision;
+    collision.id = 410501;
+    collision_cache.emplace(standalone_key, std::make_pair(collision, flagreg{0, 0}));
+    collision_cache.emplace(child_key, std::make_pair(collision, flagreg{0, 0}));
+    collision_cache.emplace(master_key, std::make_pair(collision, flagreg{0, 0}));
+    vec_t collisions;
+    collisions.emplace_back(collision_cache.find(standalone_key), nullptr);
+    collisions.emplace_back(collision_cache.find(child_key), nullptr);
+    vec_iterator_t found;
+    find_vec_by_master_id(collisions, 410501, found);
+    if (found != collisions.end()) return false;
+    collisions.emplace_back(collision_cache.find(master_key), nullptr);
+    find_vec_by_master_id(collisions, 410501, found);
+    if (found == collisions.end() || found->first->first != master_key) return false;
+
+    // Isolated real cache pipeline; use the actual undefined-master artist
+    // sentinel (not the general combined-search preview ID zero).
+    id_tracer tracer;
+    Artist_ptr artist = std::make_shared<Artist>(search_query::k_ukm_id);
+    CFindReleaseTree probe(m_dlg, &tracer);
+    auto master = std::make_shared<MasterRelease>("410501");
+    master->title = "Unrelated master title";
+    auto child = std::make_shared<Release>("410502");
+    child->title = "SyntheticEditionNeedle version";
+    master->sub_releases.append_single(child);
+    artist->master_releases.append_single(master);
+    artist->search_order_master.append_single(true);
+    probe.m_find_release_artist = artist;
+    probe.m_hook = std::make_shared<titleformat_hook_impl_multiformat>(&artist);
+    auto& cache = probe.m_rt_cache;
+    const auto verify = [&](size_t expected_rows) {
+        auto rows = cache.get_vec();
+        if (!rows || rows->size() != expected_rows) return false;
+        if (expected_rows && rows->front().first->first != master_key) return false;
+        pfc::string8 text;
+        row_col_data row;
+        return cache.get_cached_find_release_node(child_key, text, row) &&
+            row.id == 410502 && text.get_length() && text.equals(row.col_data_list.front().second);
+    };
+    cache.update_releases("SyntheticEditionNeedle", updRelSrc::ArtistSearchAT, false, &tracer, false);
+    if (!verify(1)) return false;
+    cache.update_releases("version", updRelSrc::Filter, false, &tracer, false);
+    if (!verify(1)) return false;
+    cache.update_releases("Unrelated master", updRelSrc::Filter, false, &tracer, false);
+    if (!verify(1)) return false;
+    cache.update_releases("no-match-410599", updRelSrc::Filter, false, &tracer, false);
+    return verify(0);
+}
+
 bool CFindReleaseTree::runner_qa_staged_master_publication() {
     PFC_ASSERT(core_api::is_main_thread());
     const auto rows = m_rt_cache.get_vec();
@@ -1918,7 +1974,7 @@ bool CFindReleaseTree::set_node_expanded(t_size master_id, int& state, bool buil
 	vec_iterator_t master_row;
 	std::shared_ptr<vec_t>& vec_items = m_rt_cache.get_vec_ref();
 
-	find_vec_by_id(*vec_items, master_id, master_row);
+	find_vec_by_master_id(*vec_items, master_id, master_row);
 
 	if (master_row != vec_items->end()) {
 
