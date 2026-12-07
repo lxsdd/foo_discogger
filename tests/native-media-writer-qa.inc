@@ -312,6 +312,7 @@ void run_populated_search_gui_qa() {
     out << "ORIGINAL_GZIP_RESPONSE=PASS checks=" << gzip_checks << "\\n";
     out << "HTTP_STREAM=PASS checks=" << stream_checks << "\\n";
     out << "MATCHING_TOPOLOGY=PASS cases=4\\n";
+    out << "AUTOFILL_IDENTITY=PASS cases=12\\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");
 }

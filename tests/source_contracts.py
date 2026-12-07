@@ -1797,10 +1797,19 @@ assert "MasterRelease_ptr master_release = m_find_release_artist->master_release
 assert "m_dlg->call_expand_master_service(master_release, selection_index);" in master_selected_frag
 autofill_frag = tree_source[tree_source.index("size_t CFindReleaseTree::get_autofill_release_id("):
                              tree_source.index("size_t CFindReleaseTree::test_getselected(")]
-assert "return get_param_id(myparam).get_length() ? some_id" in autofill_frag
-assert "if (!master) return ~size_t(0);" in autofill_frag
-assert "if (child && is_number(child->id.c_str())" in autofill_frag
+assert "current_id == some_id" in autofill_frag
+assert "if (!master) return unavailable;" in autofill_frag
+assert "current_master != some_id" in autofill_frag
+assert "if (child && parse_id(child->id)" in autofill_frag
+assert "parse_positive_discogs_id(raw.get_ptr(), parsed)" in autofill_frag
+assert "atoi(" not in autofill_frag
 assert "master->sub_releases[j]->id" not in autofill_frag
+assert 'runner_qa_autofill_identity()' in tree_source
+assert 'Native autofill accepted stale or malformed provider identity.' in (root / 'find_release_dialog.cpp').read_text(encoding='utf-8-sig')
+assert 'AUTOFILL_IDENTITY=PASS cases=12' in (root / 'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('AUTOFILL_IDENTITY=PASS cases=12')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
+assert 'python3 tests/tree_autofill_original_test.py' in (root / '.github/workflows/validation.yml').read_text()
+assert "'tests/tree_autofill_original_test.py'" in (root / 'scripts/run-msvc-unit-tests.ps1').read_text()
 selection_changed_frag = tree_source[tree_source.index("LRESULT CFindReleaseTree::OnReleaseTreeSelChanged("):
                                       tree_source.index("size_t CFindReleaseTree::get_autofill_release_id(")]
 assert "!hdr || hdr->hwndFrom != m_hwndTreeView" in selection_changed_frag

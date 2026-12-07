@@ -116,6 +116,9 @@ $Commands.Add('if errorlevel 1 exit /b 101')
 $CacheOriginalTest = Join-Path $Repo 'tests/release_cache_original_test.py'
 $Commands.Add("python `"$CacheOriginalTest`" --compiler cl")
 $Commands.Add('if errorlevel 1 exit /b 102')
+$AutofillOriginalTest = Join-Path $Repo 'tests/tree_autofill_original_test.py'
+$Commands.Add("python `"$AutofillOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 103')
 $Commands.Add('exit /b 0')
 [IO.File]::WriteAllLines($Batch, $Commands, [Text.Encoding]::ASCII)
 Write-Host "Compiling portable Discogger unit tests with MSVC for $Architecture."

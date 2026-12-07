@@ -3409,6 +3409,9 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
     if (!m_dctree.runner_qa_preview_child_filter())
         throw std::runtime_error("Native preview child filtering/master namespace collision failed.");
     log_msg("DISCOGGER_NATIVE_PREVIEW_CHILD_FILTER_QA=PASS");
+    if (!m_dctree.runner_qa_autofill_identity())
+        throw std::runtime_error("Native autofill accepted stale or malformed provider identity.");
+    log_msg("DISCOGGER_NATIVE_AUTOFILL_IDENTITY_QA=PASS cases=12");
 
     // Native Jansson/Discogs parser: the matching partial version is at
     // index 0 while the provider's page index is 1. Indexing the partial
