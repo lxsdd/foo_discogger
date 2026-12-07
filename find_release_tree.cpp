@@ -1713,7 +1713,7 @@ void release_tree_cache::expand_releases(const pfc::string8& filter, t_size mast
 
 // from dlg callback (expand_master_release_process_callback)
 // or from local on_release_selected
-void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& master_release, int list_index, threaded_process_status& p_status, abort_callback& p_abort, const MasterRelease_ptr& staged_master) {
+void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& master_release, int list_index, threaded_process_status& p_status, abort_callback& p_abort, const MasterRelease_ptr& staged_master, bool allow_autofill) {
     // An async release load may complete after the user changes artist, tree
     // filter, or selection. Do not dereference a stale list position or mutate
     // the tree until the original row is still in the current snapshot.
@@ -1729,6 +1729,23 @@ void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& ma
         selected_row.master_ndx >= m_find_release_artist->master_releases.get_count() ||
         m_find_release_artist->master_releases[selected_row.master_ndx] != master_release)
         return;
+
+    const auto parent_at_entry = original_rows->at(static_cast<size_t>(list_index)).second;
+    const auto edit_at_entry = m_edit_release;
+    const bool may_autofill = staged_master && allow_autofill && m_dlg &&
+        ::IsWindow(edit_at_entry) && ::IsWindow(m_hwndTreeView) &&
+        parent_at_entry && TreeView_GetSelection(m_hwndTreeView) == parent_at_entry;
+    const auto edit_ticket = may_autofill ? m_dlg->current_release_edit_request() : 0;
+    pfc::string8 initial_edit;
+    if (may_autofill) initial_edit = uGetWindowText(edit_at_entry);
+    // Synchronous programmatic selection notifications during a worker's
+    // publication must not bypass the explicit final autofill admission.
+    if (m_async_master_publication) return;
+    struct publication_scope {
+        bool& active;
+        ~publication_scope() { active = false; }
+    } scope{m_async_master_publication};
+    m_async_master_publication = static_cast<bool>(staged_master);
 
     // Publish a completed, isolated worker snapshot only after the original
     // visible master row and artist identity have been verified on the UI
@@ -1807,7 +1824,16 @@ void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& ma
 	pfc::string8 release_url;
 
 	//autofill release_id textbox ...
-	size_t autofill_id = get_autofill_release_id(myparam, atoi(master_release->id));
+	// The accepted graph may still be useful after a newer manual edit,
+    // but that edit and selection belong to the user, not this worker.
+    if (!allow_autofill || (staged_master && (!may_autofill || !m_dlg ||
+        m_edit_release != edit_at_entry || !::IsWindow(edit_at_entry) ||
+        !::IsWindow(m_hwndTreeView) ||
+        m_dlg->current_release_edit_request() != edit_ticket ||
+        !pfc::string8(uGetWindowText(edit_at_entry)).equals(initial_edit) ||
+        TreeView_GetSelection(m_hwndTreeView) != parent_at_entry ||
+        vec_items->at(static_cast<size_t>(list_index)).second != parent_at_entry))) return;
+    size_t autofill_id = get_autofill_release_id(myparam, atoi(master_release->id));
 
 	if (autofill_id != ~0)
 		uSetWindowText(m_edit_release, std::to_string(autofill_id).c_str());
@@ -1996,7 +2022,12 @@ bool CFindReleaseTree::runner_qa_staged_master_publication() {
         on_expand_master_release_done(master, static_cast<int>(rows->size()), status, abort, staged);
         if (master->loaded_releases || master->sub_releases.get_count()) return false;
         // Positive: the exact live master row receives the staged versions.
-        on_expand_master_release_done(master, static_cast<int>(index), status, abort, staged);
+        if (!::IsWindow(m_edit_release)) return false;
+        const pfc::string8 saved_edit = uGetWindowText(m_edit_release);
+        uSetWindowText(m_edit_release, "410090");
+        on_expand_master_release_done(master, static_cast<int>(index), status, abort, staged, false);
+        if (!pfc::string8(uGetWindowText(m_edit_release)).equals("410090")) return false;
+        uSetWindowText(m_edit_release, saved_edit.get_ptr());
         if (!master->loaded_releases || master->sub_releases.get_count() != 1 ||
             master->sub_releases[0] != version ||
             version->master_release != master ||
@@ -2375,7 +2406,7 @@ std::pair<t_size, t_size> release_tree_cache::get_level_two_cache_track_count(LP
 
 LRESULT CFindReleaseTree::OnReleaseTreeSelChanged(int, LPNMHDR hdr, BOOL& bHandled) {
 
-    if (!m_dispinfo_enabled || !hdr || hdr->hwndFrom != m_hwndTreeView)
+    if (!m_dispinfo_enabled || m_async_master_publication || !hdr || hdr->hwndFrom != m_hwndTreeView)
         return FALSE;
     const std::shared_ptr<filter_cache> cache_ptr = m_rt_cache.get_bulk();
     if (!cache_ptr) return FALSE;

@@ -4393,3 +4393,19 @@ assert 'version_requests_test.cpp' in (root / '.github/workflows/validation.yml'
 assert 'python3 tests/version_callbacks_test.py --source tasks.cpp' in (root / '.github/workflows/validation.yml').read_text(encoding='utf-8-sig')
 assert 'version_requests_test.cpp' in (root / 'scripts/run-msvc-unit-tests.ps1').read_text(encoding='utf-8-sig')
 print('PASS: master request lease admission, native publication ownership and completion cleanup.')
+
+# Native edit ownership is independent of permission to accept version data.
+assert 'COMMAND_HANDLER(IDC_RELEASE_URL_TEXT, EN_CHANGE, OnReleaseEditChanged)' in search_dialog_h
+assert 'COMMAND_HANDLER(IDC_RELEASE_MINI_URL_TEXT, EN_CHANGE, OnReleaseEditChanged)' in search_dialog_h
+assert 'if (control && control == m_edit_release) m_release_edit_epoch.begin();' in search_dialog_h
+assert 'm_release_edit_ticket = dialog->current_release_edit_request();' in expand_parts
+assert 'edit == m_release_edit_window && ::IsWindow(edit)' in expand_foreground
+assert 'current_release_edit_request() == m_release_edit_ticket' in expand_foreground
+assert 'm_staged_master, allow_autofill' in expand_foreground
+assert 'm_dlg->current_release_edit_request() != edit_ticket' in master_completion
+assert 'TreeView_GetSelection(m_hwndTreeView) != parent_at_entry' in master_completion
+assert '!pfc::string8(uGetWindowText(edit_at_entry)).equals(initial_edit)' in master_completion
+assert 'm_async_master_publication' in selection_changed_frag
+assert master_completion.index('if (!allow_autofill ||') < master_completion.index('uSetWindowText(m_edit_release, std::to_string(autofill_id).c_str());')
+assert 'Native release edit epoch did not supersede pending autofill.' in search_dialog_cpp
+print('PASS: asynchronous master data acceptance cannot overwrite a superseding release edit or selection.')
