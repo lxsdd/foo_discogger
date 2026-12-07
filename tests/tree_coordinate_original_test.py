@@ -45,7 +45,7 @@ int main(int argc,char** argv){
   check(invalid(mounted_param(none,none,true,true)));
  }
  if(mode=="all"||mode=="wide-decode"){
-  if(sizeof(LPARAM)>4){check(invalid(mounted_param(static_cast<LPARAM>(0x100000001ULL))));}
+  if constexpr(sizeof(LPARAM)>4){check(invalid(mounted_param(static_cast<LPARAM>(0x100000001ULL))));}
   check(invalid(mounted_param(LPARAM(-2))));
   check(invalid(mounted_param(LPARAM(-1))));
   check(invalid(mounted_param(static_cast<LPARAM>(0x270f270f))));
