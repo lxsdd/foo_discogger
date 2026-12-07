@@ -11,7 +11,7 @@ p=argparse.ArgumentParser()
 p.add_argument('--entry-source',type=Path,default=ROOT/'tag_writer.cpp')
 p.add_argument('--helper-source',type=Path,default=ROOT/'tag_writer.cpp')
 p.add_argument('--compiler',choices=['g++','cl'],default='g++')
-p.add_argument('--case',choices=['all','veto','null-disc'],default='all')
+p.add_argument('--case',choices=['all','veto','null-disc','topology-null','failure-clear'],default='all')
 a=p.parse_args()
 def method(text, signature):
  start=text.index(signature); opening=text.index('{',start); depth=1; end=opening+1
@@ -23,6 +23,7 @@ def method(text, signature):
 entry=method(a.entry_source.read_text(encoding='utf-8-sig'),'void TagWriter::match_tracks(')
 helper=method(a.helper_source.read_text(encoding='utf-8-sig'),'bool TagWriter::conflicting_track_title_hints(')
 capture=method((ROOT/'tag_writer.cpp').read_text(encoding='utf-8-sig'),'matching_file_snapshot TagWriter::capture_matching_files(')
+topology=method((ROOT/'tag_writer.cpp').read_text(encoding='utf-8-sig'),'bool TagWriter::matching_release_tree_ready() const')
 helper_snapshot='const matching_file_snapshot& snapshot' in helper
 location=method((ROOT/'tag_writer.cpp').read_text(encoding='utf-8-sig'),'bool valid_enabled_track_mapping(')
 count=method((ROOT/'discogs.h').read_text(encoding='utf-8-sig'),'size_t get_total_track_count() const')
@@ -34,9 +35,10 @@ harness=r'''
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 using discogger_match_policy::review_reason;
-template<class T> struct list:std::vector<T>{using std::vector<T>::vector;size_t get_count()const{return this->size();}size_t get_size()const{return this->size();}};
+template<class T> struct list:std::vector<T>{using std::vector<T>::vector;size_t get_count()const{return this->size();}size_t get_size()const{return this->size();}void force_reset(){this->clear();}};
 struct Track{std::string title;};
 struct Disc{list<std::shared_ptr<Track>> tracks;};
 struct Release{list<std::shared_ptr<Disc>> discs; COUNT };
@@ -52,7 +54,7 @@ struct file_info_impl{
  const char* meta_get(const char* key,size_t index)const{assert(std::strcmp(key,"TITLE")==0);return titles.at(index).c_str();}
 };
 using matching_file_snapshot=std::vector<std::unique_ptr<const file_info_impl>>;
-struct Item{file_info_impl info;bool readable=true;mutable size_t reads=0;bool get_info(file_info_impl& out)const{++reads;if(!readable)return false;out=info;return true;}};
+struct Item{file_info_impl info;bool readable=true,throw_read=false;mutable size_t reads=0;bool get_info(file_info_impl& out)const{++reads;if(throw_read)throw std::runtime_error("synthetic read failure");if(!readable)return false;out=info;return true;}};
 struct Manager{list<std::shared_ptr<Item>> items;};
 struct{bool match_tracks_using_number=false;} CONF;
 #define MATCH_SUCCESS 0
@@ -64,9 +66,11 @@ struct TagWriter{
  track_mappings_list_type m_track_mappings,route_candidate;
  int route_status=MATCH_SUCCESS,m_match_status=-1;
  review_reason prior=review_reason::none,m_match_review_reason=review_reason::none;
- bool numbers=true,version=false,edition=true,change_after_capture=false;
+ bool numbers=true,version=false,edition=true,change_after_capture=false,throw_route=false;
+ unsigned route_calls=0;
+ bool matching_release_tree_ready() const;
  matching_file_snapshot capture_matching_files() const;
- int route_discogs_track_order(track_mappings_list_type& candidate,review_reason& reason){candidate=route_candidate;reason=prior;return route_status;}
+ int route_discogs_track_order(track_mappings_list_type& candidate,review_reason& reason){++route_calls;candidate=route_candidate;if(throw_route)throw std::bad_alloc();reason=prior;return route_status;}
  int route_discogs_track_order(track_mappings_list_type& candidate,review_reason& reason,const matching_file_snapshot& snapshot){
   assert(snapshot.size()==m_finfo_manager->items.size());
   if(change_after_capture)m_finfo_manager->items[0]->info.titles={"Sunset"};
@@ -81,6 +85,7 @@ struct TagWriter{
  void match_tracks();
  TITLE_DECL
 };
+TOPOLOGY
 CAPTURE
 ENTRY
 HELPER
@@ -104,6 +109,18 @@ void outcome(TagWriter& w,int status,review_reason reason){
 }
 int main(int argc,char** argv){
  assert(argc==2);std::string selected=argv[1];unsigned cases=0;
+ if(selected=="topology-null"){
+  auto w=fixture();w.route_status=MATCH_ASSUME;w.m_track_mappings=w.route_candidate;w.m_match_status=MATCH_SUCCESS;
+  w.release->discs[0].reset();w.match_tracks();
+  assert(w.m_match_status==MATCH_FAIL&&w.m_track_mappings.empty()&&w.route_calls==0);
+  std::cout<<"MATCH_TOPOLOGY_EARLY_REJECTION_PASS\n";return 0;
+ }
+ if(selected=="failure-clear"){
+  auto w=fixture();w.m_track_mappings=w.route_candidate;w.m_match_status=MATCH_SUCCESS;w.m_finfo_manager->items[0]->throw_read=true;
+  bool threw=false;try{w.match_tracks();}catch(const std::runtime_error&){threw=true;}
+  assert(threw&&w.m_match_status==MATCH_FAIL&&w.m_track_mappings.empty());
+  std::cout<<"MATCH_FAILURE_CLEARS_OLD_APPROVAL_PASS\n";return 0;
+ }
  if(selected=="veto"||selected=="all"){
   auto w=fixture({"Sunrise","Sunset"},{"Sunset","Sunrise"});
   outcome(w,MATCH_FAIL,review_reason::title);++cases;
@@ -159,9 +176,35 @@ int main(int argc,char** argv){
  assert(discogger_result_alignment::representable_track_coordinate(int_max));++cases;
  assert(!discogger_result_alignment::representable_track_coordinate(int_max+1));++cases;
  assert(!discogger_result_alignment::representable_track_coordinate((std::numeric_limits<size_t>::max)()));++cases;
- assert(cases==35);std::cout<<"TITLE_VETO_ORIGINAL_PASS cases="<<cases<<'\n';
+ // Every invalid structure is rejected before either read or route work.
+ for(int status:{MATCH_SUCCESS,MATCH_ASSUME})for(int kind=0;kind<8;++kind){
+  auto w=fixture();auto retained=w.m_finfo_manager->items[0];
+  w.route_status=status;w.m_track_mappings=w.route_candidate;w.m_match_status=MATCH_SUCCESS;
+  switch(kind){case 0:w.release.reset();break;case 1:w.m_finfo_manager.reset();break;
+   case 2:w.release->discs.clear();break;case 3:w.release->discs[0].reset();break;
+   case 4:w.release->discs[0]->tracks.clear();break;case 5:w.release->discs[0]->tracks[1].reset();break;
+   case 6:w.m_finfo_manager->items.clear();break;case 7:w.release->discs.push_back(std::make_shared<Disc>());break;}
+  w.match_tracks();
+  assert(w.m_match_status==MATCH_FAIL&&w.m_match_review_reason==review_reason::insufficient&&w.m_track_mappings.empty());
+  assert(w.route_calls==0&&retained->reads==0);
+  auto fresh=fixture();w.release=fresh.release;w.m_finfo_manager=fresh.m_finfo_manager;w.route_candidate=fresh.route_candidate;
+  w.match_tracks();assert(w.m_match_status==status&&w.route_calls==1&&w.m_track_mappings.size()==2);
+  for(const auto& row:w.m_track_mappings) assert(row.enabled);
+  ++cases;
+ }
+ for(bool read_failure:{true,false}){
+  auto w=fixture();w.m_track_mappings=w.route_candidate;w.m_match_status=MATCH_SUCCESS;
+  if(read_failure)w.m_finfo_manager->items[0]->throw_read=true;else w.throw_route=true;
+  bool threw=false;
+  try{w.match_tracks();}catch(const std::bad_alloc&){assert(!read_failure);threw=true;}
+  catch(const std::runtime_error&){assert(read_failure);threw=true;}
+  assert(threw&&w.m_match_status==MATCH_FAIL&&w.m_match_review_reason==review_reason::insufficient&&w.m_track_mappings.empty());
+  w.m_finfo_manager->items[0]->throw_read=false;w.throw_route=false;w.match_tracks();
+  assert(w.m_match_status==MATCH_SUCCESS&&w.m_track_mappings.size()==2);++cases;
+ }
+ assert(cases==53);std::cout<<"TITLE_VETO_ORIGINAL_PASS cases="<<cases<<'\n';
 }
-'''.replace('COUNT',count).replace('LOCATION',location).replace('ENTRY',entry).replace('HELPER',helper).replace('CAPTURE',capture).replace('TITLE_DECL',
+'''.replace('COUNT',count).replace('LOCATION',location).replace('ENTRY',entry).replace('HELPER',helper).replace('CAPTURE',capture).replace('\nTOPOLOGY\n','\n'+topology+'\n').replace('TITLE_DECL',
  'bool conflicting_track_title_hints(const track_mappings_list_type&,const matching_file_snapshot&); bool conflicting_track_title_hints(const track_mappings_list_type& m){return conflicting_track_title_hints(m,capture_matching_files());}'
  if helper_snapshot else
  'bool conflicting_track_title_hints(const track_mappings_list_type&); bool conflicting_track_title_hints(const track_mappings_list_type& m,const matching_file_snapshot&){return conflicting_track_title_hints(m);}')

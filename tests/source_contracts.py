@@ -4293,3 +4293,32 @@ assert 'mounted_param(static_cast<LPARAM>(e.first->first)).is_master()' in tree_
 assert 'runner_qa_preview_child_filter()' in tree_source
 assert 'DISCOGGER_NATIVE_PREVIEW_CHILD_FILTER_QA=PASS' in (root / 'find_release_dialog.cpp').read_text(encoding='utf-8-sig')
 print('PASS: child preview filter uses child text and master identity lookup is row-kind scoped.')
+
+# Visible tree rows keep cache iterators; lazy child insertion must preserve them.
+assert 'typedef std::map<int, std::pair<row_col_data, flagreg>> cache_t;' in tree_utils
+assert 'cache.reserve(' not in tree_source
+assert 'it_cached_item != cache.end()' in tree_utils
+assert 'val != nullptr && it_cached_item != cache.end()' in tree_utils
+assert 'cache_parent == cache_ptr->cache.end()' in tree_source
+assert 'live.lParam != pItemExpanding->lParam' in tree_source
+assert 'master_it->second != pItemExpanding->hItem' in tree_source
+tree_header = (root / 'find_release_tree.h').read_text(encoding='utf-8-sig')
+assert 'void ExpandHit(int expected_lparam)' in tree_header
+assert 'item.lParam != expected_lparam' in tree_header
+assert 'row->second != item.hItem' in tree_header
+assert 'if (m_hit == accepted) m_hit = nullptr;' in tree_header
+assert 'growing.cache.emplace(i' in tree_source
+assert 'growing.SetCacheFlag(missing' in tree_source
+print('PASS: stable cache iterators, missing-row flag guards and exact pending expansion target checks.')
+
+# Reject invalid topology and clear prior approval before evidence capture/routes.
+topology = matching.split('bool TagWriter::matching_release_tree_ready() const', 1)[1].split('matching_file_snapshot TagWriter::capture_matching_files()', 1)[0]
+for required in ('if (!disc) return false;', 'if (!disc->tracks[t]) return false;',
+                 'representable_track_coordinate(discs - 1)', 'representable_track_coordinate(tracks - 1)',
+                 'std::numeric_limits<size_t>::max', '!m_finfo_manager->items.get_count()'):
+    assert required in topology
+assert match_entry.index('m_track_mappings.force_reset();') < match_entry.index('if (!matching_release_tree_ready()) return;') < match_entry.index('const auto snapshot = capture_matching_files();') < match_entry.index('route_discogs_track_order(candidate, reason, snapshot)')
+assert 'Native matching retained invalid topology approval' in number_qa_source
+assert 'MATCHING_TOPOLOGY=PASS cases=4' in (root / 'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('MATCHING_TOPOLOGY=PASS cases=4')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
+print('PASS: invalid topology and read/route exceptions cannot retain prior matching approvals; original host topology proof required.')

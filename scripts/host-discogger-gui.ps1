@@ -612,7 +612,7 @@ FILE "synthetic-side-b.wav" WAVE
         }
         if(Test-Path -LiteralPath $guiEvidence -PathType Leaf){
             $evidence=Get-Content -LiteralPath $guiEvidence -Raw
-            if($evidence.Contains('ARTISTS=1') -and $evidence.Contains('RELEASES=5') -and $evidence.Contains('TRACK_SELECTION_RECOVERY=PASS') -and $evidence.Contains('MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000') -and $evidence.Contains('ORIGINAL_GZIP_RESPONSE=PASS checks=12') -and $evidence.Contains('HTTP_STREAM=PASS checks=22')){
+            if($evidence.Contains('ARTISTS=1') -and $evidence.Contains('RELEASES=5') -and $evidence.Contains('TRACK_SELECTION_RECOVERY=PASS') -and $evidence.Contains('MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000') -and $evidence.Contains('ORIGINAL_GZIP_RESPONSE=PASS checks=12') -and $evidence.Contains('HTTP_STREAM=PASS checks=22') -and $evidence.Contains('MATCHING_TOPOLOGY=PASS cases=4')){
                 $populated=$true;break
             }
         }
@@ -620,6 +620,7 @@ FILE "synthetic-side-b.wav" WAVE
         if($proc.HasExited){throw 'Host exited while populating synthetic native releases.'}
     }
     if(-not $populated){throw 'No native populated artist/release tree evidence.'}
+    Write-Host "DISCOGGER_NATIVE_MATCHING_TOPOLOGY_${Architecture}=PASS cases=4"
     Write-Host "DISCOGGER_MEMORY_CACHE_LOOKUP_${Architecture}=PASS checks=11 reads=3000"
     Write-Host "DISCOGGER_ORIGINAL_GZIP_RESPONSE_${Architecture}=PASS checks=12"
     Write-Host "DISCOGGER_HTTP_STREAM_${Architecture}=PASS checks=22"

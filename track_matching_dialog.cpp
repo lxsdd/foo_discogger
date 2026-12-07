@@ -815,6 +815,35 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
     const int min = (std::numeric_limits<int>::min)();
     try {
         check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS);
+        // Prior approvals must disappear before malformed trees reach any route.
+        const auto track_a = disc->tracks[0];
+        const auto track_b = disc->tracks[1];
+        const auto restore_tree = [&] {
+            release->discs.set_size(1);
+            release->discs[0] = disc;
+            disc->tracks.set_size(2);
+            disc->tracks[0] = track_a;
+            disc->tracks[1] = track_b;
+        };
+        try {
+            for (int kind = 0; kind < 4; ++kind) {
+                check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS);
+                switch (kind) {
+                case 0: release->discs[0].reset(); break;
+                case 1: disc->tracks[1].reset(); break;
+                case 2: release->discs.set_size(0); break;
+                case 3: disc->tracks.set_size(0); break;
+                }
+                writer.match_tracks();
+                const bool rejected = writer.m_match_status == MATCH_FAIL &&
+                    writer.m_match_review_reason == discogger_match_policy::review_reason::insufficient &&
+                    writer.m_track_mappings.get_count() == 0;
+                restore_tree();
+                if (!rejected) throw std::runtime_error("Native matching retained invalid topology approval");
+                check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS);
+            }
+        } catch (...) { restore_tree(); throw; }
+        log_msg("DISCOGGER_NATIVE_MATCHING_TOPOLOGY_QA=PASS cases=4");
         check(180, 120, 120, 180, 0, 0, MATCH_SUCCESS, true);
         check(150, 195, 120, 180, 30, 15, MATCH_SUCCESS);
         check(125, 185, 120, 180, 0, 0, MATCH_SUCCESS);

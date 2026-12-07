@@ -80,6 +80,7 @@ private:
 
 	const t_size get_artists_art_count();
 
+    bool matching_release_tree_ready() const;
     matching_file_snapshot capture_matching_files() const;
 	bool numbered_release_hints_match(const track_mappings_list_type& mappings, const matching_file_snapshot& snapshot);
     bool conflicting_track_version_hints(const track_mappings_list_type& mappings, const matching_file_snapshot& snapshot);

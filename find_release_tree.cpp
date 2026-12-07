@@ -93,7 +93,8 @@ void CFindReleaseTree::rebuild_treeview() {
 	}
 
 	SendMessage(m_hwndTreeView, WM_SETREDRAW, 0, 0);
-	TreeView_DeleteAllItems(m_hwndTreeView);
+	m_hit = nullptr;
+		TreeView_DeleteAllItems(m_hwndTreeView);
 	SendMessage(m_hwndTreeView, WM_SETREDRAW, 1, 0);
 
 	std::shared_ptr<vec_t>& priv_vec = m_rt_cache.get_vec_ref();
@@ -260,7 +261,7 @@ std::pair<rppair_t, rppair_t> release_tree_cache::update_releases(const pfc::str
 		reserve = init_filter(find_release_artist, "", brolemain_filter, true, true, true, tracer_p);
 		vec_lv_reserve_fast = reserve.first;
 		master_rel_stat_fast = reserve.second;
-		m_cache_ptr->cache.reserve(find_release_artist->search_order_master.get_count());
+        // Cache iterators stay valid as child rows are inserted.
 	}
 
 	std::string str_role;
@@ -831,6 +832,7 @@ void CFindReleaseTree::on_get_artist_done(cupdRelSrc cupdsrc, const Artist_ptr a
 		try {
 			std::lock_guard<std::mutex> guard(g_discogs->tree_locked_mutex);
 
+            m_hit = nullptr;
 			m_rt_cache.vec_Clear();
 			m_rt_cache.bulk_Clear();
 			m_rt_cache.new_Version();
@@ -1449,7 +1451,8 @@ LRESULT CFindReleaseTree::apply_filter(pfc::string8 filter, bool brolemain, bool
 
 			SendMessage(m_hwndTreeView, WM_SETREDRAW, 0, 0);
 
-			TreeView_DeleteAllItems(m_hwndTreeView);
+			m_hit = nullptr;
+		TreeView_DeleteAllItems(m_hwndTreeView);
 
 			SendMessage(m_hwndTreeView, WM_SETREDRAW, 1, 0);
 
@@ -1534,7 +1537,8 @@ LRESULT CFindReleaseTree::apply_filter(pfc::string8 filter, bool brolemain, bool
 								}
 							}
 
-							m_rt_cache.get_cached_find_release_node(mp_master.lparam(), item, row_data);
+							if (!m_rt_cache.get_cached_find_release_node(mp_master.lparam(), item, row_data))
+                                return FALSE;
 							parent_it = m_rt_cache.get_bulk()->cache.find(mp_master.lparam());
 
 							bool bexp = false;
@@ -1663,7 +1667,7 @@ void CFindReleaseTree::expand_releases(const pfc::string8& filter, t_size master
 		m_rt_cache.expand_releases(filter, master_index, master_list_pos, m_idtracer_p);
 
 		//signal branch hit node to TVM_EXPAND
-		ExpandHit();
+		ExpandHit(static_cast<int>(mounted_param(master_index, ~0, true, false).lparam()));
 	}
 	catch (foo_discogs_exception& e) {
 		foo_discogs_exception ex;
@@ -1696,9 +1700,10 @@ void release_tree_cache::expand_releases(const pfc::string8& filter, t_size mast
 		int parent_lparam = parent_mp.lparam();
 		cache_t::const_iterator parent_cache = m_cache_ptr->cache.find(parent_lparam);
 		cache_t::const_iterator new_release_cache;
-		if (parent_cache == m_cache_ptr->cache.end()) {
-			int debug = 1;
-		}
+		if (parent_cache == m_cache_ptr->cache.end() ||
+            parent_cache->second.first.col_data_list.empty() || !m_find_release_artist ||
+            master_index >= m_find_release_artist->master_releases.get_count() ||
+            !m_find_release_artist->master_releases[master_index]) return;
 		try {
 
 			m_rt_manager->get_hook()->set_master(nullptr);
@@ -1826,7 +1831,7 @@ void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& ma
 		m_rt_cache.expand_releases(filter.c_str(), master_i, list_index, m_idtracer_p);
 
 		//signal branch node to TVM_EXPAND
-		ExpandHit();
+		ExpandHit(static_cast<int>(mounted_param(master_i, ~0, true, false).lparam()));
 
 		mounted_param mparam(master_i, ~0, true, false);
 		t_size lparam = mparam.lparam();
@@ -1868,6 +1873,30 @@ void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& ma
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
 bool CFindReleaseTree::runner_qa_preview_child_filter() {
     PFC_ASSERT(core_api::is_main_thread());
+    // Real cache iterator retained by a visible row across lazy insertion.
+    filter_cache growing;
+    row_col_data root;
+    root.id = 410500;
+    root.col_data_list.emplace_back(0, "Retained master");
+    const auto held = growing.cache.emplace(9999, std::make_pair(root, flagreg{0, 0})).first;
+    vec_t visible;
+    visible.emplace_back(held, nullptr);
+    for (int i = 0; i < 2048; ++i)
+        growing.cache.emplace(i, std::make_pair(row_col_data{}, flagreg{0, 0}));
+    if (visible.front().first != growing.cache.find(9999) ||
+        visible.front().first->second.first.id != 410500) return false;
+    bool flag = true;
+    auto missing = growing.cache.end();
+    int set = 1;
+    if (growing.GetCacheFlag(missing, NodeFlag::expanded, &flag) || flag ||
+        growing.SetCacheFlag(missing, NodeFlag::expanded, &set)) return false;
+    flag = true;
+    if (growing.GetCacheFlag(static_cast<t_size>(9998), NodeFlag::expanded, flag) || flag)
+        return false;
+    auto present = visible.front().first;
+    if (!growing.SetCacheFlag(present, NodeFlag::expanded, &set) ||
+        !growing.GetCacheFlag(present, NodeFlag::expanded, &flag) || !flag)
+        return false;
     // Native row lookup: identical numbers in distinct provider namespaces.
     const int standalone_key = static_cast<int>(mounted_param(~size_t(0), 0, false, true).lparam());
     const int master_key = static_cast<int>(mounted_param(0, ~size_t(0), true, false).lparam());
@@ -1999,13 +2028,20 @@ bool CFindReleaseTree::set_node_expanded(t_size master_id, int& state, bool buil
 // expanding...
 
 LRESULT CFindReleaseTree::OnReleaseTreeExpanding(int, LPNMHDR hdr, BOOL&) {
-
+    if (!hdr || hdr->hwndFrom != m_hwndTreeView) return TRUE;
 	const std::shared_ptr<vec_t> vec_items = m_rt_cache.get_vec();
 	std::shared_ptr<filter_cache> cache_ptr = m_rt_cache.get_bulk();
+    if (!vec_items || !cache_ptr) return TRUE;
 
 	NMTREEVIEW* pNMTreeView = (NMTREEVIEW*)hdr;
 	TVITEMW* pItemExpanding = &(pNMTreeView)->itemNew;
 	HTREEITEM* hItemExpanding = &(pNMTreeView->itemNew.hItem);
+    // Reject delayed or evicted notifications before reading cache flags.
+    TVITEM live{};
+    live.mask = TVIF_PARAM;
+    live.hItem = *hItemExpanding;
+    if (!live.hItem || !TreeView_GetItem(m_hwndTreeView, &live) ||
+        live.lParam != pItemExpanding->lParam) return TRUE;
 
 	// early leaving
 
@@ -2027,6 +2063,8 @@ LRESULT CFindReleaseTree::OnReleaseTreeExpanding(int, LPNMHDR hdr, BOOL&) {
 	{
 		mounted_param myparam(pItemExpanding->lParam);
 		auto cache_parent = cache_ptr->cache.find(pItemExpanding->lParam);
+        if (cache_parent == cache_ptr->cache.end() ||
+            cache_parent->second.first.col_data_list.empty()) return TRUE;
 
 		bool children_done = false;
 		cache_ptr->GetCacheFlag(cache_parent, NodeFlag::added, &children_done);
@@ -2136,14 +2174,14 @@ LRESULT CFindReleaseTree::OnReleaseTreeExpanding(int, LPNMHDR hdr, BOOL&) {
 				//children not done -> spawn
 				//store hItem to expand after spawn
 
-				m_hit = pItemExpanding->hItem;
 				//fix for compatibility with virtual listview
 
 				vec_iterator_t master_it;
 				find_vec_by_lparam(*vec_items, pItemExpanding->lParam, master_it);
 
-				if (master_it == vec_items->end())
+				if (master_it == vec_items->end() || master_it->second != pItemExpanding->hItem)
 					return TRUE;
+                m_hit = pItemExpanding->hItem;
 
 				int selection_index = std::distance(vec_items->begin(), master_it);
 

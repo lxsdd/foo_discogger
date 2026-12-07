@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "pfc/pfc.h"
 #include <CommCtrl.h>
+#include <map>
 
 #include "foo_discogs.h"
 
@@ -337,7 +338,9 @@ struct flagreg { int ver; uint32_t flag; };
 #ifndef FILTERCACHE_H
 #define FILTERCACHE_H
 
-typedef std::unordered_map<int, std::pair<row_col_data, flagreg>> cache_t;
+// Visible rows retain cache iterators across lazy version insertion.
+// A node-based ordered map preserves those iterators on every insertion.
+typedef std::map<int, std::pair<row_col_data, flagreg>> cache_t;
 typedef cache_t::iterator cache_iterator_t;
 
 typedef std::vector<std::pair<cache_iterator_t, HTREEITEM>> vec_t;
@@ -406,8 +409,9 @@ struct filter_cache {
 
 		bool bres = false;
 		bool bval = false;
+        if (val != nullptr) *val = false;
 
-		if (it_cached_item->first > -1) {
+		if (it_cached_item != cache.end() && it_cached_item->first > -1) {
 
 			flagreg& fr = it_cached_item->second.second;
 
@@ -430,6 +434,7 @@ struct filter_cache {
 	}
 
 	bool GetCacheFlag(t_size lparam, NodeFlag flagtype, bool& val) {
+        val = false;
 		bool bres = false;
 		auto it = cache.find(lparam);
 		if (it != cache.end()) {
@@ -545,7 +550,7 @@ struct filter_cache {
 
 		bool bres = false;
 
-		if (it_cached_item->first > -1) {
+		if (val != nullptr && it_cached_item != cache.end() && it_cached_item->first > -1) {
 
 			flagreg& fr = it_cached_item->second.second;
 

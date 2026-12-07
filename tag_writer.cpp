@@ -12,6 +12,7 @@
 #include "discogger_search_fallback.h"
 #include "discogger_release_id.h"
 #include <set>
+#include <limits>
 
 
 namespace {
@@ -91,6 +92,23 @@ void TagWriter::ResetMask() {
 }
 
 
+bool TagWriter::matching_release_tree_ready() const {
+    if (!release || !m_finfo_manager || !m_finfo_manager->items.get_count()) return false;
+    const size_t discs = release->discs.get_count();
+    if (!discs || !discogger_result_alignment::representable_track_coordinate(discs - 1)) return false;
+    size_t total = 0;
+    for (size_t d = 0; d < discs; ++d) {
+        const auto& disc = release->discs[d];
+        if (!disc) return false;
+        const size_t tracks = disc->tracks.get_count();
+        if (!tracks || !discogger_result_alignment::representable_track_coordinate(tracks - 1) ||
+            tracks > (std::numeric_limits<size_t>::max)() - total) return false;
+        total += tracks;
+        for (size_t t = 0; t < tracks; ++t) if (!disc->tracks[t]) return false;
+    }
+    return total != 0;
+}
+
 matching_file_snapshot TagWriter::capture_matching_files() const {
     matching_file_snapshot snapshot;
     if (!m_finfo_manager) return snapshot;
@@ -109,8 +127,13 @@ matching_file_snapshot TagWriter::capture_matching_files() const {
 void TagWriter::match_tracks() {
     // Publish one fully checked candidate. A late disc-hint conflict must
     // disable every approval, including those supplied by duration matching.
-    track_mappings_list_type candidate;
     using discogger_match_policy::review_reason;
+    // Invalidate prior approvals even if capture/allocation/routing throws.
+    m_match_status = MATCH_FAIL;
+    m_match_review_reason = review_reason::insufficient;
+    m_track_mappings.force_reset();
+    if (!matching_release_tree_ready()) return;
+    track_mappings_list_type candidate;
     auto reason = review_reason::none;
     const auto snapshot = capture_matching_files();
     int status = route_discogs_track_order(candidate, reason, snapshot);
@@ -352,8 +375,8 @@ int TagWriter::route_discogs_track_order(track_mappings_list_type &mappings,
 			track_mapping& tm = mappings[cf_ndx];
 			tm.file_index = cf_ndx < citems ? cf_ndx : -1;
 			tm.enabled = false;
-			tm.discogs_disc = i; //zero based
-			tm.discogs_track = j;
+			tm.discogs_disc = static_cast<int>(i); // preflight verified native coordinates
+			tm.discogs_track = static_cast<int>(j);
 			cf_ndx++;
 		}
 	}

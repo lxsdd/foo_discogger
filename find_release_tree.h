@@ -44,7 +44,7 @@ private:
 
 	//stubs
 	std::shared_ptr<filter_cache>& get_bulk() { return m_cache_ptr; }
-	void bulk_Clear() {	m_cache_ptr->cache.clear();	}
+	void bulk_Clear() { m_vec_ptr->clear(); m_cache_ptr->cache.clear(); }
 	void vec_Clear() { m_vec_ptr.get()->clear(); }
 	size_t bulk_Size() { return m_cache_ptr->cache.size(); }
 	size_t vec_Size() { return m_vec_ptr->size(); }
@@ -155,6 +155,8 @@ public:
 	//
 
 	void SetHit(int lparam) {
+        m_hit = nullptr;
+        if (!::IsWindow(m_hwndTreeView)) return;
 
 		CTreeViewCtrl tree(m_hwndTreeView);
 		HTREEITEM first = tree.GetRootItem();
@@ -164,20 +166,35 @@ public:
 			TVITEM pItemMaster = { 0 };
 			pItemMaster.mask = TVIF_PARAM;
 			pItemMaster.hItem = walk;
-			TreeView_GetItem(m_hwndTreeView, &pItemMaster);
-			if (pItemMaster.lParam == lparam) {
+			if (TreeView_GetItem(m_hwndTreeView, &pItemMaster) &&
+                pItemMaster.lParam == lparam && mounted_param(pItemMaster.lParam).is_master()) {
 				m_hit = walk;
 				break;
 			}
 		}
 	}
 
-	void ExpandHit() {
-
-		if (m_hit != NULL) {
-			TreeView_Expand(m_hwndTreeView, m_hit, TVM_EXPAND);
-			m_hit = nullptr;
-		}
+	void ExpandHit(int expected_lparam) {
+        if (!m_hit) return;
+        if (!::IsWindow(m_hwndTreeView)) { m_hit = nullptr; return; }
+        TVITEM item{};
+        item.mask = TVIF_PARAM;
+        item.hItem = m_hit;
+        if (!TreeView_GetItem(m_hwndTreeView, &item)) { m_hit = nullptr; return; }
+        // A later click may belong to another master. Never consume it here.
+        if (item.lParam != expected_lparam ||
+            !mounted_param(item.lParam).is_master()) return;
+        auto rows = m_rt_cache.get_vec();
+        vec_iterator_t row;
+        find_vec_by_lparam(*rows, expected_lparam, row);
+        if (row == rows->end() || row->second != item.hItem) {
+            m_hit = nullptr;
+            return;
+        }
+        // Keep the accepted handle during the synchronous Wine callbacks.
+        const auto accepted = m_hit;
+        TreeView_Expand(m_hwndTreeView, accepted, TVE_EXPAND);
+        if (m_hit == accepted) m_hit = nullptr;
 	}
 
 	// DEFAULT ACTIONS

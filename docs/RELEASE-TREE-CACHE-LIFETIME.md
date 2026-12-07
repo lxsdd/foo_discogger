@@ -1,0 +1,7 @@
+# Native release-tree cache lifetime
+
+The visible tree vector stores iterators into the row cache. Previously this cache was an unordered_map reserved for the number of root search rows only; adding child versions could rehash it, invalidating every retained iterator. Use a node-based std::map, whose insertions preserve existing iterators. Clear visible rows before clearing the cache. This is a correctness choice, not a measured speed improvement; lookup becomes logarithmic and should be benchmarked later.
+
+Missing cache entries and incomplete parent display rows now fail closed before flag accesses. Delayed expansion notifications must still resolve to the actual live HWND row and cached parent. Pending expansion handles are reset before destructive rebuilds. When an asynchronous completion attempts to expand a pending handle, it must match the requested master coordinate and the current visible row handle; a different still-pending master is not consumed. Preserve the accepted handle during synchronous Wine display notifications. This is not a full generation-ticket redesign or a complete reentrant GUI audit.
+
+The existing native preview/filter QA additionally exercises a retained iterator across 2048 insertions, missing and present flag operations. Original host and existing staged expansion tests remain required. No test execution or native result is claimed at preparation time.
