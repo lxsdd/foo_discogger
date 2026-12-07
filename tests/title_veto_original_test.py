@@ -121,7 +121,11 @@ int main(int argc,char** argv){
  }
  {auto w=fixture();w.release.reset();assert(w.conflicting_track_title_hints(w.route_candidate));++cases;}
  {auto w=fixture();w.m_finfo_manager.reset();assert(w.conflicting_track_title_hints(w.route_candidate));++cases;}
- assert(cases==27);std::cout<<"TITLE_VETO_ORIGINAL_PASS cases="<<cases<<'\n';
+ const auto int_max=static_cast<size_t>((std::numeric_limits<int>::max)());
+ assert(discogger_result_alignment::representable_track_coordinate(int_max));++cases;
+ assert(!discogger_result_alignment::representable_track_coordinate(int_max+1));++cases;
+ assert(!discogger_result_alignment::representable_track_coordinate((std::numeric_limits<size_t>::max)()));++cases;
+ assert(cases==30);std::cout<<"TITLE_VETO_ORIGINAL_PASS cases="<<cases<<'\n';
 }
 '''.replace('COUNT',count).replace('LOCATION',location).replace('ENTRY',entry).replace('HELPER',helper)
 with tempfile.TemporaryDirectory(prefix='discogger-title-') as tmp:

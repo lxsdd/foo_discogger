@@ -4264,3 +4264,8 @@ assert 'tests/title_veto_original_test.py' in workflow
 assert 'tests/title_veto_original_test.py' in native_units
 assert '--compiler cl' in native_units
 print('PASS: original title veto publication and null-disc guard regressions wired without weakening native host gates.')
+
+assert 'representable_track_coordinate(d)' in matching
+assert 'representable_track_coordinate(t)' in matching
+assert 'tm.discogs_disc = static_cast<int>(d);' in matching
+assert 'tm.discogs_track = static_cast<int>(t);' in matching

@@ -37,7 +37,7 @@ identity rules nor automatic approval policy.
 
 The receiver additionally compiles the original match_tracks publication body,
 title-veto method, mapping-location guard and Release track-count method verbatim
-with SDK-shaped values and preceding route decisions mocked. Its 27 cases cover
+with SDK-shaped values and preceding route decisions mocked. Its 30 cases cover
 correct and contradicted candidates, late-row rejection/recovery, explicitly
 assumed order, existing veto priority, multi-disc offsets, missing/multivalue/
 fold/prefix collision evidence and invalid mappings/trees. The pre-import original
@@ -45,3 +45,9 @@ entry fails the title-veto expectation; the uncorrected donor helper segfaults o
 a null disc. Both actual original reproductions are retained through test CLI
 source overrides. This is not a replacement for original-host matching/GUI tests;
 those remain mandatory receiving-SHA gates. No media or user data is written.
+
+The strict receiving MSVC original-body build also exposed implicit size_t-to-int
+coordinate assignments in the pre-existing assumed-order route (C4267 under WX).
+Check native-coordinate representability before explicit conversion, disable the
+whole candidate on overflow, and exercise INT_MAX, INT_MAX+1 and SIZE_MAX boundary
+values through the same shared predicate. No warning suppression or gate relaxation.
