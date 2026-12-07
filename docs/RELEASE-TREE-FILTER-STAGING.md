@@ -1,0 +1,7 @@
+# Staged explicit release-tree filtering
+
+Plan the explicit rebuild branch against the existing cache and a private copy of the tracer/filter vector before deleting HWND rows. Missing or incomplete rows or cancellation before publication leave the visible vector and live flags unchanged. Use packed row keys; rejected children no longer set a flag using the unrelated raw master index. Deduplicate ordered row keys. Use the actual TVE_EXPAND command and correct numeric flag overload.
+
+The existing portable release_tree_snapshot fixture adds ten assertions, exercised under GCC and Clang with ASan/UBSan on the local candidate. The original source-contract and both native hosts remain mandatory on this receiving commit. Independent AGENT cache lifetime regression imported from cf53135c47237893991fc45af00fcfac6a000df2, push 47839562091, all five jobs and ten SDK hard gates PASS, artifacts 0. No native PASS inferred from portable checks or donor evidence.
+
+Limits: explicit rebuild planning only; not a full native transaction, no HWND failure rollback or reentrancy proof, no change to the fast empty-filter route, no full packed-key coordinate redesign. The R2 selection change is intentionally not imported: partial edition previews require coherent cache invalidation when the canonical version list changes. Pending AGENT autofill identity delta e684fc253ab0b73c6be9876ad4a6299b399d1dc4 is not duplicated. No protected OAuth, user-media writes or release.

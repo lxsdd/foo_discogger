@@ -38,6 +38,24 @@ int main() {
     assert(copy_cached_display_row(&cache, 11, display, selected));
     assert(display == "Release 73" && selected.id == 73);
     assert(selected.col_data_list.size() == 2);
+    // The filter plan uses packed row keys, not raw master indices.
+    const int master_key = (1 << 16) | 9999;
+    const int child_key = (1 << 16) | 2;
+    const int unrelated_key = 1;
+    cache.emplace(master_key, std::make_pair(cached_row{42, {{0, "Master"}}}, 7));
+    cache.emplace(child_key, std::make_pair(cached_row{43, {{0, "Edition"}}}, 8));
+    cache.emplace(unrelated_key, std::make_pair(cached_row{44, {{0, "Unrelated"}}}, 9));
+    discogger_tree::filter_row_plan plan;
+    assert(plan.append(cache, master_key));
+    assert(plan.append(cache, child_key));
+    assert(plan.append(cache, master_key));
+    assert((plan.keys() == std::vector<int>{master_key, child_key}));
+    assert(plan.contains(master_key) && !plan.contains(unrelated_key));
+    assert(!plan.append(cache, 10)); // incomplete
+    assert(!plan.append(cache, 99)); // missing
+    assert((plan.keys() == std::vector<int>{master_key, child_key}));
+    assert(cache.at(master_key).second == 7 && cache.at(child_key).second == 8);
+    assert(cache.at(unrelated_key).second == 9);
     using discogger_tree::row_kind;
     using discogger_tree::valid_row_indices;
     assert(valid_row_indices(row_kind::master, 0, 9999, 1, 0, 0));

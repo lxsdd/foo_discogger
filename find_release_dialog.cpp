@@ -1756,7 +1756,7 @@ void CFindReleaseDialog::on_expand_master_release_done(const MasterRelease_ptr& 
 
 void CFindReleaseDialog::call_expand_master_service(MasterRelease_ptr& release, int pos) {
 
-	if (release->loaded_releases && release->sub_releases.get_size()) {
+	if (!release || release->loaded_releases) {
 
 		//already loaded
 		return;

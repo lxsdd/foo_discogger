@@ -4362,3 +4362,34 @@ assert "require(current == target, 'file picker target changed before text entry
 assert picker_write.index("'native filename pre-write readiness', 3") < picker_write.index('self.enter_path(edit, path)')
 assert (root / '.github/workflows/validation.yml').read_text().count("-p 'test_mapping_upgrade_picker*.py'") == 2
 print('PASS: original picker write-entry readiness is bounded, identity-fenced and qualified on Linux/Windows.')
+
+# Filtering prepares every cache row before destructive GUI publication.
+filter_entry = tree_source.split('LRESULT CFindReleaseTree::apply_filter(', 1)[1].split('void CFindReleaseTree::expand_releases(', 1)[0]
+planning = filter_entry.split('// Plan on the existing cache', 1)[1].split('// Commit starts here.', 1)[0]
+assert 'plan.append(cache_ptr->cache, static_cast<int>(row.lparam()))' in planning
+assert 'TreeView_DeleteAllItems' not in planning and 'SetCacheFlag' not in planning
+assert 'if (p_abort.is_aborting()) return FALSE;' in planning
+assert 'SetCacheFlag(it->first, NodeFlag::filterok' not in filter_entry
+assert 'TreeView_Expand(m_hwndTreeView, hnode, TVE_EXPAND)' in filter_entry
+assert 'SetCacheFlag(pItemExpanding->lParam, NodeFlag::expanded, &ivalex)' not in tree_source
+print('PASS: filter plans packed keys before deleting visible rows.')
+
+# CHAT staged filtering must reject invalid coordinates before cache lookup.
+assert 'if (!row.valid_coordinates()) return FALSE;' in filter_entry
+assert filter_entry.index('if (!row.valid_coordinates()) return FALSE;') < filter_entry.index('plan.append(')
+
+# Each exact modeless master load owns one dialog-local immutable lease.
+version_start = expand_parts.split('void expand_master_release_process_callback::safe_run(', 1)[0]
+assert version_start.index('m_version_requests.acquire(') < version_start.index('std::make_shared<MasterRelease>') < version_start.index('threaded_process::g_run_modeless(')
+assert 'if (!m_version_request) return;' in version_start
+assert 'm_version_request.reset();' in version_start
+assert 'm_version_requests.owns(request)' in expand_foreground
+assert 'current_cache_generation() != request->tree_generation' in expand_foreground
+assert 'const auto request = std::move(m_version_request);' in expand_foreground
+assert 'm_version_request.reset();' in expand_parts.split('void expand_master_release_process_callback::on_abort(', 1)[1].split('void expand_master_release_process_callback::on_error(', 1)[0]
+assert 'm_version_request.reset();' in expand_parts.split('void expand_master_release_process_callback::on_error(', 1)[1]
+assert 'if (master_release->loaded_releases || master_release->sub_releases.get_size())' in master_selected_frag
+assert 'version_requests_test.cpp' in (root / '.github/workflows/validation.yml').read_text(encoding='utf-8-sig')
+assert 'python3 tests/version_callbacks_test.py --source tasks.cpp' in (root / '.github/workflows/validation.yml').read_text(encoding='utf-8-sig')
+assert 'version_requests_test.cpp' in (root / 'scripts/run-msvc-unit-tests.ps1').read_text(encoding='utf-8-sig')
+print('PASS: master request lease admission, native publication ownership and completion cleanup.')
