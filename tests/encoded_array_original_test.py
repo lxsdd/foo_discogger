@@ -206,20 +206,20 @@ int main(int argc,char**){
     check(denied&&a.get_width()==0&&a.get_cvalue().text==enc({}));
     a.set_value(enc({enc({"b","c"})}).c_str());a.increase_width(2);
     check(a.get_depth()==2&&a.get_width()==2&&a.get_cvalue().text==enc({enc({"b","c"}),enc({"b","c"})}));
-    const auto prior=a.get_cvalue().text;
+    const auto repeat_prior=a.get_cvalue().text;
     denied=false;try{a.increase_width(65537);}catch(const string_encoding_exception&){denied=true;}
-    check(denied&&a.get_cvalue().text==prior);
+    check(denied&&a.get_cvalue().text==repeat_prior);
     a.set_value(enc({std::string(32,'x')}).c_str());const auto large_prior=a.get_cvalue().text;
     denied=false;try{a.increase_width(65536);}catch(const string_encoding_exception&){denied=true;}
     check(denied&&a.get_cvalue().text==large_prior);
-    const A len{pfc::string8("4")},too_big{pfc::string8("1048577")},empty{pfc::string8("")},dot{pfc::string8(".")};
+    const A len{pfc::string8("4")},too_big{pfc::string8("1048577")},empty_pad{pfc::string8("")},dot{pfc::string8(".")};
     a.set_value("x");check(a.branch_execute(&A::_pad,len,dot)&&a.get_cvalue().text=="x...");
     a.set_value("x");check(a.branch_execute(&A::_pad_right,len,dot)&&a.get_cvalue().text=="...x");
-    a.set_value("abcd");check(!a.branch_execute(&A::_pad,len,empty)&&a.get_cvalue().text=="abcd");
-    check(!a.branch_execute(&A::_pad_right,len,empty)&&a.get_cvalue().text=="abcd");
+    a.set_value("abcd");check(!a.branch_execute(&A::_pad,len,empty_pad)&&a.get_cvalue().text=="abcd");
+    check(!a.branch_execute(&A::_pad_right,len,empty_pad)&&a.get_cvalue().text=="abcd");
     for(bool left:{false,true}){
         a.set_value("x");denied=false;
-        try{if(left)a.branch_execute(&A::_pad_right,len,empty);else a.branch_execute(&A::_pad,len,empty);}
+        try{if(left)a.branch_execute(&A::_pad_right,len,empty_pad);else a.branch_execute(&A::_pad,len,empty_pad);}
         catch(const string_encoding_exception&){denied=true;}
         check(denied&&a.get_cvalue().text=="x");
         denied=false;
