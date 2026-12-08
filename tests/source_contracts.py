@@ -256,7 +256,7 @@ assert "if (found_i != SIZE_MAX)" in artist_load
 assert "else if (query_mode & SearchMode::AT)" in artist_load
 assert 'release = master_release->sub_releases[found_i];' in artist_load
 assert "Native partial master selection leaked a full-version child." in dialog
-assert "parseMasterVersions(roots[page], staged.get(), query_mode, true);" in master_stage
+assert "parseMasterVersions(roots[page], staged.get(), parse_mode, true);" in master_stage
 assert "runner_qa_native_master_page_transaction();" in (root / "find_release_dialog.cpp").read_text(encoding="utf-8-sig")
 for test_runner in (".github/workflows/validation.yml", "scripts/run-msvc-unit-tests.ps1"):
     assert "master_page_transaction_test.cpp" in (root / test_runner).read_text(encoding="utf-8-sig")
@@ -4503,7 +4503,9 @@ print("PASS: staged native edition replacement and SDK transfer evidence wired."
 
 # R22: preserve exact full-page membership, order and native evidence.
 full_versions_source=(root/'discogs.cpp').read_text(encoding='utf-8-sig').split('MasterRelease_ptr Discogs::stageMasterVersionPages(',1)[1].split('void Discogs::parseArtist(',1)[0]
-assert 'const bool full_versions = !(query_mode & SearchMode::AT);' in full_versions_source
+assert 'const bool full_versions = !(query_mode & SearchMode::AT) ||' in full_versions_source
+assert 'current.sub_releases.get_count() == 0;' in full_versions_source
+assert 'const int parse_mode = full_versions ? (query_mode & ~SearchMode::AT) : query_mode;' in full_versions_source
 assert 'if (full_versions) page_release_order.push_back(canonical_id);' in full_versions_source
 assert 'discogger_master::select_full_versions<Release_ptr>(' in full_versions_source
 assert 'check_abort();\n        result->sub_releases.move_from(prepared);' in full_versions_source
@@ -4530,3 +4532,14 @@ for runner in ('.github/workflows/validation.yml','scripts/run-msvc-unit-tests.p
 assert 'VERSION_EXPAND_ADMISSION=PASS' in (root/'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('VERSION_EXPAND_ADMISSION=PASS')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: native expansion request admission, retry and programmatic restoration fences.")
+
+# R25: freeze the version scope before pagination changes child count.
+assert full_versions_source.index('const bool full_versions') < full_versions_source.index('stage_master_pages<MasterRelease_ptr>')
+assert 'parseMasterVersions(roots[page], staged.get(), parse_mode, true);' in full_versions_source
+assert 'Native empty AT master scope lost versions.' in (root/'find_release_dialog.cpp').read_text(encoding='utf-8-sig')
+assert 'Native AT master scope failed closed' in (root/'find_release_dialog.cpp').read_text(encoding='utf-8-sig')
+assert 'python3 tests/master_scope_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
+assert "'tests/master_scope_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'MASTER_VERSION_SCOPE=PASS' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('MASTER_VERSION_SCOPE=PASS')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: frozen master version request scope and native evidence.")
