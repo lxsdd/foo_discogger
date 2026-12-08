@@ -584,6 +584,35 @@ std::size_t run_branch_state_qa() {
     // Partial mutation is still local and must serialize accurately; no rollback claim.
     check(caught && before.equals(encoded({"8","6"}).c_str()) &&
         value.get_cvalue().equals(encoded({"4","6"}).c_str()));
+    const string_encoded_array invalid("["), pattern("a"), replacement("z");
+    string_encoded_array replace_error("abc"), search_error("abc");
+    replace_error.replace_exp(invalid,replacement);
+    search_error.search_exp(invalid);
+    const std::string re(replace_error.get_cvalue().c_str()), se(search_error.get_cvalue().c_str());
+    check(!re.empty() && re!="abc" && !se.empty() && se!="abc");
+    const auto nested=encoded({"abc","xyz"});
+    const auto initial=encoded({nested,"a"});
+    value=make({nested.c_str(),"a"});
+    check(value.get_cvalue().equals(initial.c_str()));
+    value.replace_exp(invalid,replacement);
+    check(value.get_depth()==2 && value.get_cvalue().equals(encoded({encoded({re,re}),re}).c_str()));
+    value=make({nested.c_str(),"a"});
+    (void)value.get_cvalue();
+    value.search_exp(invalid);
+    check(value.get_depth()==2 && value.get_cvalue().equals(encoded({encoded({se,se}),se}).c_str()));
+    value=make({nested.c_str(),"a"});
+    value.replace_exp(pattern,replacement);
+    check(value.get_cvalue().equals(encoded({encoded({"zbc","xyz"}),"z"}).c_str()));
+    value=make({nested.c_str(),"a"});
+    value.replace_exp(pattern,pattern);
+    check(value.get_cvalue().equals(initial.c_str()));
+    value=make({nested.c_str(),"a"});
+    value.search_exp(pattern);
+    check(value.get_cvalue().equals(encoded({encoded({"1",""}),"1"}).c_str()));
+    value=make({"abc","xyz"});
+    (void)value.get_cvalue();
+    value.replace_exp(make({"[","x"}),replacement);
+    check(value.get_cvalue().equals(encoded({re,"zyz"}).c_str()));
     return checks;
 }
 
@@ -628,7 +657,7 @@ void run_populated_search_gui_qa() {
         join_delimiter_checks = run_join_delimiter_qa();
         if (join_delimiter_checks != 15) throw std::runtime_error("Missing original join delimiter checks");
         branch_state_checks = run_branch_state_qa();
-        if (branch_state_checks != 12) throw std::runtime_error("Missing original branch state checks");
+        if (branch_state_checks != 20) throw std::runtime_error("Missing original branch state checks");
         stream_checks = discogger_http_qa::run<MemoryBlock>(folder / "native-http-stream");
         if (stream_checks != 22) throw std::runtime_error("Missing original PFC HTTP stream/publication checks");
         gzip_checks = run_gzip_response_fixture(myUncompress);

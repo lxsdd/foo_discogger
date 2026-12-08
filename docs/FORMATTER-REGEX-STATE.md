@@ -1,0 +1,7 @@
+# R40 — formatter regex error mutation and encoded-array consistency
+
+Primary PR27 parent `df255c0ad00d5492ec4a85000257aecf69da7cda`. R38b portable-core, Windows baseline and both native unit jobs passed; full SDK still in progress at review. PR26 R39 also passed four base jobs, SDK pending. Neither unqualified delta transferred.
+
+Original source blob `6084d11607705ba95f4c4c53fd2636f7373bc541`: both regex formatter methods stored error text (or cleared the value) but returned false, suppressing the parent encoded-array dirty flag on an already encoded input. Replacement also constructed a match iterator outside the regex_error handler and performed two matching traversals. R40 preserves scalar diagnostic/empty-result behavior while correctly reporting mutations and consolidating replacement to one regex_replace traversal. Unchanged successful replacement is an actual no-op. Correct third argument depth diagnostic, without changing traversal policy or regex syntax. Unicode/regex engine behavior unchanged.
+
+Portable extraction uses original method bodies and synthetic SDK boundary, with 15 added checks (including invalid pattern, nested arrays, successful/no-op replacement and mixed per-item patterns). Existing native branch-state QA expanded from 12 to 20 checks, preserving prior assertions. Full exact-source native CI and independent second review OPEN; performance NOT_MEASURED. No network, tags, files, release or OAuth behavior changed.

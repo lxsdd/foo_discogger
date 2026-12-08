@@ -4542,7 +4542,7 @@ assert 'return true;' in extend_method
 assert 'python3 tests/branch_state_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
 assert "'tests/branch_state_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 assert 'branch_state_checks = run_branch_state_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
-assert "$evidence.Contains('BRANCH_STATE=PASS checks=12')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+assert "$evidence.Contains('BRANCH_STATE=PASS checks=20')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: original recursive array state and native evidence wired.")
 
 # R13 insertion subset: authoritative plan, retry on exact prefix only.
