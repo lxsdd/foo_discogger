@@ -1025,6 +1025,11 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
               "Go (Extended Mix)", "go [extended mix]");
         check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
               "A! (Radio Edit)", "A (Extended Mix)");
+        check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
+              "E.P (Radio Edit)", "E P (Extended Mix)");
+        check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, true,
+              "E.P (Radio Edit)", "e.p [Extended Mix]", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::version);
         // Same duration (including reversed mappings), but different explicit mix.
         check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, true,
               "Song (Radio Edit)", "Song (Extended Mix)");

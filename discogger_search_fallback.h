@@ -458,7 +458,9 @@ inline bool explicit_track_version_conflict(std::string_view file_title,
     // The discovery minimum is not a track-identity requirement. For a
     // short title require exact ASCII-case-insensitive base spelling;
     // punctuation/diacritic folding alone must not supply a short-title veto.
-    return folded.size() >= 3 || ascii_lower(file_base) == ascii_lower(release_base);
+    const auto significant = std::count_if(folded.begin(), folded.end(),
+        [](char ch) { return ch != ' '; });
+    return significant >= 3 || ascii_lower(file_base) == ascii_lower(release_base);
 }
 inline bool release_title_fields_match(std::string_view requested,
         std::string_view result, bool require_version) {
