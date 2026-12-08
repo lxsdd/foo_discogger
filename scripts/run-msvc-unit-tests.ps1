@@ -45,6 +45,7 @@ $Sources = @(
     'collection_transaction_test.cpp',
     'release_tree_snapshot_test.cpp',
     'version_requests_test.cpp',
+    'version_expand_test.cpp',
     'write_safety_test.cpp',
     'tag_deletion_preflight_test.cpp',
     'multivalue_fields_test.cpp',
@@ -150,6 +151,12 @@ $Commands.Add('if errorlevel 1 exit /b 112')
 $BranchStateOriginalTest = Join-Path $Repo 'tests/branch_state_original_test.py'
 $Commands.Add("python `"$BranchStateOriginalTest`" --compiler cl")
 $Commands.Add('if errorlevel 1 exit /b 113')
+$VersionInsertOriginalTest = Join-Path $Repo 'tests/version_insert_original_test.py'
+$Commands.Add("python `"$VersionInsertOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 114')
+$VersionPublicationOriginalTest = Join-Path $Repo 'tests/version_publication_original_test.py'
+$Commands.Add("python `"$VersionPublicationOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 115')
 $Commands.Add('exit /b 0')
 [IO.File]::WriteAllLines($Batch, $Commands, [Text.Encoding]::ASCII)
 Write-Host "Compiling portable Discogger unit tests with MSVC for $Architecture."

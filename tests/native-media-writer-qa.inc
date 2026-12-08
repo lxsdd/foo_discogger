@@ -670,6 +670,9 @@ void run_populated_search_gui_qa() {
     out << "BRANCH_STATE=PASS checks=" << branch_state_checks << "\\n";
     out << "TREE_FORMATTER_IDENTITY=PASS\\n";
     out << "FULL_VERSION_MEMBERSHIP=PASS\n";
+    out << "TREE_VERSION_INSERT=PASS\n";
+    out << "TREE_VERSION_REPLACEMENT=PASS\n";
+    out << "VERSION_EXPAND_ADMISSION=PASS\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");
 }

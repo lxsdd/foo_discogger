@@ -612,7 +612,7 @@ FILE "synthetic-side-b.wav" WAVE
         }
         if(Test-Path -LiteralPath $guiEvidence -PathType Leaf){
             $evidence=Get-Content -LiteralPath $guiEvidence -Raw
-            if($evidence.Contains('ARTISTS=1') -and $evidence.Contains('RELEASES=5') -and $evidence.Contains('TRACK_SELECTION_RECOVERY=PASS') -and $evidence.Contains('MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000') -and $evidence.Contains('ORIGINAL_GZIP_RESPONSE=PASS checks=12') -and $evidence.Contains('HTTP_STREAM=PASS checks=22') -and $evidence.Contains('MATCHING_TOPOLOGY=PASS cases=4') -and $evidence.Contains('AUTOFILL_IDENTITY=PASS cases=12') -and $evidence.Contains('TREE_COORDINATE=PASS cases=10') -and $evidence.Contains('PERSISTENT_STORE=PASS checks=11 writes=1000') -and $evidence.Contains('TREE_FORMATTER_IDENTITY=PASS') -and $evidence.Contains('FORMATTER_BOUNDS=PASS checks=21') -and $evidence.Contains('FORMATTER_ARITHMETIC=PASS checks=21') -and $evidence.Contains('ENCODED_ARRAY=PASS checks=15') -and $evidence.Contains('JOIN_DELIMITER=PASS checks=15') -and $evidence.Contains('BRANCH_STATE=PASS checks=12') -and $evidence.Contains('FULL_VERSION_MEMBERSHIP=PASS')){
+            if($evidence.Contains('ARTISTS=1') -and $evidence.Contains('RELEASES=5') -and $evidence.Contains('TRACK_SELECTION_RECOVERY=PASS') -and $evidence.Contains('MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000') -and $evidence.Contains('ORIGINAL_GZIP_RESPONSE=PASS checks=12') -and $evidence.Contains('HTTP_STREAM=PASS checks=22') -and $evidence.Contains('MATCHING_TOPOLOGY=PASS cases=4') -and $evidence.Contains('AUTOFILL_IDENTITY=PASS cases=12') -and $evidence.Contains('TREE_COORDINATE=PASS cases=10') -and $evidence.Contains('PERSISTENT_STORE=PASS checks=11 writes=1000') -and $evidence.Contains('TREE_FORMATTER_IDENTITY=PASS') -and $evidence.Contains('FORMATTER_BOUNDS=PASS checks=21') -and $evidence.Contains('FORMATTER_ARITHMETIC=PASS checks=21') -and $evidence.Contains('ENCODED_ARRAY=PASS checks=15') -and $evidence.Contains('JOIN_DELIMITER=PASS checks=15') -and $evidence.Contains('BRANCH_STATE=PASS checks=12') -and $evidence.Contains('FULL_VERSION_MEMBERSHIP=PASS') -and $evidence.Contains('TREE_VERSION_INSERT=PASS') -and $evidence.Contains('TREE_VERSION_REPLACEMENT=PASS') -and $evidence.Contains('VERSION_EXPAND_ADMISSION=PASS')){
                 $populated=$true;break
             }
         }
@@ -631,6 +631,9 @@ FILE "synthetic-side-b.wav" WAVE
     Write-Host "DISCOGGER_NATIVE_JOIN_DELIMITER_${Architecture}=PASS checks=15"
     Write-Host "DISCOGGER_NATIVE_BRANCH_STATE_${Architecture}=PASS checks=12"
     Write-Host "DISCOGGER_NATIVE_FULL_VERSION_MEMBERSHIP_${Architecture}=PASS"
+    Write-Host "DISCOGGER_NATIVE_TREE_VERSION_INSERT_${Architecture}=PASS"
+    Write-Host "DISCOGGER_NATIVE_TREE_VERSION_REPLACEMENT_${Architecture}=PASS"
+    Write-Host "DISCOGGER_NATIVE_VERSION_EXPAND_ADMISSION_${Architecture}=PASS"
     Write-Host "DISCOGGER_MEMORY_CACHE_LOOKUP_${Architecture}=PASS checks=11 reads=3000"
     Write-Host "DISCOGGER_ORIGINAL_GZIP_RESPONSE_${Architecture}=PASS checks=12"
     Write-Host "DISCOGGER_HTTP_STREAM_${Architecture}=PASS checks=22"

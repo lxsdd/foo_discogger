@@ -8,6 +8,7 @@
 
 #include "history_oplog.h"
 #include "find_release_utils.h"
+#include "discogger_version_expand.h"
 #include "find_release_artist_dlg.h"
 
 #include "icon_map.h"
@@ -196,6 +197,7 @@ public:
         }
         // Keep the accepted handle during the synchronous Wine callbacks.
         const auto accepted = m_hit;
+        discogger_tree::scoped_version_restore restoring(m_version_restoring);
         TreeView_Expand(m_hwndTreeView, accepted, TVE_EXPAND);
         if (m_hit == accepted) m_hit = nullptr;
 	}
@@ -257,6 +259,8 @@ private:
 	void init_tracker_i(Artist_ptr artist, pfc::string8 filter_master, pfc::string8 filter_release, bool expanded, bool fast);
 
 	void rebuild_treeview();
+    bool materialize_version_rows(size_t, HTREEITEM, size_t&);
+    bool publish_staged_version_rows(const MasterRelease_ptr&, const MasterRelease_ptr&, size_t, HTREEITEM, const pfc::string8&, abort_callback&);
 	void context_menu(size_t param_mr, POINT screen_pos);
 
 	LRESULT OnReleaseTreeGetInfo(WORD, LPNMHDR hdr, BOOL&);
@@ -291,6 +295,11 @@ private:
 
 	bool m_dispinfo_enabled;
     bool m_async_master_publication = false;
+    bool m_version_native_edit = false;
+    bool m_version_restoring = false;
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+    size_t* m_qa_version_request_count = nullptr;
+#endif
 
 	size_t m_post_selection_param;
 
