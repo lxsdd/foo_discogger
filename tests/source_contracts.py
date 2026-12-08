@@ -1797,7 +1797,10 @@ master_selected_frag = tree_source[tree_source.index("void CFindReleaseTree::on_
                                    tree_source.index("LRESULT CFindReleaseTree::apply_filter(")]
 assert "myparam.master_ndx >= m_find_release_artist->master_releases.get_count()" in master_selected_frag
 assert "MasterRelease_ptr master_release = m_find_release_artist->master_releases[myparam.master_ndx];" in master_selected_frag
-assert "m_dlg->call_expand_master_service(master_release, selection_index);" in master_selected_frag
+assert "m_dlg->call_expand_master_service(master_release, selection_index);" not in master_selected_frag
+version_expanding_frag = tree_source.split("LRESULT CFindReleaseTree::OnReleaseTreeExpanding(",1)[1].split("LRESULT CFindReleaseTree::OnReleaseTreeGetInfo(",1)[0]
+assert "m_dlg->call_expand_master_service(master_release, selection_index);" in version_expanding_frag
+assert version_expanding_frag.index("decide_version_expand(") < version_expanding_frag.index("NodeFlag::added")
 autofill_frag = tree_source[tree_source.index("size_t CFindReleaseTree::get_autofill_release_id("):
                              tree_source.index("size_t CFindReleaseTree::test_getselected(")]
 assert "current_id == some_id" in autofill_frag
@@ -4512,3 +4515,18 @@ for runner in ('.github/workflows/validation.yml','scripts/run-msvc-unit-tests.p
 assert 'FULL_VERSION_MEMBERSHIP=PASS' in (root/'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('FULL_VERSION_MEMBERSHIP=PASS')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: authoritative full version membership, original native evidence and test wiring.")
+
+# R24: native request admission is independent of cached preview display flags.
+assert 'm_version_restoring || m_async_master_publication' in version_expanding_frag
+assert 'version_expand_action::defer) return TRUE;' in version_expanding_frag
+assert 'const bool children_done = cache_ptr->GetCacheFlag' in version_expanding_frag
+assert 'if (m_hit == live.hItem) m_hit = nullptr;' in version_expanding_frag
+assert 'if (!probe_expansion(false)) return false;' in tree_source
+assert 'if (!probe_expansion(true)) return false;' in tree_source
+assert 'scoped_version_restore restoring(m_version_restoring);' in tree_header
+assert tree_source.count('scoped_version_restore restoring(m_version_restoring);') >= 2
+for runner in ('.github/workflows/validation.yml','scripts/run-msvc-unit-tests.ps1'):
+    assert 'version_expand_test.cpp' in (root/runner).read_text()
+assert 'VERSION_EXPAND_ADMISSION=PASS' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('VERSION_EXPAND_ADMISSION=PASS')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: native expansion request admission, retry and programmatic restoration fences.")

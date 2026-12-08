@@ -135,6 +135,8 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 -pthread tests/version_requests_test.cpp -o /tmp/discogger-version-requests && /tmp/discogger-version-requests
           python3 tests/version_callbacks_test.py --source tasks.cpp
+      - name: Explicit version expansion versus local preview restoration
+        run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie tests/version_expand_test.cpp -o /tmp/discogger-version-expand && /tmp/discogger-version-expand
       - name: Compile and run strict direct release ID validation
         run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 tests/release_id_test.cpp -o /tmp/discogger-release-id && /tmp/discogger-release-id
       - name: Stage Discogs collection pages without partial cache publication
