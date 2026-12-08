@@ -1992,6 +1992,8 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
         if (!file_info_get_artist_name(info, files[0]).equals("Primary collaborator"))
             throw std::runtime_error("Native artist precedence changed");
     }
+    if (!discogs_artwork_presenter::runner_qa_visible_artwork())
+        throw std::runtime_error("Native reordered/cropped artwork identity failed.");
     auto release = std::make_shared<Release>("410997");
     release->title = "Synthetic matching release";
     release->loaded = true;
@@ -2267,6 +2269,12 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 reordered->second.disc != 1 || reordered->second.track != 0)
                 throw std::runtime_error("Rendered matching refresh reset manual row order");
             contains(displayed(false, 0), "Second disc synthetic remix|2031|QA-Reordered");
+            bit_array_bittable stale_removed(4);
+            stale_removed.set(3, true);
+            rows.ListUserCmd(dialog.m_idc_list.m_hWnd, lsmode::tracks_ui, ID_REMOVE,
+                stale_removed, bit_array_bittable(), pfc::array_t<size_t>(), false);
+            if (rows.GetDiscogsTrackUiLvSize()!=3)
+                throw std::runtime_error("Native stale removal mask changed visible rows.");
             bit_array_bittable removed(3);
             removed.set(1, true);
             rows.ListUserCmd(dialog.m_idc_list.m_hWnd, lsmode::tracks_ui, ID_REMOVE,

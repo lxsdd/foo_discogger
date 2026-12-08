@@ -277,6 +277,7 @@ public:
 	t_size GetDataLvSize() override { return m_lvtracks.size(); }
 
 	size_t DeleteLvRow(size_t position) override {
+		if (position >= m_lvtracks.size() || !std::get_if<0>(&m_lvtracks[position])) return pfc_infinite;
 		std::vector<V>::iterator v_it = m_lvtracks.begin() + position;
 		track_it img_it = std::get<0>(*v_it).second;
 		size_t ndx_deleted = std::distance(m_vtracks.begin(), img_it);
@@ -347,6 +348,7 @@ public:
 	t_size GetDataLvSize() override { return m_lvfiles.size(); }
 
 	size_t DeleteLvRow(size_t position) override {
+		if (position >= m_lvfiles.size() || !std::get_if<1>(&m_lvfiles[position])) return pfc_infinite;
 		std::vector<V>::iterator v_it = m_lvfiles.begin() + position;
 		file_it img_it = std::get<1>(*v_it).second;
 		size_t ndx_deleted = std::distance(m_vfiles.begin(), img_it);
@@ -443,6 +445,7 @@ public:
 	t_size GetDataLvSize() override { return m_lvimages.size(); }
 
 	size_t DeleteLvRow(size_t position) override {
+		if (position >= m_lvimages.size() || !std::get_if<2>(&m_lvimages[position])) return pfc_infinite;
 		std::vector<V>::iterator v_it = m_lvimages.begin() + position;
 		getimages_it img_it = std::get<2>(*v_it).second;
 		size_t ndx_deleted = std::distance(m_vimages.begin(), img_it);
@@ -462,6 +465,9 @@ public:
 	void Populate();
 	void PopulateConfArtWork();
 	void GetAreAlbumMask(bit_array_bittable& mask);
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+    static bool runner_qa_visible_artwork();
+#endif
 	bool AddArtwork(size_t img_ndx, art_src art_source, MemoryBlock small_art);
 
 	art_src GetSrcTypeAtPos(size_t list_position) {
@@ -551,6 +557,7 @@ public:
 	t_size GetDataLvSize() override { return m_lvimage_files.size(); }
 
 	size_t DeleteLvRow(size_t position) override { 
+		if (position >= m_lvimage_files.size() || !std::get_if<3>(&m_lvimage_files[position])) return pfc_infinite;
 		std::vector<V>::iterator v_it = m_lvimage_files.begin() + position;
 		getimages_file_it img_it = std::get<3>(*v_it).second;
 		size_t ndx_deleted = std::distance(m_vimage_files.begin(), img_it);
