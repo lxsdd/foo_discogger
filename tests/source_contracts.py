@@ -4449,3 +4449,18 @@ assert "'tests/tree_formatter_original_test.py'" in (root / 'scripts/run-msvc-un
 assert 'TREE_FORMATTER_IDENTITY=PASS' in (root / 'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('TREE_FORMATTER_IDENTITY=PASS')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: isolated exact-object release-row formatting.")
+
+# Actual original titleformat field/argument regression gates.
+formatter_source=(root/'multiformat.cpp').read_text(encoding='utf-8-sig')
+assert 'while (p_name_length >= 2 &&' in formatter_source
+assert 'p_name_length > size && std::memcmp(p_name, text, size) == 0' in formatter_source
+assert 'substr(p_name,' not in formatter_source
+assert formatter_source.count('if (!wrong_param_count) result = &params[0];') == 3
+assert 'if (wrong_param_count || !result)' in formatter_source
+assert 'Invalid titleformat argument buffer.' in formatter_source
+for test in ('formatter_field_original_test.py','formatter_function_original_test.py'):
+    assert 'python3 tests/'+test in (root/'.github/workflows/validation.yml').read_text()
+    assert "'tests/"+test+"'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'formatter_bounds_checks = run_formatter_bounds_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('FORMATTER_BOUNDS=PASS checks=21')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: original titleformat bounded field and argument dispatch wiring.")

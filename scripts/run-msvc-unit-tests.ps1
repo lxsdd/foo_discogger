@@ -131,6 +131,12 @@ $Commands.Add('if errorlevel 1 exit /b 106')
 $FormatterOriginalTest = Join-Path $Repo 'tests/tree_formatter_original_test.py'
 $Commands.Add("python `"$FormatterOriginalTest`" --compiler cl")
 $Commands.Add('if errorlevel 1 exit /b 107')
+$FieldOriginalTest = Join-Path $Repo 'tests/formatter_field_original_test.py'
+$FunctionOriginalTest = Join-Path $Repo 'tests/formatter_function_original_test.py'
+$Commands.Add("python `"$FieldOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 108')
+$Commands.Add("python `"$FunctionOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 109')
 $Commands.Add('exit /b 0')
 [IO.File]::WriteAllLines($Batch, $Commands, [Text.Encoding]::ASCII)
 Write-Host "Compiling portable Discogger unit tests with MSVC for $Architecture."

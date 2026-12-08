@@ -288,6 +288,61 @@ std::size_t run_persistent_store_qa() {
     return checks;
 }
 
+std::size_t run_formatter_bounds_qa() {
+    std::size_t checks=0;
+    const auto check=[&](bool ok) {
+        if (!ok) throw std::runtime_error("Native titleformat boundary regression failed");
+        ++checks;
+    };
+    Release_ptr release=std::make_shared<Release>("410099");
+    titleformat_hook_impl_multiformat hook(&release);
+    hook.set_custom("CUSTOM",string_encoded_array(pfc::string8("value")));
+    pfc::string8 value;
+    titleformat_text_out_impl_string out(value);
+    bool found=false;
+    const char raw_id[]={'R','E','L','E','A','S','E','_','I','D'};
+    check(hook.process_field(&out,raw_id,sizeof(raw_id),found) && found && value.equals("410099"));
+    value.reset(); found=false;
+    check(hook.process_field(&out,"CUSTOM",6,found) && found && value.equals("value"));
+    value.reset(); found=false;
+    check(hook.process_field(&out,"<<CUSTOM>>",10,found) && found && value.get_length()!=0);
+    const auto reject=[&](const char* name,size_t length) {
+        value.reset(); found=true;
+        check(!hook.process_field(&out,name,length,found) && !found && !value.get_length());
+    };
+    for (const std::string name:{"","<","<>","<<>>","<RELEASE_ID","RELEASE_ID>","RELEASE_","RELEASE","R"})
+        reject(name.data(),name.size());
+    reject(nullptr,0);
+    const std::string embedded("CUSTOM\0TAIL",11);
+    reject(embedded.data(),embedded.size());
+    release.reset();
+    reject(raw_id,sizeof(raw_id));
+    class arguments : public titleformat_hook_function_params {
+    public:
+        std::vector<std::string> values;
+        t_size get_param_count() override { return values.size(); }
+        void get_param(t_size i,const char*& s,t_size& n) override {
+            const auto& item=values.at(i); s=item.data(); n=item.size();
+        }
+    } args;
+    for (const std::string name:{"join","joinnames","split"}) {
+        value.reset(); found=true; bool failed=false;
+        try { hook.process_function(&out,name.data(),name.size(),&args,found); }
+        catch (const foo_discogs_exception& ex) {
+            failed=std::string(ex.what()).find("invalid number of arguments")!=std::string::npos;
+        }
+        check(failed && !found && !value.get_length());
+    }
+    args.values={"scalar"};
+    for (const std::string name:{"first","last"}) {
+        value.reset(); found=false;
+        check(hook.process_function(&out,name.data(),name.size(),&args,found) && found && value.equals("scalar"));
+    }
+    value.reset(); found=true; args.values.clear();
+    check(!hook.process_function(&out,"unknown",7,&args,found) && !found && !value.get_length());
+    return checks;
+}
+
 void run_populated_search_gui_qa() {
     const char* actions = std::getenv("GITHUB_ACTIONS");
     const char* runner = std::getenv("RUNNER_TEMP");
@@ -312,9 +367,12 @@ void run_populated_search_gui_qa() {
     std::size_t gzip_checks = 0;
     std::size_t stream_checks = 0;
     std::size_t store_checks = 0;
+    std::size_t formatter_bounds_checks = 0;
     try {
         store_checks = run_persistent_store_qa();
         if (store_checks != 11) throw std::runtime_error("Missing original persistent store checks");
+        formatter_bounds_checks = run_formatter_bounds_qa();
+        if (formatter_bounds_checks != 21) throw std::runtime_error("Missing original titleformat boundary checks");
         stream_checks = discogger_http_qa::run<MemoryBlock>(folder / "native-http-stream");
         if (stream_checks != 22) throw std::runtime_error("Missing original PFC HTTP stream/publication checks");
         gzip_checks = run_gzip_response_fixture(myUncompress);
@@ -349,6 +407,7 @@ void run_populated_search_gui_qa() {
     out << "AUTOFILL_IDENTITY=PASS cases=12\\n";
     out << "TREE_COORDINATE=PASS cases=10\\n";
     out << "PERSISTENT_STORE=PASS checks=" << store_checks << " writes=1000\\n";
+    out << "FORMATTER_BOUNDS=PASS checks=" << formatter_bounds_checks << "\\n";
     out << "TREE_FORMATTER_IDENTITY=PASS\\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");
