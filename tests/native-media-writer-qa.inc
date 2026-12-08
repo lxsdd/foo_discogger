@@ -608,6 +608,7 @@ void run_populated_search_gui_qa() {
     // timing out on a missing success marker.
     std::pair<size_t, size_t> counts;
     std::size_t cache_checks = 0;
+    std::size_t eviction_checks = 0;
     std::size_t gzip_checks = 0;
     std::size_t stream_checks = 0;
     std::size_t store_checks = 0;
@@ -636,6 +637,8 @@ void run_populated_search_gui_qa() {
         DiscogsInterface isolated;
         cache_checks = isolated.runner_test_cache_lookup();
         if (cache_checks != 11) throw std::runtime_error("Missing original cache lookup checks");
+        eviction_checks = isolated.runner_test_cache_eviction();
+        if (eviction_checks != 16) throw std::runtime_error("Missing original cache eviction checks");
         counts = g_discogs->find_release_dialog->runner_qa_populated_search_rows();
     } catch (const std::exception& e) {
         const auto diagnostic = folder / "qa-populated-gui-error.txt";
@@ -657,6 +660,7 @@ void run_populated_search_gui_qa() {
     if (!out) throw std::runtime_error("Could not write synthetic GUI evidence.");
     out << "ARTISTS=1\\nRELEASES=5\\nTRACK_SELECTION_RECOVERY=PASS\\n";
     out << "MEMORY_CACHE_LOOKUP=PASS checks=" << cache_checks << " reads=3000\\n";
+    out << "MEMORY_CACHE_EVICTION=PASS checks=" << eviction_checks << "\n";
     out << "ORIGINAL_GZIP_RESPONSE=PASS checks=" << gzip_checks << "\\n";
     out << "HTTP_STREAM=PASS checks=" << stream_checks << "\\n";
     out << "MATCHING_TOPOLOGY=PASS cases=4\\n";

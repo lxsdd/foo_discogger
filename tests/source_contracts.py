@@ -4222,6 +4222,8 @@ for name,lookup in [('get_release_from_cache','try_get'),('get_master_release_fr
     assert '->'+lookup+'(' in block and '->exists(' not in block and '->get(' not in block
 assert 'MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000' in (root/'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
 assert 'isolated.runner_test_cache_lookup()' in (root/'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+assert 'isolated.runner_test_cache_eviction()' in (root/'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+assert 'MEMORY_CACHE_EVICTION=PASS checks=16' in (root/'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
 print('PASS: atomic original object-cache lookup/copy and actual native API/reset stress are wired.')
 
 # Supplemental wiring fence; behavior is exercised by portable and real native fixtures.

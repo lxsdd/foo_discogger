@@ -6,6 +6,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 // Bounded LRU for metadata objects. The returned value is a copy: callers
@@ -112,6 +113,23 @@ public:
             }
         }
         return {simple, exact};
+    }
+
+    // Remove every role alias of the known packed item IDs in one locked pass.
+    size_t remove_discogs_ids(const std::unordered_set<unsigned long>& ids) {
+        if (ids.empty()) return 0;
+        std::lock_guard<std::mutex> lock(modify_mutex);
+        size_t removed = 0;
+        for (auto it = _cache_items_list.begin(); it != _cache_items_list.end();) {
+            if (ids.find(decode_mr(it->first).second) == ids.end()) {
+                ++it;
+                continue;
+            }
+            _cache_items_map.erase(it->first);
+            it = _cache_items_list.erase(it);
+            ++removed;
+        }
+        return removed;
     }
 
     size_t size() {

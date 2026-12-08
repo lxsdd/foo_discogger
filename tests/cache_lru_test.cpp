@@ -150,6 +150,23 @@ int main() {
     atomic_roles.set_max_size(0);
     assert(!atomic_roles.try_get_comp(12001, role) && role == 99);
 
+    lru_cache<size_t, int> invalidation(8);
+    invalidation.put(encode_mr(0,12001), 0);
+    invalidation.put(encode_mr(4,12001), 4);
+    invalidation.put(encode_mr(7,12001), 7);
+    invalidation.put(encode_mr(0,12002), 2);
+    invalidation.put(encode_mr(3,12003), 3);
+    assert(invalidation.remove_discogs_ids({}) == 0);
+    assert(invalidation.remove_discogs_ids({12001,12003}) == 4);
+    assert(invalidation.size() == 1 && invalidation.get(12002) == 2);
+    assert(!invalidation.try_get_comp(12001, role));
+    assert(invalidation.remove_discogs_ids({12001,12003}) == 0);
+    invalidation.put(encode_mr(5,12004), 5);
+    invalidation.put(encode_mr(6,12005), 6);
+    assert(invalidation.remove_discogs_ids({12004}) == 1);
+    invalidation.set_max_size(1);
+    assert(invalidation.exists(encode_mr(6,12005)) && !invalidation.exists(12002));
+
     lru_cache<pfc::string8, bool> strings(2);
     strings.put(pfc::string8("abc"), true);
     bool found = false;
