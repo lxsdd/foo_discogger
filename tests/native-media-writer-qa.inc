@@ -614,6 +614,36 @@ std::size_t run_branch_state_qa() {
     (void)value.get_cvalue();
     value.replace_exp(make({"[","x"}),replacement);
     check(value.get_cvalue().equals(encoded({re,"zyz"}).c_str()));
+
+    // Binary: a failed inner division must not leave the outer encoding stale.
+    const auto dividends=encoded({"8","6"}), divisors=encoded({"2","0"});
+    value=make({dividends.c_str(),"12"});
+    const pfc::string8 nested_before=value.get_cvalue();
+    caught=false;
+    try { value.multi_div(make({divisors.c_str(),"3"})); }
+    catch(const string_encoding_exception&) { caught=true; }
+    check(caught && nested_before.equals(encoded({dividends,"12"}).c_str()));
+    check(value.get_depth()==2 && value.get_cvalue().equals(encoded({encoded({"4","6"}),"12"}).c_str()));
+
+    // Unary: collapse a deeper subtree before a later shallow sum fails.
+    const auto numbers=encoded({encoded({"2","3"})}), bad_numbers=encoded({"bad"});
+    value=make({numbers.c_str(),bad_numbers.c_str()});
+    const pfc::string8 sum_before=value.get_cvalue();
+    caught=false;
+    try { value.sum(); } catch(const string_encoding_exception&) { caught=true; }
+    check(caught && sum_before.equals(encoded({numbers,bad_numbers}).c_str()));
+    check(value.get_depth()==2 && value.get_cvalue().equals(encoded({encoded({"5"}),bad_numbers}).c_str()));
+
+    // Ternary: the first scalar replacement succeeds before a later array
+    // parameter is rejected at a nested scalar.
+    const auto nested_find=encoded({"a",encoded({"x"})});
+    value=make({nested.c_str(),"tail"});
+    const pfc::string8 replace_before=value.get_cvalue();
+    caught=false;
+    try { value.replace(make({nested_find.c_str(),"t"}),replacement); }
+    catch(const string_encoding_exception&) { caught=true; }
+    check(caught && replace_before.equals(encoded({nested,"tail"}).c_str()));
+    check(value.get_depth()==2 && value.get_cvalue().equals(encoded({encoded({"zbc","xyz"}),"tail"}).c_str()));
     return checks;
 }
 
@@ -659,7 +689,7 @@ void run_populated_search_gui_qa() {
         join_delimiter_checks = run_join_delimiter_qa();
         if (join_delimiter_checks != 15) throw std::runtime_error("Missing original join delimiter checks");
         branch_state_checks = run_branch_state_qa();
-        if (branch_state_checks != 20) throw std::runtime_error("Missing original branch state checks");
+        if (branch_state_checks != 26) throw std::runtime_error("Missing original branch state checks");
         stream_checks = discogger_http_qa::run<MemoryBlock>(folder / "native-http-stream");
         if (stream_checks != 22) throw std::runtime_error("Missing original PFC HTTP stream/publication checks");
         gzip_checks = run_gzip_response_fixture(myUncompress);

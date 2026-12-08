@@ -85,6 +85,7 @@ struct string_encoded_array {
     void array_param_too_deep(size_t){throw string_encoding_exception();}
     void array_param_too_shallow(size_t,size_t,size_t){throw string_encoding_exception();}
     void array_param_wrong_width(size_t,size_t,size_t,size_t){throw string_encoding_exception();}
+    void recover_branch_state();
     bool branch_execute(bool(string_encoded_array::*)(),size_t depth=0);
     bool branch_execute(bool(string_encoded_array::*)(const string_encoded_array&),const string_encoded_array&,size_t depth=0,size_t other_depth=0);
     bool branch_execute(bool(string_encoded_array::*)(const string_encoded_array&,const string_encoded_array&),const string_encoded_array&,const string_encoded_array&,size_t depth=0,size_t other_depth=0);
