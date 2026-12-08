@@ -4222,6 +4222,8 @@ for name,lookup in [('get_release_from_cache','try_get'),('get_master_release_fr
     assert '->'+lookup+'(' in block and '->exists(' not in block and '->get(' not in block
 assert 'MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000' in (root/'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
 assert 'isolated.runner_test_cache_lookup()' in (root/'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+assert 'isolated.runner_test_cache_eviction()' in (root/'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
+assert 'MEMORY_CACHE_EVICTION=PASS checks=16' in (root/'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
 print('PASS: atomic original object-cache lookup/copy and actual native API/reset stress are wired.')
 
 # Supplemental wiring fence; behavior is exercised by portable and real native fixtures.
@@ -4536,13 +4538,15 @@ assert branch_methods.count('dirty |= sub_array[i].dirty || changed;') == 3
 assert branch_methods.count('dirty |= _dirty;') == 2
 assert 'dirty |= changed;' in branch_methods
 assert 'sub_array[i].dirty = changed;' not in branch_methods
+assert branch_methods.count('recover_branch_state();') == 3
+assert 'void string_encoded_array::recover_branch_state()' in branch_methods
 extend_method=branch_source.split('bool string_encoded_array::_extend(',1)[1].split('bool string_encoded_array::_append(',1)[0]
 assert 'if (!new_count) return false;' in extend_method
 assert 'return true;' in extend_method
 assert 'python3 tests/branch_state_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
 assert "'tests/branch_state_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 assert 'branch_state_checks = run_branch_state_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
-assert "$evidence.Contains('BRANCH_STATE=PASS checks=20')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+assert "$evidence.Contains('BRANCH_STATE=PASS checks=26')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: original recursive array state and native evidence wired.")
 
 # R13 insertion subset: authoritative plan, retry on exact prefix only.

@@ -1543,80 +1543,47 @@ bool DiscogsInterface::get_thumbnail_from_cache(Release_ptr release, bool isArti
 	}
 }
 
+std::size_t DiscogsInterface::evict_artist_memory_cache(const pfc::string8& artist_id,
+        const pfc::string8& release_id, const Artist_ptr& artist) {
+    std::unordered_set<unsigned long> releases, masters;
+    const auto remember = [](auto& ids, const pfc::string8& raw) {
+        unsigned long id = 0;
+        // Never evict another identity through truncation of the 26-bit item field.
+        if (discogger_search::parse_positive_discogs_id(raw.c_str(), id) &&
+                decode_mr(encode_mr(0, id)).second == id)
+            ids.insert(id);
+    };
+    if (release_id.get_length()) {
+        remember(releases, release_id);
+        if (releases.empty()) return 0;
+    } else if (artist) {
+        for (const auto& master : artist->master_releases) {
+            if (!master) continue;
+            remember(masters, master->id);
+            remember(releases, master->main_release_id);
+            if (master->main_release) remember(releases, master->main_release->id);
+            for (const auto& version : master->sub_releases)
+                if (version) remember(releases, version->id);
+        }
+        for (const auto& release : artist->releases)
+            if (release) remember(releases, release->id);
+    }
+    const auto removed_releases = cache_releases->remove_discogs_ids(releases);
+    const auto removed_masters = cache_master_releases->remove_discogs_ids(masters);
+    if (artist && artist_id.get_length()) cache_artists->remove(artist_id);
+    return removed_releases + removed_masters;
+}
+
 bool DiscogsInterface::delete_artist_cache(const pfc::string8& artist_id, const pfc::string8& release_id) {
 
-	bool bonlyRelease = release_id.get_length();
-	bool bmissingArtist = !artist_id.get_length();
-	bool bmissingRelease = !release_id.get_length();
-
-	Artist_ptr artist = get_artist_from_cache(artist_id);
-
-	bool delres = true;
-
-	//cache memory
-
-	if (!bmissingArtist && artist.get()) {
-
-		size_t lkey = encode_mr(0, release_id);
-		delres = cache_releases->remove(lkey);
-		delres = cache_artists->remove(artist_id);
-
-		if (bonlyRelease) {
-			size_t lkey = encode_mr(artist->search_role_list_pos, release_id);
-			delres &= cache_releases->remove(lkey);
-		}
-		else {
-			for (size_t walk = 0; walk < artist->master_releases.get_count(); walk++) {
-				unsigned long lkey = encode_mr(atoi(artist_id), atoi(artist->master_releases[walk]->id));
-
-				delres &= cache_master_releases->remove(lkey);
-
-				//todo: clean-up encode_mr with 0, artist_id and search_artist_rol pos
-				lkey = encode_mr(0, atoi(artist->master_releases[walk]->id));
-				delres &= cache_master_releases->remove(lkey);
-				lkey = encode_mr(artist->search_role_list_pos, atoi(artist->master_releases[walk]->id));
-				delres &= cache_master_releases->remove(lkey);
-
-				//remove main releases
-				lkey = encode_mr(artist->search_role_list_pos, artist->master_releases[walk]->main_release->id);
-				delres &= cache_releases->remove(lkey);
-
-				//todo: clean-up encode_mr with 0, artist_id and search_artist_rol pos
-				lkey = encode_mr(0, atoi(artist->master_releases[walk]->main_release->id));
-				delres &= cache_releases->remove(lkey);
-				lkey = encode_mr(atoi(artist->id), atoi(artist->master_releases[walk]->main_release->id));
-				delres &= cache_releases->remove(lkey);
-
-
-			}
-			for (size_t walk = 0; walk < artist->releases.get_count(); walk++) {
-				size_t lkey = encode_mr(artist->search_role_list_pos, artist->releases[walk]->id);
-				delres &= cache_releases->remove(lkey);
-
-				//todo: clean-up encode_mr with 0, artist_id and search_artist_rol pos
-				lkey = encode_mr(0, atoi(artist->releases[walk]->id));
-				delres &= cache_releases->remove(lkey);
-				lkey = encode_mr(atoi(artist->id), atoi(artist->releases[walk]->id));
-				delres &= cache_releases->remove(lkey);
-			}
-		}
-	}
-	else {
-		if (!bmissingRelease) {
-			size_t lkey = encode_mr(0, release_id);
-			delres = cache_releases->remove(lkey);
-			//todo: clean-up encode_mr with 0, artist_id and search_artist_rol pos
-			if (artist) {
-				lkey = encode_mr(artist->search_role_list_pos, release_id);
-				delres &= cache_releases->remove(lkey);
-				lkey = encode_mr(atoi(artist->id), release_id);
-				delres &= cache_releases->remove(lkey);
-			}
-			// exit
-
-			return delres;
-		}
-	}
+    const bool bonlyRelease = release_id.get_length() != 0;
+    if ((artist_id.get_length() && !discogger_search::valid_release_id(artist_id.c_str())) ||
+            (bonlyRelease && !discogger_search::valid_release_id(release_id.c_str())))
+        return false;
+    Artist_ptr artist = get_artist_from_cache(artist_id);
+    const auto removed = evict_artist_memory_cache(artist_id, release_id, artist);
+    if (!artist && bonlyRelease) return removed != 0;
+    bool delres = true;
 
 	if (artist.get()) {
 
@@ -1665,6 +1632,7 @@ bool DiscogsInterface::delete_artist_cache(const pfc::string8& artist_id, const 
 			//remove all artwork from its releases
 			for (size_t walk = 0; walk < artist->releases.get_count(); walk++) {
 
+				if (!artist->releases[walk]) continue;
 				parent_path = ol::get_offline_path("", ol::GetFrom::Thumbs, artist->releases[walk]->id, true);
 				os_path = std::filesystem::u8path(parent_path.c_str());
 				if (!fs::exists(os_path)) {
@@ -1743,6 +1711,61 @@ std::size_t DiscogsInterface::runner_test_cache_lookup() {
     done = true;
     invalidator.join();
     check(!failed && resets > 0 && release->id.equals("820001") && master->id.equals("820001") && artist->id.equals("820001"));
+    return checks;
+}
+
+std::size_t DiscogsInterface::runner_test_cache_eviction() {
+    std::size_t checks = 0;
+    const auto check = [&](bool ok) {
+        if (!ok) throw std::runtime_error("Original memory cache eviction regression failed");
+        ++checks;
+    };
+    reset_artist_cache(); reset_release_cache(); reset_master_release_cache();
+    set_cache_size(32);
+    const auto ar = std::make_shared<Artist>("830001");
+    const auto mr = std::make_shared<MasterRelease>("830002");
+    mr->main_release_id = "830003";
+    const auto child = std::make_shared<Release>("830004");
+    const auto standalone = std::make_shared<Release>("830005");
+    mr->sub_releases.append_single(child);
+    mr->sub_releases.append_single(child);
+    mr->sub_releases.append_single(Release_ptr{});
+    ar->master_releases.append_single(mr);
+    ar->master_releases.append_single(MasterRelease_ptr{});
+    ar->releases.append_single(standalone);
+    ar->releases.append_single(Release_ptr{});
+    const auto seed = [&] {
+        cache_artists->put(ar->id, ar);
+        for (const int role : {0, 4, 7}) {
+            cache_master_releases->put(encode_mr(role, 830002), mr);
+            for (const unsigned long id : {830003UL, 830004UL, 830005UL, 830006UL})
+                cache_releases->put(encode_mr(role, id), std::make_shared<Release>(std::to_string(id).c_str()));
+        }
+        cache_releases->put(encode_mr(0, 830002), std::make_shared<Release>("830002"));
+        cache_master_releases->put(encode_mr(0, 830004), std::make_shared<MasterRelease>("830004"));
+    };
+    seed();
+    check(evict_artist_memory_cache(ar->id, "830004", ar) == 3);
+    check(!get_release_from_cache_comp(encode_mr(0, 830004)));
+    check(get_release_from_cache_comp(encode_mr(0, 830003)) != nullptr);
+    check(get_master_release_from_cache_comp(encode_mr(0, 830004)) != nullptr);
+    check(!get_artist_from_cache(ar->id));
+    seed();
+    check(evict_artist_memory_cache(ar->id, "830004x", ar) == 0);
+    check(get_artist_from_cache(ar->id) == ar && get_release_from_cache_comp(encode_mr(0, 830004)) != nullptr);
+    check(evict_artist_memory_cache(ar->id, "67938868", ar) == 0);
+    check(get_release_from_cache_comp(encode_mr(0, 830004)) != nullptr);
+    check(evict_artist_memory_cache(ar->id, "", ar) == 12);
+    check(!get_master_release_from_cache_comp(encode_mr(0, 830002)));
+    check(!get_release_from_cache_comp(encode_mr(0, 830003)) &&
+          !get_release_from_cache_comp(encode_mr(0, 830004)) &&
+          !get_release_from_cache_comp(encode_mr(0, 830005)));
+    check(get_release_from_cache_comp(encode_mr(0, 830006)) != nullptr &&
+          get_release_from_cache_comp(encode_mr(0, 830002)) != nullptr &&
+          get_master_release_from_cache_comp(encode_mr(0, 830004)) != nullptr);
+    check(evict_artist_memory_cache(ar->id, "", ar) == 0);
+    check(evict_artist_memory_cache("", "830006", Artist_ptr{}) == 3);
+    check(!get_release_from_cache_comp(encode_mr(0, 830006)) && child->id.equals("830004"));
     return checks;
 }
 #endif

@@ -80,6 +80,9 @@ private:
 		cache_artists->put(artist->id, artist);
 	}
 
+	std::size_t evict_artist_memory_cache(const pfc::string8& artist_id,
+        const pfc::string8& release_id, const Artist_ptr& artist);
+
 	inline void assert_release_id_not_deleted(const pfc::string8 &release_id) {
 		if (cache_deleted_releases->exists(release_id)) {
 			http_404_exception ex;
@@ -95,6 +98,7 @@ private:
 public:
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
     std::size_t runner_test_cache_lookup();
+    std::size_t runner_test_cache_eviction();
 #endif
 
 	Fetcher *fetcher;

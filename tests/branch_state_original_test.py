@@ -16,6 +16,7 @@ branch=s[start:s.index('void string_encoded_array::unique(',start)]
 start=s.index('bool string_encoded_array::_extend(')
 extend=s[start:s.index('bool string_encoded_array::_contains(',start)]
 fixture=r'''
+#include <algorithm>
 #include <cassert>
 #include <iostream>
 #include <string>
@@ -36,6 +37,7 @@ struct string_encoded_array {
     void array_param_too_shallow(size_t,size_t,size_t){throw std::runtime_error("shallow");}
     void array_param_wrong_width(size_t,size_t,size_t,size_t){throw std::runtime_error("width");}
     void array_param_too_deep(size_t){throw std::runtime_error("deep");}
+    void recover_branch_state();
     bool branch_execute(bool(string_encoded_array::*)(),size_t depth=0);
     bool branch_execute(bool(string_encoded_array::*)(const string_encoded_array&),const string_encoded_array&,size_t depth=0,size_t other_depth=0);
     bool branch_execute(bool(string_encoded_array::*)(const string_encoded_array&,const string_encoded_array&),const string_encoded_array&,const string_encoded_array&,size_t depth=0,size_t other_depth=0);
@@ -44,6 +46,9 @@ struct string_encoded_array {
     bool noop1(const string_encoded_array&){return false;}
     bool noop2(const string_encoded_array&,const string_encoded_array&){return false;}
     bool mutate(){if(value.s=="fail")throw std::runtime_error("injected child failure");value.s+="!";return true;}
+    bool mutate1(const string_encoded_array&){return mutate();}
+    bool mutate2(const string_encoded_array&,const string_encoded_array&){return mutate();}
+    bool collapse(){if(value.s=="[fail]")throw std::runtime_error("injected collapse failure");sub_array.clear();m_depth=0;value.s="ok";return true;}
     const std::string& serialize(){if(dirty){if(has_array()){std::string t="[";for(size_t i=0;i<sub_array.size();++i){if(i)t+=",";t+=sub_array[i].serialize();}value.s=t+"]";}dirty=false;}return value.s;}
 };
 BRANCH
@@ -84,6 +89,29 @@ int main(int argc,char** argv){try{
     check(failed&&x.sub_array[0].dirty);
     check(!x.branch_execute(&A::noop1,array({scalar("absent")}),1,1));
     check(x.serialize()=="[[a,b]]");
+    // Each overload must propagate a failed nested child's earlier mutation.
+    for(int arity=0;arity<3;++arity){
+        x=array({array({scalar("a"),scalar("fail")}),scalar("untouched")},2);
+        failed=false;
+        try {
+            if(arity==0)x.branch_execute(&A::mutate);
+            else if(arity==1)x.branch_execute(&A::mutate1,scalar("x"));
+            else x.branch_execute(&A::mutate2,scalar("x"),scalar("y"));
+        }catch(const std::runtime_error&){failed=true;}
+        check(failed&&x.dirty&&x.m_depth==2);
+        check(x.serialize()=="[[a!,fail],untouched]");
+        x=array({array({scalar("fail"),scalar("a")}),scalar("untouched")},2);
+        failed=false;
+        try {
+            if(arity==0)x.branch_execute(&A::mutate);
+            else if(arity==1)x.branch_execute(&A::mutate1,scalar("x"));
+            else x.branch_execute(&A::mutate2,scalar("x"),scalar("y"));
+        }catch(const std::runtime_error&){failed=true;}
+        check(failed&&!x.dirty&&x.m_depth==2&&x.serialize()=="[[fail,a],untouched]");
+    }
+    x=array({array({array({scalar("a")})},2),array({scalar("fail")})},3);
+    failed=false;try{x.branch_execute(&A::collapse,1);}catch(const std::runtime_error&){failed=true;}
+    check(failed&&x.dirty&&x.m_depth==2&&x.serialize()=="[[ok],[fail]]");
     std::cout<<"BRANCH_STATE_ORIGINAL_PASS checks="<<checks<<'\n';return 0;
 }catch(const std::exception& e){std::cerr<<"BRANCH_CASE_FAILED "<<e.what()<<'\n';return 1;}}
 '''.replace('BRANCH\nEXTEND',branch+extend)
