@@ -30,6 +30,7 @@ private:
 	bool dirty = false;
 	size_t m_depth = ~0;
 
+	void append_item_checked(const string_encoded_array&, bool infer_empty);
 	void recover_branch_state();
 	bool branch_execute(bool(string_encoded_array::*)(), size_t depth = 0);
 	bool branch_execute(bool(string_encoded_array::*)(const string_encoded_array&), const string_encoded_array &other1, size_t depth = 0, size_t other_depth = 0);

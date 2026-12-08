@@ -4519,7 +4519,7 @@ assert 'dirty = false;' in encoded_setters
 assert 'python3 tests/encoded_array_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
 assert "'tests/encoded_array_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 assert 'encoded_array_checks = run_encoded_array_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
-assert "$evidence.Contains('ENCODED_ARRAY=PASS checks=53')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+assert "$evidence.Contains('ENCODED_ARRAY=PASS checks=67')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: original encoded array replacement and native evidence wired.")
 
 # R20: original delimiter regression and native evidence are additive.

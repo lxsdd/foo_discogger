@@ -117,41 +117,41 @@ void string_encoded_array::set_value(const pfc::array_t<pfc::string8> &arr) {
     dirty = true;
 }
 
+void string_encoded_array::append_item_checked(const string_encoded_array& v, bool infer_empty) {
+    if (v.m_depth >= encoded_array_depth_limit) {
+        string_encoding_exception ex;
+        ex << "Invalid append item depth.";
+        throw ex;
+    }
+    const size_t required = v.m_depth + 1;
+    const bool scalar = m_depth == 0;
+    const bool infer = m_depth == ~size_t(0) || (infer_empty && m_depth == 1 && !get_width());
+    const size_t target = scalar ? 1 : (infer ? required : m_depth);
+    if (target != required) {
+        string_encoding_exception ex;
+        ex << "Append array item of depth " << v.m_depth << ", required " << target - 1;
+        throw ex;
+    }
+    if (scalar) {
+        pfc::array_t<string_encoded_array> staged;
+        staged.append_single(string_encoded_array(value));
+        staged.append_single(v);
+        sub_array.move_from(staged);
+    } else {
+        sub_array.append_single(v);
+    }
+    m_depth = target;
+    dirty = true;
+}
+
 void string_encoded_array::append_item(const string_encoded_array &v) {
-	if (m_depth == 0) {
-		m_depth = 1;
-		sub_array.append_single(value);
-	}
-	if (m_depth == ~0) {
-		m_depth = v.m_depth + 1;
-	}
-	else if (v.get_depth() + 1 != m_depth) {
-		string_encoding_exception ex;
-		ex << "Append array item of depth " << v.m_depth << ", required " << m_depth - 1;
-		throw ex;
-	}
-	sub_array.append_single(v);
-	dirty = true;
+    // The reference may identify a child of this array or the array itself.
+    const string_encoded_array stable(v);
+    append_item_checked(stable, false);
 }
 
 void string_encoded_array::append_item_val(const string_encoded_array v) {
-	if (m_depth == 0) {
-		m_depth = 1;
-		sub_array.append_single(value);
-	}
-	if (m_depth == 1 && !get_width()) {
-		m_depth = v.m_depth + 1;
-	}
-	if (m_depth == ~0) {
-		m_depth = v.m_depth + 1;
-	}
-	else if (v.m_depth + 1 != m_depth) {
-		string_encoding_exception ex;
-		ex << "Append array item of depth " << v.m_depth << ", required " << m_depth - 1;
-		throw ex;
-	}
-	sub_array.append_single(v);
-	dirty = true;
+    append_item_checked(v, true);
 }
 
 void string_encoded_array::set_item(size_t i, string_encoded_array &v) {
