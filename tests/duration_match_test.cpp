@@ -36,8 +36,53 @@ void per_track_duration_cases() {
     assert(rounded_duration(0.5, length) && track_duration_admissible(length, 1));
 }
 
+// Shared synthetic FB-SHARED-06B parser cases; no production dependency.
+void numbering_parser_cases() {
+    using namespace discogger_number_matching;
+    struct number_case { const char* text; bool valid; int position; int total; };
+    const number_case cases[] = {
+        {"1", true, 1, 0}, // NUM-01
+        {"2", true, 2, 0}, // NUM-02
+        {"02", true, 2, 0}, // NUM-03
+        {"2/12", true, 2, 12}, // NUM-04
+        {" 2 ", true, 2, 0}, // NUM-05
+        {"\t02 / 012\r\n", true, 2, 12}, // NUM-06
+        {"256", true, 256, 0}, // NUM-07
+        {"257", true, 257, 0}, // NUM-08
+        {"2147483647", true, 2147483647, 0}, // NUM-09
+        {"1/2147483647", true, 1, 2147483647}, // NUM-10
+        {"2/1", false, 0, 0}, // NUM-11
+        {"2junk", false, 0, 0}, // NUM-12
+        {"0", false, 0, 0}, // NUM-13
+        {"-1", false, 0, 0}, // NUM-14
+        {"+2", false, 0, 0}, // NUM-15
+        {"2147483648", false, 0, 0}, // NUM-16
+        {"1/2147483648", false, 0, 0}, // NUM-17
+        {"", false, 0, 0}, // NUM-18
+        {" ", false, 0, 0}, // NUM-19
+        {"2/", false, 0, 0}, // NUM-20
+        {"2/0", false, 0, 0}, // NUM-21
+        {"2/12/14", false, 0, 0}, // NUM-22
+        {"2.0", false, 0, 0}, // NUM-23
+        {"\xEF\xBC\x92", false, 0, 0}, // NUM-24
+        {"1/ 2", true, 1, 2}, // NUM-25
+        {"0002", true, 2, 0}, // NUM-26
+    };
+    for (const auto& test : cases) {
+        int position = -17, total = -23;
+        assert(parse_number(test.text, position, &total) == test.valid);
+        assert(position == (test.valid ? test.position : -17));
+        assert(total == (test.valid ? test.total : -23));
+        int standalone = -31;
+        const bool scalar = test.valid && test.total == 0;
+        assert(parse_total(test.text, standalone) == scalar);
+        assert(standalone == (scalar ? test.position : -31));
+    }
+}
+
 int main() {
     per_track_duration_cases();
+    numbering_parser_cases();
     using discogger_number_matching::matches_position;
     assert(matches_position(0, 1, 2, 2, 1, 2));
     assert(matches_position(0, 2, 2, 3, 2, 3));
