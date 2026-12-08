@@ -18,16 +18,24 @@ if 'static constexpr size_t encoded_array_depth_limit = 64;' in s[:start]:
 setters = s[start:s.index('void string_encoded_array::append_item(', start)].strip()
 start = s.index('void string_encoded_array::encode()')
 encoder = s[start:s.index('bool string_encoded_array::limit_depth', start)].strip()
+start = s.index('bool string_encoded_array::branch_execute(')
+recursion = s[start:s.index('void string_encoded_array::unique()', start)].strip()
+def method(name):
+    start = s.index('bool string_encoded_array::' + name + '(')
+    return s[start:s.index('\n}\n', start)+2]
+comparisons = '\n'.join(method(name) for name in ('_multi_longer', '_multi_not', '_multi_if', '_any', '_replace_exp', '_search_exp'))
 fixture = r'''
 #include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <iostream>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
 using std::max;
+#define PFC_ASSERT(x) assert(x)
 constexpr char LIST_START=1, LIST_SEP=2, LIST_END=3;
 namespace pfc {
 struct string8 {
@@ -35,7 +43,13 @@ struct string8 {
     string8()=default;
     string8(const char* s):text(s){}
     const char* get_ptr() const{return text.c_str();}
+    const char* c_str() const{return text.c_str();}
+    std::string toString() const{return text;}
+    void set_string(const char* s){text=s;}
     size_t get_length() const{return text.size();}
+    // Match integer literals without competing with the implicit const char* conversion on MSVC x86.
+    char operator[](int i) const{return text.at(static_cast<size_t>(i));}
+    char operator[](size_t i) const{return text.at(i);}
     operator const char*() const{return get_ptr();}
     void reset(){text.clear();}
     void add_char(char c){text.push_back(c);}
@@ -67,10 +81,24 @@ struct string_encoded_array {
     size_t get_width() const{return sub_array.get_size();}
     size_t get_depth() const{return m_depth;}
     const pfc::string8& get_cvalue(){if(dirty)encode();return value;}
+    const string_encoded_array& get_citem(size_t i) const{return sub_array.at(i);}
+    void array_param_too_deep(size_t){throw string_encoding_exception();}
+    void array_param_too_shallow(size_t,size_t,size_t){throw string_encoding_exception();}
+    void array_param_wrong_width(size_t,size_t,size_t,size_t){throw string_encoding_exception();}
+    bool branch_execute(bool(string_encoded_array::*)(),size_t depth=0);
+    bool branch_execute(bool(string_encoded_array::*)(const string_encoded_array&),const string_encoded_array&,size_t depth=0,size_t other_depth=0);
+    bool branch_execute(bool(string_encoded_array::*)(const string_encoded_array&,const string_encoded_array&),const string_encoded_array&,const string_encoded_array&,size_t depth=0,size_t other_depth=0);
+    pfc::string8 print() const{return value;}
+    bool _replace_exp(const string_encoded_array&,const string_encoded_array&);
+    bool _search_exp(const string_encoded_array&);
+    bool _multi_longer(const string_encoded_array&);bool _multi_not();
+    bool _multi_if(const string_encoded_array&,const string_encoded_array&);bool _any();
     void set_value(char);void set_value(const char*);void set_value(const pfc::array_t<pfc::string8>&);void encode();
 };
 SETTERS
 ENCODER
+RECURSION
+COMPARISONS
 using A=string_encoded_array;
 std::string enc(const std::vector<std::string>& items){std::string s(1,LIST_START);for(size_t i=0;i<items.size();++i){if(i)s+=LIST_SEP;s+=items[i];}return s+LIST_END;}
 std::string nested(size_t depth){return std::string(depth,LIST_START)+"x"+std::string(depth,LIST_END);}
@@ -103,15 +131,62 @@ int main(int argc,char**){
     a.set_value(values);check(a.dirty);a.set_value(sample.c_str());check(!a.dirty&&a.get_width()==3&&a.get_cvalue().text==sample);
     values.clear();a.set_value(values);check(a.get_width()==0&&a.get_depth()==1&&a.get_cvalue().text==empty&&!a.dirty);
     a.set_value('r');a.dirty=true;a.encode();check(!a.dirty&&a.get_cvalue().text=="r");
+    for(const char* left:{"","a","ab"})for(const char* right:{"","a","ab"}){
+        A l{pfc::string8(left)},r{pfc::string8(right)};
+        l._multi_longer(r);
+        check(l.get_cvalue().text==(std::strlen(left)>std::strlen(right)?"1":""));
+    }
+    const A needle{pfc::string8("x")},yes{pfc::string8("yes")},no{pfc::string8("no")};
+    const auto nested_input=enc({"abc","0"});
+    for(bool reverse:{false,true}){
+        const auto mixed=reverse?enc({"zz",nested_input}):enc({nested_input,"zz"});
+        auto expected=[&](const std::string& inner,const std::string& scalar){return reverse?enc({scalar,inner}):enc({inner,scalar});};
+        a.set_value(mixed.c_str());check(a.branch_execute(&A::_multi_not));
+        check(a.get_depth()==2&&a.get_cvalue().text==expected(enc({"","1"}),""));
+        a.set_value(mixed.c_str());check(a.branch_execute(&A::_multi_longer,needle));
+        check(a.get_depth()==2&&a.get_cvalue().text==expected(enc({"1",""}),"1"));
+        a.set_value(mixed.c_str());check(a.branch_execute(&A::_multi_if,yes,no));
+        check(a.get_depth()==2&&a.get_cvalue().text==expected(enc({"yes","no"}),"yes"));
+        a.set_value(mixed.c_str());check(a.branch_execute(&A::_any,1));
+        check(a.get_depth()==1&&a.get_cvalue().text==expected("1","zz"));
+    }
+    a.set_value(enc({enc({""}),"zz"}).c_str());check(a.branch_execute(&A::_multi_not));
+    check(a.get_depth()==2&&a.get_cvalue().text==enc({enc({""}),""}));
+    a.set_value(enc({enc({""}),""}).c_str());check(!a.branch_execute(&A::_multi_not));
+    check(a.get_depth()==2&&!a.dirty);
+    const A invalid{pfc::string8("[")},pattern{pfc::string8("a")},replacement{pfc::string8("z")};
+    const auto regex_input=enc({enc({"abc","xyz"}),"a"});
+    A replace_error{pfc::string8("abc")},search_error{pfc::string8("abc")};
+    check(replace_error.branch_execute(&A::_replace_exp,invalid,replacement));
+    check(search_error.branch_execute(&A::_search_exp,invalid));
+    const auto re=replace_error.get_cvalue().text,se=search_error.get_cvalue().text;
+    check(!re.empty()&&re!="abc"&&!se.empty()&&se!="abc");
+    a.set_value(regex_input.c_str());check(a.branch_execute(&A::_replace_exp,invalid,replacement));
+    check(a.get_depth()==2&&a.get_cvalue().text==enc({enc({re,re}),re}));
+    a.set_value(regex_input.c_str());check(a.branch_execute(&A::_search_exp,invalid));
+    check(a.get_depth()==2&&a.get_cvalue().text==enc({enc({se,se}),se}));
+    a.set_value(regex_input.c_str());check(a.branch_execute(&A::_replace_exp,pattern,replacement));
+    check(a.get_cvalue().text==enc({enc({"zbc","xyz"}),"z"}));
+    a.set_value(regex_input.c_str());check(!a.branch_execute(&A::_replace_exp,pattern,pattern));
+    check(!a.dirty&&a.get_cvalue().text==regex_input);
+    a.set_value(regex_input.c_str());check(a.branch_execute(&A::_search_exp,pattern));
+    check(a.get_cvalue().text==enc({enc({"1",""}),"1"}));
+    a.set_value(enc({"abc","xyz"}).c_str());
+    const A patterns{pfc::string8(enc({"[","x"}).c_str())};
+    check(a.branch_execute(&A::_replace_exp,patterns,replacement));
+    check(a.get_cvalue().text==enc({re,"zyz"}));
     std::cout<<"ENCODED_ARRAY_ORIGINAL_PASS checks="<<checks<<'\n';
 }
-'''.replace('SETTERS', setters).replace('ENCODER', encoder)
+'''.replace('SETTERS', setters).replace('ENCODER', encoder).replace('RECURSION', recursion).replace('COMPARISONS', comparisons)
 with tempfile.TemporaryDirectory(prefix='discogger-encoded-array-') as tmp:
     cpp=Path(tmp)/'test.cpp'; exe=Path(tmp)/('test.exe' if a.compiler=='cl' else 'test')
     cpp.write_text(fixture, encoding='utf-8')
     if a.compiler=='cl':
         cmd=['cl','/nologo','/std:c++17','/EHsc','/W4','/WX',str(cpp),'/Fe:'+str(exe),'/Fo:'+str(Path(tmp)/'test.obj')]
     else:
-        cmd=[a.compiler,'-std=c++17','-Wall','-Wextra','-Werror','-pedantic','-g','-O1','-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer','-no-pie',str(cpp),'-o',str(exe)]
+        # GCC 15 regex automaton emits optimizer-dependent maybe-uninitialized
+        # diagnostics inside libstdc++ at O1. Keep Werror and both sanitizers;
+        # run this correctness (not performance) fixture unoptimized with GCC.
+        cmd=[a.compiler,'-std=c++17','-Wall','-Wextra','-Werror','-pedantic','-g','-O0' if a.compiler == 'g++' else '-O1','-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer','-no-pie',str(cpp),'-o',str(exe)]
     subprocess.run(cmd,cwd=tmp,check=True)
     subprocess.run([str(exe)]+(['probe'] if a.baseline else []),cwd=tmp,check=True)

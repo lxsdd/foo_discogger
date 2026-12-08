@@ -255,15 +255,16 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(), s
 	if (m_depth > depth) {
 		const size_t count = get_width();
 		bool _changed = false;
+		size_t result_depth = 1;
 		for (size_t i = 0; i < count; i++) {
 			bool changed = sub_array[i].branch_execute(func, depth);
 			// Retain earlier unencoded changes even if the current operation is a no-op.
 			dirty |= sub_array[i].dirty || changed;
-			if (changed) {
-				m_depth = sub_array[i].m_depth + 1;
-			}
+			// The array depth is the maximum over every child, not the last changed child.
+			result_depth = (std::max)(result_depth, sub_array[i].m_depth + 1);
 			_changed |= changed;
 		}
+		if (_changed) m_depth = result_depth;
 		dirty |= _changed;
 		return _changed;
 	}
@@ -297,6 +298,7 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 		}
 		const string_encoded_array *p1 = &other1;
 		bool _changed = false;
+		size_t result_depth = 1;
 		for (size_t i = 0; i < count; i++) {
 			if (array1 && other1.m_depth > other_depth) {
 				p1 = &other1.get_citem(i);
@@ -304,11 +306,11 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 			bool changed = sub_array[i].branch_execute(func, *p1, depth, other_depth);
 			// Retain earlier unencoded changes even if the current operation is a no-op.
 			dirty |= sub_array[i].dirty || changed;
-			if (changed) {
-				m_depth = sub_array[i].m_depth + 1;
-			}
+			// The array depth is the maximum over every child, not the last changed child.
+			result_depth = (std::max)(result_depth, sub_array[i].m_depth + 1);
 			_changed |= changed;
 		}
+		if (_changed) m_depth = result_depth;
 		dirty |= _changed;
 		return _changed;
 	}
@@ -340,7 +342,7 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 			array_param_too_shallow(2, other1.m_depth, other_depth);
 		}
 		if (other_depth > other2.m_depth) {
-			array_param_too_shallow(3, other1.m_depth, other_depth);
+			array_param_too_shallow(3, other2.m_depth, other_depth);
 		}
 		if (array1 && other1.m_depth > other_depth && other1.get_width() != count) {
 			array_param_wrong_width(2, other1.m_depth, other1.get_width(), count);
@@ -351,6 +353,7 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 		const string_encoded_array *p1 = &other1;
 		const string_encoded_array *p2 = &other2;
 		bool _changed = false;
+		size_t result_depth = 1;
 		for (size_t i = 0; i < count; i++) {
 			if (array1 && other1.m_depth > other_depth) {
 				p1 = &other1.get_citem(i);
@@ -361,11 +364,11 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 			bool changed = sub_array[i].branch_execute(func, *p1, *p2, depth);
 			// Retain earlier unencoded changes even if the current operation is a no-op.
 			dirty |= sub_array[i].dirty || changed;
-			if (changed) {
-				m_depth = sub_array[i].m_depth + 1;
-			}
+			// The array depth is the maximum over every child, not the last changed child.
+			result_depth = (std::max)(result_depth, sub_array[i].m_depth + 1);
 			_changed |= changed;
 		}
+		if (_changed) m_depth = result_depth;
 		dirty |= _changed;
 		return _changed;
 	}
@@ -555,67 +558,51 @@ bool string_encoded_array::_replace(const string_encoded_array &find, const stri
 }
 
 bool string_encoded_array::_replace_exp(const string_encoded_array& find, const string_encoded_array& with) {
-	PFC_ASSERT(m_depth == 0);
-	if (find.m_depth != m_depth) {
-		array_param_too_deep(2);
-	}
-	else if (with.m_depth != m_depth) {
-		array_param_too_deep(3);
-	}
+    PFC_ASSERT(m_depth == 0);
+    if (find.m_depth != m_depth) {
+        array_param_too_deep(2);
+    }
+    else if (with.m_depth != m_depth) {
+        array_param_too_deep(3);
+    }
 
-	std::regex regex_v;
-	try {
-		std::string str = find.print().c_str();
-		regex_v = std::regex(str);
-	}
-	catch (std::regex_error e) {
-		value.set_string(e.what());
-		return false;
-	}
-
-	std::string strval(value.toString());
-	std::sregex_iterator begin = std::sregex_iterator(strval.begin(), strval.end(), regex_v);
-	std::sregex_iterator end = std::sregex_iterator();
-
-	try {
-		value.set_string(std::regex_replace(value.get_ptr(), regex_v, with.value.c_str()).c_str());
-	}
-	catch (std::regex_error e) {
-		value.set_string(e.what());
-		return false;
-	}
-	return (begin != end);
+    try {
+        const std::regex expression(find.print().c_str());
+        const std::string original(value.toString());
+        const std::string replaced = std::regex_replace(original, expression, with.value.c_str());
+        if (replaced == original) return false;
+        value.set_string(replaced.c_str());
+        return true;
+    }
+    catch (const std::regex_error& e) {
+        // Error text is an actual scalar mutation, not a no-op.
+        value.set_string(e.what());
+        return true;
+    }
 }
 
 bool string_encoded_array::_search_exp(const string_encoded_array& find) {
-	PFC_ASSERT(m_depth == 0);
-	if (find.m_depth != m_depth) {
-		array_param_too_deep(2);
-	}
+    PFC_ASSERT(m_depth == 0);
+    if (find.m_depth != m_depth) {
+        array_param_too_deep(2);
+    }
 
-	std::regex regex_v;
-	std::smatch match;
-
-	try {
-		regex_v = std::regex(find.value);
-	}
-	catch (std::regex_error e) {
-		value.set_string(e.what());
-		return false;
-	}
-	std::string str(value.toString());
-
-	try {
-		if (std::regex_search(str, match, regex_v))
-			value = "1";
-		else
-			value = "";
-	}
-	catch (std::regex_error e) {
-		value = "";
-		return false;
-	}
-	return true;
+    std::regex expression;
+    try {
+        expression = std::regex(find.value.get_ptr());
+    }
+    catch (const std::regex_error& e) {
+        value.set_string(e.what());
+        return true;
+    }
+    try {
+        const std::string original(value.toString());
+        value = std::regex_search(original, expression) ? "1" : "";
+    }
+    catch (const std::regex_error&) {
+        value = "";
+    }
+    return true;
 }
 
 bool string_encoded_array::_trim() {
@@ -1022,7 +1009,7 @@ bool string_encoded_array::_multi_longer(const string_encoded_array& other) {
 	if (other.m_depth) {
 		array_param_too_deep(2);
 	}
-	if (value.get_length() < other.value.get_length()) {
+	if (value.get_length() > other.value.get_length()) {
 		value = "1";
 	}
 	else {
