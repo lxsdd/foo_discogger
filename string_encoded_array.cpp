@@ -257,12 +257,8 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(), s
 		bool _changed = false;
 		for (size_t i = 0; i < count; i++) {
 			bool changed = sub_array[i].branch_execute(func, depth);
-			if (sub_array[i].has_array()) {
-				sub_array[i].dirty = changed;
-			}
-			else {
-				sub_array[i].dirty = false;
-			}
+			// Retain earlier unencoded changes even if the current operation is a no-op.
+			dirty |= sub_array[i].dirty || changed;
 			if (changed) {
 				m_depth = sub_array[i].m_depth + 1;
 			}
@@ -280,7 +276,7 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(), s
 			dirty = false;
 		}
 		else {
-			dirty = _dirty;
+			dirty |= _dirty;
 		}
 		return _dirty;
 	}
@@ -306,12 +302,8 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 				p1 = &other1.get_citem(i);
 			}
 			bool changed = sub_array[i].branch_execute(func, *p1, depth, other_depth);
-			if (sub_array[i].has_array()) {
-				sub_array[i].dirty = changed;
-			}
-			else {
-				sub_array[i].dirty = false;
-			}
+			// Retain earlier unencoded changes even if the current operation is a no-op.
+			dirty |= sub_array[i].dirty || changed;
 			if (changed) {
 				m_depth = sub_array[i].m_depth + 1;
 			}
@@ -329,7 +321,7 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 			dirty = false;
 		}
 		else {
-			dirty = _dirty;
+			dirty |= _dirty;
 		}
 		return _dirty;
 	}
@@ -367,13 +359,8 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 				p2 = &other2.get_citem(i);
 			}
 			bool changed = sub_array[i].branch_execute(func, *p1, *p2, depth);
-			if (sub_array[i].has_array()) {
-				sub_array[i].dirty = changed;
-			}
-			else {
-				sub_array[i].dirty = false;
-			}
-			changed |= sub_array[i].dirty;
+			// Retain earlier unencoded changes even if the current operation is a no-op.
+			dirty |= sub_array[i].dirty || changed;
 			if (changed) {
 				m_depth = sub_array[i].m_depth + 1;
 			}
@@ -391,7 +378,7 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 			dirty = false;
 		}
 		else {
-			dirty = changed;
+			dirty |= changed;
 		}
 		return changed;
 	}
@@ -859,11 +846,12 @@ bool string_encoded_array::_extend(const string_encoded_array &other) {
 	}
 	const size_t count = get_width();
 	const size_t new_count = other.get_width();
+	if (!new_count) return false;
 	sub_array.set_size(count + new_count);
 	for (size_t i = 0; i < new_count; i++) {
 		sub_array[count + i] = other.get_citem(i);
 	}
-	return count != 0;
+	return true;
 }
 
 bool string_encoded_array::_append(const string_encoded_array &other) {

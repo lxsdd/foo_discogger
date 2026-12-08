@@ -527,6 +527,66 @@ std::size_t run_join_delimiter_qa() {
     return checks;
 }
 
+std::size_t run_branch_state_qa() {
+    std::size_t checks=0;
+    const auto check=[&](bool ok) {
+        if (!ok) throw std::runtime_error("Native branch state regression failed");
+        ++checks;
+    };
+    const auto make=[](std::initializer_list<const char*> items) {
+        pfc::array_t<pfc::string8> values;
+        for (const char* item:items) values.append_single(pfc::string8(item));
+        return string_encoded_array(values);
+    };
+    const auto encoded=[](std::initializer_list<std::string> items) {
+        std::string result(1,static_cast<char>(LIST_START));
+        bool first=true;
+        for(const auto& item:items) {
+            if(!first) result+=static_cast<char>(LIST_SEP);
+            result+=item;
+            first=false;
+        }
+        result+=static_cast<char>(LIST_END);
+        return result;
+    };
+    auto value=make({"",""});
+    value.count();
+    check(value.get_width()==2 && value.get_cvalue().equals(encoded({"",""}).c_str()));
+    value=make({"a","b"});
+    value.filter(string_encoded_array("absent"));
+    check(value.get_width()==2 && value.get_cvalue().equals(encoded({"a","b"}).c_str()));
+    value=make({});
+    check(value.get_width()==0 && value.get_cvalue().equals(encoded({}).c_str()));
+    value.extend(make({"b"}));
+    check(value.get_width()==1 && value.get_cvalue().equals(encoded({"b"}).c_str()));
+    value.extend(make({}));
+    check(value.get_width()==1 && value.get_cvalue().equals(encoded({"b"}).c_str()));
+    value.extend(make({"c","d"}));
+    check(value.get_width()==3 && value.get_cvalue().equals(encoded({"b","c","d"}).c_str()));
+    value.extend(value);
+    check(value.get_width()==6 && value.get_cvalue().equals(encoded({"b","c","d","b","c","d"}).c_str()));
+    const auto inner=encoded({"a"});
+    const auto expected=encoded({encoded({"a","b"})});
+    for (int mode=0;mode<2;++mode) {
+        value=make({inner.c_str()});
+        const pfc::string8 prior=value.get_cvalue();
+        check(prior.equals(encoded({inner}).c_str()));
+        value.get_item_unsafe(0).append_item(string_encoded_array("b"));
+        if (mode==0) value.filter(make({"absent"}));
+        else value.replace(string_encoded_array("absent"),string_encoded_array("x"));
+        check(value.get_depth()==2 && value.get_cvalue().equals(expected.c_str()));
+    }
+    value=make({"8","6"});
+    const pfc::string8 before=value.get_cvalue();
+    bool caught=false;
+    try { value.multi_div(make({"2","0"})); }
+    catch(const string_encoding_exception&) { caught=true; }
+    // Partial mutation is still local and must serialize accurately; no rollback claim.
+    check(caught && before.equals(encoded({"8","6"}).c_str()) &&
+        value.get_cvalue().equals(encoded({"4","6"}).c_str()));
+    return checks;
+}
+
 void run_populated_search_gui_qa() {
     const char* actions = std::getenv("GITHUB_ACTIONS");
     const char* runner = std::getenv("RUNNER_TEMP");
@@ -555,6 +615,7 @@ void run_populated_search_gui_qa() {
     std::size_t formatter_arithmetic_checks = 0;
     std::size_t encoded_array_checks = 0;
     std::size_t join_delimiter_checks = 0;
+    std::size_t branch_state_checks = 0;
     try {
         store_checks = run_persistent_store_qa();
         if (store_checks != 11) throw std::runtime_error("Missing original persistent store checks");
@@ -566,6 +627,8 @@ void run_populated_search_gui_qa() {
         if (encoded_array_checks != 15) throw std::runtime_error("Missing original encoded array checks");
         join_delimiter_checks = run_join_delimiter_qa();
         if (join_delimiter_checks != 15) throw std::runtime_error("Missing original join delimiter checks");
+        branch_state_checks = run_branch_state_qa();
+        if (branch_state_checks != 12) throw std::runtime_error("Missing original branch state checks");
         stream_checks = discogger_http_qa::run<MemoryBlock>(folder / "native-http-stream");
         if (stream_checks != 22) throw std::runtime_error("Missing original PFC HTTP stream/publication checks");
         gzip_checks = run_gzip_response_fixture(myUncompress);
@@ -604,6 +667,7 @@ void run_populated_search_gui_qa() {
     out << "FORMATTER_ARITHMETIC=PASS checks=" << formatter_arithmetic_checks << "\\n";
     out << "ENCODED_ARRAY=PASS checks=" << encoded_array_checks << "\\n";
     out << "JOIN_DELIMITER=PASS checks=" << join_delimiter_checks << "\\n";
+    out << "BRANCH_STATE=PASS checks=" << branch_state_checks << "\\n";
     out << "TREE_FORMATTER_IDENTITY=PASS\\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");

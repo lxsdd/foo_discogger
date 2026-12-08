@@ -4509,3 +4509,19 @@ assert "'tests/join_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1
 assert 'join_delimiter_checks = run_join_delimiter_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('JOIN_DELIMITER=PASS checks=15')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: original join delimiter bounds and native evidence wired.")
+
+# R21: preserve pending encoded state and accurately report extend mutation.
+branch_source=(root/'string_encoded_array.cpp').read_text(encoding='utf-8-sig')
+branch_methods=branch_source.split('bool string_encoded_array::branch_execute(',1)[1].split('void string_encoded_array::unique(',1)[0]
+assert branch_methods.count('dirty |= sub_array[i].dirty || changed;') == 3
+assert branch_methods.count('dirty |= _dirty;') == 2
+assert 'dirty |= changed;' in branch_methods
+assert 'sub_array[i].dirty = changed;' not in branch_methods
+extend_method=branch_source.split('bool string_encoded_array::_extend(',1)[1].split('bool string_encoded_array::_append(',1)[0]
+assert 'if (!new_count) return false;' in extend_method
+assert 'return true;' in extend_method
+assert 'python3 tests/branch_state_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
+assert "'tests/branch_state_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'branch_state_checks = run_branch_state_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('BRANCH_STATE=PASS checks=12')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: original recursive array state and native evidence wired.")

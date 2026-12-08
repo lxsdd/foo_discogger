@@ -87,6 +87,8 @@ jobs:
         run: python3 tests/encoded_array_original_test.py
       - name: Original join delimiter bounds and staged publication regressions
         run: python3 tests/join_original_test.py
+      - name: Original recursive array state and extend regressions
+        run: python3 tests/branch_state_original_test.py
       - name: Original OAuth ownership, concurrent signing and stale exchange regressions
         run: |
           python3 tests/fetch_oauth_original_test.py
