@@ -310,28 +310,28 @@ int main(int argc,char**){
     }
     {
     const auto force_wrap=[](const char* text,size_t depth){return std::string(depth,LIST_START)+text+std::string(depth,LIST_END);};
-    const auto denied=[](auto f){try{f();}catch(const string_encoding_exception&){return true;}return false;};
+    const auto force_denied=[](auto f){try{f();}catch(const string_encoding_exception&){return true;}return false;};
     a.set_value("keep");a.force_array(2);check(a.get_depth()==2&&a.get_width()==1&&a.get_cvalue().text==force_wrap("keep",2));
     a.set_value("keep");a.force_array();check(a.get_depth()==1&&a.get_cvalue().text==force_wrap("keep",1));
     a.force_array(2);check(a.get_depth()==1&&!a.dirty&&a.get_cvalue().text==force_wrap("keep",1));
     a.set_value("");a.force_array(3);check(a.get_depth()==3&&a.get_cvalue().text==force_wrap("",3));
     for(size_t depth:{size_t(0),size_t(65)}){
-        a.set_value("keep");check(denied([&]{a.force_array(depth);})&&a.get_depth()==0&&!a.get_width()&&!a.dirty&&a.get_cvalue().text=="keep");
-        a.force_reset();check(denied([&]{a.force_array(depth);})&&a.get_depth()==~size_t(0)&&!a.get_width()&&!a.dirty);
+        a.set_value("keep");check(force_denied([&]{a.force_array(depth);})&&a.get_depth()==0&&!a.get_width()&&!a.dirty&&a.get_cvalue().text=="keep");
+        a.force_reset();check(force_denied([&]{a.force_array(depth);})&&a.get_depth()==~size_t(0)&&!a.get_width()&&!a.dirty);
     }
     a.force_reset();a.force_array(2);check(a.get_depth()==2&&!a.get_width()&&a.get_cvalue().text==enc({}));
     a.set_value("x");a.force_array(64);check(a.get_depth()==64&&a.get_cvalue().text==force_wrap("x",64));
-    A replacement{pfc::string8("new")},nested_item{pfc::string8("n")},unset_item;nested_item.force_array();
-    a.set_value("keep");check(denied([&]{a.set_item(0,replacement);})&&a.get_depth()==0&&a.get_cvalue().text=="keep");
-    a.force_reset();check(denied([&]{a.set_item(0,replacement);})&&a.get_depth()==~size_t(0)&&!a.dirty);
+    A force_replacement{pfc::string8("new")},nested_item{pfc::string8("n")},unset_item;nested_item.force_array();
+    a.set_value("keep");check(force_denied([&]{a.set_item(0,force_replacement);})&&a.get_depth()==0&&a.get_cvalue().text=="keep");
+    a.force_reset();check(force_denied([&]{a.set_item(0,force_replacement);})&&a.get_depth()==~size_t(0)&&!a.dirty);
     a.set_value("old");a.force_array();a.get_cvalue();
-    check(denied([&]{a.set_item(1,replacement);})&&!a.dirty&&a.get_cvalue().text==force_wrap("old",1));
-    check(denied([&]{a.set_item(0,nested_item);})&&!a.dirty&&a.get_cvalue().text==force_wrap("old",1));
-    check(denied([&]{a.set_item(0,unset_item);})&&!a.dirty&&a.get_cvalue().text==force_wrap("old",1));
-    a.set_item(0,replacement);check(a.dirty&&a.get_cvalue().text==force_wrap("new",1));
-    a.set_value("left");a.force_array();a.append_item(replacement);a.set_item(0,a.sub_array[1]);check(a.get_width()==2&&a.get_cvalue().text==enc({"new","new"}));
+    check(force_denied([&]{a.set_item(1,force_replacement);})&&!a.dirty&&a.get_cvalue().text==force_wrap("old",1));
+    check(force_denied([&]{a.set_item(0,nested_item);})&&!a.dirty&&a.get_cvalue().text==force_wrap("old",1));
+    check(force_denied([&]{a.set_item(0,unset_item);})&&!a.dirty&&a.get_cvalue().text==force_wrap("old",1));
+    a.set_item(0,force_replacement);check(a.dirty&&a.get_cvalue().text==force_wrap("new",1));
+    a.set_value("left");a.force_array();a.append_item(force_replacement);a.set_item(0,a.sub_array[1]);check(a.get_width()==2&&a.get_cvalue().text==enc({"new","new"}));
     a.set_value("x");a.force_array(64);a.get_cvalue();A deep_item{pfc::string8("y")};deep_item.force_array(64);
-    check(denied([&]{a.set_item(0,deep_item);})&&!a.dirty&&a.get_cvalue().text==force_wrap("x",64));
+    check(force_denied([&]{a.set_item(0,deep_item);})&&!a.dirty&&a.get_cvalue().text==force_wrap("x",64));
     }
     std::cout<<"ENCODED_ARRAY_ORIGINAL_PASS checks="<<checks<<'\n';
 }

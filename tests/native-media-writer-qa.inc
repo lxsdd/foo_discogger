@@ -630,28 +630,28 @@ std::size_t run_encoded_array_qa() {
 
     {
         const auto force_wrap=[](const char* text,size_t depth){return std::string(depth,static_cast<char>(LIST_START))+text+std::string(depth,static_cast<char>(LIST_END));};
-        const auto denied=[](auto f){try{f();}catch(const string_encoding_exception&){return true;}return false;};
+        const auto force_denied=[](auto f){try{f();}catch(const string_encoding_exception&){return true;}return false;};
         value.set_value("keep");value.force_array(2);check(value.get_depth()==2&&value.get_width()==1&&value.get_cvalue().equals(force_wrap("keep",2).c_str()));
         value.set_value("keep");value.force_array();check(value.get_depth()==1&&value.get_cvalue().equals(force_wrap("keep",1).c_str()));
         value.force_array(2);check(value.get_depth()==1&&value.get_cvalue().equals(force_wrap("keep",1).c_str()));
         value.set_value("");value.force_array(3);check(value.get_depth()==3&&value.get_cvalue().equals(force_wrap("",3).c_str()));
         for(size_t depth:{size_t(0),size_t(65)}){
-            value.set_value("keep");check(denied([&]{value.force_array(depth);})&&value.get_depth()==0&&!value.get_width()&&value.get_cvalue().equals("keep"));
-            value.force_reset();check(denied([&]{value.force_array(depth);})&&value.get_depth()==pfc_infinite&&!value.get_width()&&value.get_cvalue().is_empty());
+            value.set_value("keep");check(force_denied([&]{value.force_array(depth);})&&value.get_depth()==0&&!value.get_width()&&value.get_cvalue().equals("keep"));
+            value.force_reset();check(force_denied([&]{value.force_array(depth);})&&value.get_depth()==pfc_infinite&&!value.get_width()&&value.get_cvalue().is_empty());
         }
         value.force_reset();value.force_array(2);check(value.get_depth()==2&&!value.get_width()&&value.get_cvalue().equals(force_wrap("",1).c_str()));
         value.set_value("x");value.force_array(64);check(value.get_depth()==64&&value.get_cvalue().equals(force_wrap("x",64).c_str()));
-        string_encoded_array replacement("new"),nested_item("n"),unset_item;nested_item.force_array();
-        value.set_value("keep");check(denied([&]{value.set_item(0,replacement);})&&value.get_depth()==0&&value.get_cvalue().equals("keep"));
-        value.force_reset();check(denied([&]{value.set_item(0,replacement);})&&value.get_depth()==pfc_infinite&&value.get_cvalue().is_empty());
+        string_encoded_array force_replacement("new"),nested_item("n"),unset_item;nested_item.force_array();
+        value.set_value("keep");check(force_denied([&]{value.set_item(0,force_replacement);})&&value.get_depth()==0&&value.get_cvalue().equals("keep"));
+        value.force_reset();check(force_denied([&]{value.set_item(0,force_replacement);})&&value.get_depth()==pfc_infinite&&value.get_cvalue().is_empty());
         value.set_value("old");value.force_array();value.get_cvalue();
-        check(denied([&]{value.set_item(1,replacement);})&&value.get_cvalue().equals(force_wrap("old",1).c_str()));
-        check(denied([&]{value.set_item(0,nested_item);})&&value.get_cvalue().equals(force_wrap("old",1).c_str()));
-        check(denied([&]{value.set_item(0,unset_item);})&&value.get_cvalue().equals(force_wrap("old",1).c_str()));
-        value.set_item(0,replacement);check(value.get_cvalue().equals(force_wrap("new",1).c_str()));
-        value.set_value("left");value.force_array();value.append_item(replacement);value.set_item(0,value.get_item_unsafe(1));check(value.get_width()==2&&value.get_cvalue().equals(pair("new","new").c_str()));
+        check(force_denied([&]{value.set_item(1,force_replacement);})&&value.get_cvalue().equals(force_wrap("old",1).c_str()));
+        check(force_denied([&]{value.set_item(0,nested_item);})&&value.get_cvalue().equals(force_wrap("old",1).c_str()));
+        check(force_denied([&]{value.set_item(0,unset_item);})&&value.get_cvalue().equals(force_wrap("old",1).c_str()));
+        value.set_item(0,force_replacement);check(value.get_cvalue().equals(force_wrap("new",1).c_str()));
+        value.set_value("left");value.force_array();value.append_item(force_replacement);value.set_item(0,value.get_item_unsafe(1));check(value.get_width()==2&&value.get_cvalue().equals(pair("new","new").c_str()));
         value.set_value("x");value.force_array(64);value.get_cvalue();string_encoded_array deep_item("y");deep_item.force_array(64);
-        check(denied([&]{value.set_item(0,deep_item);})&&value.get_cvalue().equals(force_wrap("x",64).c_str()));
+        check(force_denied([&]{value.set_item(0,deep_item);})&&value.get_cvalue().equals(force_wrap("x",64).c_str()));
     }
 
     return checks;
