@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 class file_info_manager;
 
@@ -31,6 +32,8 @@ struct discogger_async_tag_payload {
     pfc::array_t<const file_info *> original_infos;
     discogger_write_safety::stable_write_copies<file_info_impl> staged_infos;
     discogger_write_safety::stable_write_copies<file_info_impl> original_copies;
+    // Independent immutable submission witness, not a byte-integrity proof.
+    std::vector<std::string> submitted_identities;
     size_t submitted_count = 0;
 };
 

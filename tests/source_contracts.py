@@ -1434,6 +1434,10 @@ assert "DISCOGGER_PHYSICAL_INJECTED_PARTIAL_READBACK_" in host_partial
 assert "record_disposable_partial_qa_error" in qa_partial
 assert "qa-injected-partial-error.txt" in host_partial
 assert "failed_write_file_state" in safety_header
+assert "payload->submitted_identities.push_back(wrapper->original_physical_identity);" in manager
+assert "classify_metadata_readback_identity(" in manager
+assert "DISCOGGER_PHYSICAL_IDENTITY_READBACK_" in host_partial
+assert "MISSING_WITNESS=UNVERIFIED" in qa_partial
 print("PASS: callback-owned metadata lifetime, single-shot async failure reset and synchronous scheduling cleanup.")
 
 # Safe disk-marker TTL, independent artist freshness and legacy config migration.

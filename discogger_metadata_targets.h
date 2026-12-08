@@ -11,6 +11,19 @@ inline bool metadata_snapshot_identity_matches(const std::string& expected,
     return !expected.empty() && !observed.empty() && expected == observed;
 }
 
+enum class metadata_readback_identity { unverified, retained, rebound };
+
+// A host may legitimately replace a file while writing its tags. Do not
+// equate a different ID with corruption, or matching tags with continuity.
+// Both observations must address the same post-write object.
+inline metadata_readback_identity classify_metadata_readback_identity(
+    const std::string& submitted, const std::string& before, const std::string& after) noexcept {
+    if (submitted.empty() || !metadata_snapshot_identity_matches(before, after))
+        return metadata_readback_identity::unverified;
+    return submitted == before ? metadata_readback_identity::retained
+                               : metadata_readback_identity::rebound;
+}
+
 // Supplemental read-only admission for the edited physical targets. Lexical
 // path equality cannot identify hard links or junction aliases. The native
 // provider must supply existing-file IDs, never prospective destinations.

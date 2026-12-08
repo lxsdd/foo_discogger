@@ -950,7 +950,10 @@ FILE "synthetic-side-b.wav" WAVE
         if(Test-Path -LiteralPath $partialMarker -PathType Leaf){
             $proof=Get-Content -LiteralPath $partialMarker -Raw
             if($proof.Contains('FIRST=REQUESTED') -and $proof.Contains('SECOND=ORIGINAL') -and
-               $proof.Contains('SNAPSHOTS=REVOKED')){$partialObserved=$true;break}
+               $proof.Contains('SNAPSHOTS=REVOKED') -and $proof.Contains('IDENTITY_READBACK=PASS') -and
+               ($proof.Contains('MP3_IDENTITY=RETAINED') -or $proof.Contains('MP3_IDENTITY=REBOUND')) -and
+               $proof.Contains('FLAC_IDENTITY=RETAINED') -and $proof.Contains('DISTINCT_COPY=REBOUND') -and
+               $proof.Contains('MISSING_WITNESS=UNVERIFIED')){$partialObserved=$true;break}
         }
         $proc.Refresh()
         if($proc.HasExited){throw 'Host exited during injected partial-commit test.'}
@@ -971,6 +974,8 @@ FILE "synthetic-side-b.wav" WAVE
         throw 'Injected partial test unexpectedly modified the second synthetic FLAC.'
     }
     Write-Host "DISCOGGER_PHYSICAL_INJECTED_PARTIAL_READBACK_$Architecture=PASS"
+    Write-Host "DISCOGGER_PHYSICAL_IDENTITY_READBACK_$Architecture=PASS"
+    Write-Host (($proof -split "\r?\n" | Where-Object { $_ -like "MP3_IDENTITY=*" }) -join "")
 
     # Call the production sidecar writer only on a newly generated runner-local
     # fixture. Its native QA command verifies exact replacement, identical
