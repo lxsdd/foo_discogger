@@ -20,11 +20,16 @@ pre=r'''
 #include "discogger_master_versions.h"
 #include "discogger_master_page_transaction.h"
 #include "discogger_release_id.h"
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
+#include <initializer_list>
 #include <functional>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <utility>
 #include <unordered_set>
 #include <vector>
 namespace pfc {
