@@ -39,6 +39,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Source contract regression checks
         run: python3 tests/source_contracts.py
+      - name: Fail early on incompatible exact predecessor build inputs
+        run: |
+          python3 tests/sdk_transfer_pins_test.py
+          python3 scripts/verify-version-transfer-sdk.py --predecessor-inputs .
       - name: Synthetic install-package validation and rejection tests
         run: python3 scripts/qualify-component-package.py --selftest
       - name: Synthetic clean package extraction and SQLite profile regression
@@ -243,6 +247,9 @@ jobs:
           ref: 31a35947a7527826c2199491692802e3ce3d8bd7
           path: external/sdk-template
           persist-credentials: false
+      - name: Verify audited version-transfer SDK files before staging
+        shell: pwsh
+        run: python scripts/verify-version-transfer-sdk.py external/sdk-template
       - name: Verify pinned official SDK 2026-10-01 Git source on Windows
         shell: pwsh
         run: ./scripts/probe-official-sdk.ps1

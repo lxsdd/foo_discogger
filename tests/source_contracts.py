@@ -4478,5 +4478,17 @@ assert 'python3 tests/version_publication_original_test.py' in (root/'.github/wo
 assert "'tests/version_publication_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 assert 'TREE_VERSION_REPLACEMENT=PASS' in (root/'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('TREE_VERSION_REPLACEMENT=PASS')" in (root/'scripts/host-discogger-gui.ps1').read_text()
-assert 'b95727c77073280f33761bd49f6431f047baa32c' in (root/'scripts/probe-official-sdk.ps1').read_text()
+# R18 keeps the exact historical dependency staging script byte-identical.
+transfer_verifier=(root/'scripts/verify-version-transfer-sdk.py').read_text()
+for sdk_file in ('b95727c77073280f33761bd49f6431f047baa32c',
+                 'faa657e89e59ffffbd2958855a10deded2fe8a71',
+                 'c339a956a70acaad55c78344becf49876938585a'):
+    assert sdk_file in transfer_verifier
+assert 'c8769684d6aac79f03457ff7f470d338a30f71cc' in transfer_verifier
+assert 'DISCOGGER_VERSION_TRANSFER_SDK_PINS' not in sdk_probe
+assert "if ($LASTEXITCODE -ne 0 -or $oldBlob -cne $newBlob)" in predecessor_builder
+assert 'python3 tests/sdk_transfer_pins_test.py' in validation
+assert 'python3 scripts/verify-version-transfer-sdk.py --predecessor-inputs .' in validation
+assert validation.index('python scripts/verify-version-transfer-sdk.py external/sdk-template') < validation.index('run: ./scripts/probe-official-sdk.ps1')
+assert validation.index('run: ./scripts/probe-official-sdk.ps1') < validation.index('run: ./scripts/build-official-sdk-libs.ps1')
 print("PASS: staged native edition replacement and SDK transfer evidence wired.")
