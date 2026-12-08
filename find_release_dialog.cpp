@@ -1747,11 +1747,11 @@ void CFindReleaseDialog::trigger_release(const pfc::string8& release_id) {
 
 // expand_master_release_process_done
 
-void CFindReleaseDialog::on_expand_master_release_done(const MasterRelease_ptr& master_release, int list_index, threaded_process_status& p_status, abort_callback& p_abort, const MasterRelease_ptr& staged_master) {
+void CFindReleaseDialog::on_expand_master_release_done(const MasterRelease_ptr& master_release, int list_index, threaded_process_status& p_status, abort_callback& p_abort, const MasterRelease_ptr& staged_master, bool allow_autofill) {
 
 	// forward to tree
 
-	m_dctree.on_expand_master_release_done(master_release, list_index, p_status, p_abort, staged_master);
+	m_dctree.on_expand_master_release_done(master_release, list_index, p_status, p_abort, staged_master, allow_autofill);
 }
 
 void CFindReleaseDialog::call_expand_master_service(MasterRelease_ptr& release, int pos) {
@@ -3405,6 +3405,21 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
     on_search_artist_done(exact, alternatives, false);
     if (m_dctree.Get_Size() != 5)
         throw std::runtime_error("Native staged master QA did not restore the search tree.");
+    // Real active release edit must supersede a pending autofill even when
+    // its final text equals the original text (A -> B -> A).
+    if (!::IsWindow(m_edit_release))
+        throw std::runtime_error("Native release edit unavailable.");
+    const pfc::string8 saved_release_edit = uGetWindowText(m_edit_release);
+    uSetWindowText(m_edit_release, "410090");
+    const auto release_ticket = current_release_edit_request();
+    uSetWindowText(m_edit_release, "410091");
+    const auto changed_release_ticket = current_release_edit_request();
+    uSetWindowText(m_edit_release, "410090");
+    if (release_ticket == changed_release_ticket ||
+        changed_release_ticket == current_release_edit_request() ||
+        !pfc::string8(uGetWindowText(m_edit_release)).equals("410090"))
+        throw std::runtime_error("Native release edit epoch did not supersede pending autofill.");
+    uSetWindowText(m_edit_release, saved_release_edit.get_ptr());
     log_msg("DISCOGGER_NATIVE_MASTER_STAGED_PUBLICATION_QA=PASS");
     if (!m_dctree.runner_qa_preview_child_filter())
         throw std::runtime_error("Native preview child filtering/master namespace collision failed.");

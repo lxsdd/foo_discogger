@@ -55,6 +55,8 @@ public:
 
 		COMMAND_ID_HANDLER(IDCANCEL, OnCancel)
 		COMMAND_ID_HANDLER(IDC_EDIT_FILTER, OnEditFilter)
+        COMMAND_HANDLER(IDC_RELEASE_URL_TEXT, EN_CHANGE, OnReleaseEditChanged)
+        COMMAND_HANDLER(IDC_RELEASE_MINI_URL_TEXT, EN_CHANGE, OnReleaseEditChanged)
 
 		COMMAND_ID_HANDLER(IDC_BTN_SEARCH, OnButtonSearch)
 		COMMAND_ID_HANDLER(IDC_BTN_CONFIGURE, OnButtonConfigure)
@@ -146,6 +148,14 @@ public:
     // a newer artist, direct-ID or advanced-search request in this dialog.
     std::uint64_t current_search_request() const noexcept { return m_search_request_epoch.current(); }
     bool is_current_search_request(std::uint64_t ticket) const noexcept { return m_search_request_epoch.matches(ticket); }
+    // Every edit change supersedes an older asynchronous autofill, including
+    // A -> B -> A and programmatic updates to the active native edit.
+    LRESULT OnReleaseEditChanged(WORD, WORD, HWND control, BOOL& handled) {
+        if (control && control == m_edit_release) m_release_edit_epoch.begin();
+        handled = FALSE;
+        return 0;
+    }
+    std::uint64_t current_release_edit_request() const noexcept { return m_release_edit_epoch.current(); }
     std::uint64_t current_filter_request() const noexcept { return m_filter_request_epoch.current(); }
     bool is_current_filter_request(std::uint64_t ticket) const noexcept { return m_filter_request_epoch.matches(ticket); }
 
@@ -601,7 +611,7 @@ private:
 	// release service callbacks
 
 	void call_expand_master_service(MasterRelease_ptr& master_release, int pos); //serves tree
-	void on_expand_master_release_done(const MasterRelease_ptr& master_release, int pos, threaded_process_status& p_status, abort_callback& p_abort, const MasterRelease_ptr& staged_master = nullptr);
+	void on_expand_master_release_done(const MasterRelease_ptr& master_release, int pos, threaded_process_status& p_status, abort_callback& p_abort, const MasterRelease_ptr& staged_master = nullptr, bool allow_autofill = true);
 
 	// spawns get_artist_process_callback
 
@@ -666,6 +676,7 @@ private:
     discogger_async::search_request_epoch m_profile_request_epoch;
     discogger_async::search_request_epoch m_search_request_epoch;
     discogger_async::search_request_epoch m_filter_request_epoch;
+    discogger_async::search_request_epoch m_release_edit_epoch;
     discogger_async::version_request_registry m_version_requests;
 	size_t m_query_mode = SearchMode::DEFAULT_SEARCH;
 	QueryDefMap m_qdm_search_query = {};

@@ -612,7 +612,7 @@ FILE "synthetic-side-b.wav" WAVE
         }
         if(Test-Path -LiteralPath $guiEvidence -PathType Leaf){
             $evidence=Get-Content -LiteralPath $guiEvidence -Raw
-            if($evidence.Contains('ARTISTS=1') -and $evidence.Contains('RELEASES=5') -and $evidence.Contains('TRACK_SELECTION_RECOVERY=PASS') -and $evidence.Contains('MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000') -and $evidence.Contains('ORIGINAL_GZIP_RESPONSE=PASS checks=12') -and $evidence.Contains('HTTP_STREAM=PASS checks=22') -and $evidence.Contains('MATCHING_TOPOLOGY=PASS cases=4') -and $evidence.Contains('AUTOFILL_IDENTITY=PASS cases=12') -and $evidence.Contains('TREE_COORDINATE=PASS cases=10') -and $evidence.Contains('PERSISTENT_STORE=PASS checks=11 writes=1000')){
+            if($evidence.Contains('ARTISTS=1') -and $evidence.Contains('RELEASES=5') -and $evidence.Contains('TRACK_SELECTION_RECOVERY=PASS') -and $evidence.Contains('MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000') -and $evidence.Contains('ORIGINAL_GZIP_RESPONSE=PASS checks=12') -and $evidence.Contains('HTTP_STREAM=PASS checks=22') -and $evidence.Contains('MATCHING_TOPOLOGY=PASS cases=4') -and $evidence.Contains('AUTOFILL_IDENTITY=PASS cases=12') -and $evidence.Contains('TREE_COORDINATE=PASS cases=10') -and $evidence.Contains('PERSISTENT_STORE=PASS checks=11 writes=1000') -and $evidence.Contains('TREE_FORMATTER_IDENTITY=PASS')){
                 $populated=$true;break
             }
         }
@@ -624,6 +624,7 @@ FILE "synthetic-side-b.wav" WAVE
     Write-Host "DISCOGGER_NATIVE_AUTOFILL_IDENTITY_${Architecture}=PASS cases=12"
     Write-Host "DISCOGGER_NATIVE_TREE_COORDINATE_${Architecture}=PASS cases=10"
     Write-Host "DISCOGGER_NATIVE_PERSISTENT_STORE_${Architecture}=PASS checks=11 writes=1000"
+    Write-Host "DISCOGGER_NATIVE_TREE_FORMATTER_IDENTITY_${Architecture}=PASS"
     Write-Host "DISCOGGER_MEMORY_CACHE_LOOKUP_${Architecture}=PASS checks=11 reads=3000"
     Write-Host "DISCOGGER_ORIGINAL_GZIP_RESPONSE_${Architecture}=PASS checks=12"
     Write-Host "DISCOGGER_HTTP_STREAM_${Architecture}=PASS checks=22"

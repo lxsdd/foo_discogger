@@ -20,69 +20,70 @@ const size_t TRACER_CHILDREN_DONE_IMG_NDX = 7;
 //
 namespace fs = std::filesystem;
 
-pfc::string8 CFindReleaseTree::run_hook_columns(row_col_data& row_data, int item_data) {
-
-	mounted_param myparam((LPARAM)item_data);
-	pfc::string8 search_formatted;
-	pfc::string8 id;
-
-	row_data.col_data_list.clear();
+pfc::string8 CFindReleaseTree::run_hook_columns(row_col_data& row_data, int item_data,
+        const MasterRelease_ptr& staged_master) {
+    const mounted_param myparam(static_cast<LPARAM>(item_data));
+    row_data.col_data_list.clear();
     row_data.id = -1;
-
     const auto unavailable = [&]() -> pfc::string8 {
         pfc::string8 label("[Release unavailable]");
         row_data.col_data_list.emplace_back(0, label);
         return label;
     };
-    if (!m_find_release_artist) return unavailable();
-
+    // Pin the artist and the exact objects for this one synchronous formatting
+    // call. Do not retain borrowed pointers into a caller or mutable array.
+    const Artist_ptr artist = m_find_release_artist;
+    if (!artist) return unavailable();
     const auto kind = myparam.is_master() ? discogger_tree::row_kind::master :
         myparam.is_release() ? discogger_tree::row_kind::subrelease :
         myparam.is_nmrelease() ? discogger_tree::row_kind::standalone :
                                 discogger_tree::row_kind::invalid;
     if (kind == discogger_tree::row_kind::invalid) return unavailable();
-
     const bool needs_master = kind == discogger_tree::row_kind::master ||
                               kind == discogger_tree::row_kind::subrelease;
     MasterRelease_ptr master;
     if (needs_master) {
-        if (myparam.master_ndx >= m_find_release_artist->master_releases.get_count())
-            return unavailable();
-        master = m_find_release_artist->master_releases[myparam.master_ndx];
+        if (myparam.master_ndx >= artist->master_releases.get_count()) return unavailable();
+        master = artist->master_releases[myparam.master_ndx];
         if (!master) return unavailable();
     }
-    const size_t child_count = master ? master->sub_releases.get_count() : 0;
-    if (!discogger_tree::valid_row_indices(kind, myparam.master_ndx,
-            myparam.release_ndx, m_find_release_artist->master_releases.get_count(),
-            child_count, m_find_release_artist->releases.get_count()))
+    // Only complete, private versions of the exact selected master can be
+    // formatted before publication. Master fields come from the live parent,
+    // not the worker's potentially preview-only copy. Child fields come from
+    // the staged child. No explicit graph, cache, shared hook or HWND writes.
+    if (staged_master && (kind != discogger_tree::row_kind::subrelease ||
+        !staged_master->loaded_releases || staged_master == master ||
+        staged_master->id != master->id)) return unavailable();
+    unsigned long id = 0;
+    if (master && !discogger_search::parse_positive_discogs_id(master->id.get_ptr(), id))
         return unavailable();
-    if (kind == discogger_tree::row_kind::subrelease &&
-        !master->sub_releases[myparam.release_ndx]) return unavailable();
-    if (kind == discogger_tree::row_kind::standalone &&
-        !m_find_release_artist->releases[myparam.release_ndx]) return unavailable();
-
-	if (myparam.is_master()) {
-		CONF.search_master_format_string->run_hook(m_location, m_info_p, m_hook.get(), search_formatted, nullptr);
-
-		id << m_find_release_artist->master_releases[myparam.master_ndx]->id;
-	}
-	else {
-
-		if (myparam.is_release()) {
-			CONF.search_master_sub_format_string->run_hook(m_location, m_info_p, m_hook.get(), search_formatted, nullptr);
-			pfc::string8 this_release_id = m_find_release_artist->master_releases[myparam.master_ndx]->sub_releases[myparam.release_ndx]->id;
-			id << this_release_id;
-		}
-		else
-		{
-			CONF.search_release_format_string->run_hook(m_location, m_info_p, m_hook.get(), search_formatted, nullptr);
-			id << m_find_release_artist->releases[myparam.release_ndx]->id;
-		}
-	}
-	row_data.col_data_list.emplace_back(std::make_pair(0/*walk_cfg.icol*/, search_formatted));
-	row_data.id = atoi(id);
-
-	return search_formatted;
+    const MasterRelease_ptr children = staged_master ? staged_master : master;
+    const size_t child_count = children ? children->sub_releases.get_count() : 0;
+    if (!discogger_tree::valid_row_indices(kind, myparam.master_ndx,
+            myparam.release_ndx, artist->master_releases.get_count(),
+            child_count, artist->releases.get_count())) return unavailable();
+    Release_ptr release;
+    if (kind == discogger_tree::row_kind::subrelease)
+        release = children->sub_releases[myparam.release_ndx];
+    else if (kind == discogger_tree::row_kind::standalone)
+        release = artist->releases[myparam.release_ndx];
+    if (kind != discogger_tree::row_kind::master && !release) return unavailable();
+    if (release && !discogger_search::parse_positive_discogs_id(release->id.get_ptr(), id))
+        return unavailable();
+    titleformat_hook_impl_multiformat hook(&artist);
+    if (master) hook.set_master(&master);
+    if (release) hook.set_release(&release);
+    file_info_impl row_info;
+    pfc::string8 search_formatted;
+    if (kind == discogger_tree::row_kind::master)
+        CONF.search_master_format_string->run_hook(m_location, &row_info, &hook, search_formatted, nullptr);
+    else if (kind == discogger_tree::row_kind::subrelease)
+        CONF.search_master_sub_format_string->run_hook(m_location, &row_info, &hook, search_formatted, nullptr);
+    else
+        CONF.search_release_format_string->run_hook(m_location, &row_info, &hook, search_formatted, nullptr);
+    row_data.col_data_list.emplace_back(0, search_formatted);
+    row_data.id = static_cast<int>(id);
+    return search_formatted;
 }
 
 void CFindReleaseTree::rebuild_treeview() {
@@ -207,7 +208,6 @@ std::pair<rppair_t, rppair_t> release_tree_cache::update_releases(const pfc::str
 	std::pair<size_t, size_t> master_rel_stat_slow;
 	std::pair<size_t, size_t> master_rel_stat_fast;
 
-	titleformat_hook_impl_multiformat_ptr hook = m_rt_manager->get_hook();
 
 	bool delete_on_enter = true;
 
@@ -302,7 +302,6 @@ std::pair<rppair_t, rppair_t> release_tree_cache::update_releases(const pfc::str
 						item = search_formatted;
 					}
 					else {
-						hook->set_master(&(find_release_artist->master_releases[master_index]));
 						item = m_rt_manager->run_hook_columns(row_data, item_data);
 					}
 				}
@@ -338,7 +337,6 @@ std::pair<rppair_t, rppair_t> release_tree_cache::update_releases(const pfc::str
 					}
 					else {
 
-						hook->set_release(&(find_release_artist->releases[release_index]));
 						item = m_rt_manager->run_hook_columns(row_data, item_data);
 					}
 
@@ -456,8 +454,6 @@ std::pair<rppair_t, rppair_t> release_tree_cache::update_releases(const pfc::str
 						}
 						else {
 
-							//set hook release
-							hook->set_release(&(find_release_artist->master_releases[master_index]->sub_releases[j]));
 							sub_item = m_rt_manager->run_hook_columns(row_data, item_data);
 						}
 					}
@@ -693,7 +689,6 @@ void CFindReleaseTree::init_titles(Artist_ptr artist, pfc::string8 & filter_hint
 		return;
 	}
 
-	m_hook = std::make_shared<titleformat_hook_impl_multiformat>(&artist);
 
 	pfc::string8 frm_album;
 	pfc::string8 frm_artist_from_album;
@@ -976,7 +971,6 @@ rppair_t release_tree_cache::init_filter(const Artist_ptr artist, pfc::string8 f
 		return rppair_t(reserve, { master_ndx, release_ndx });
 	}
 
-	titleformat_hook_impl_multiformat_ptr hook = m_rt_manager->get_hook();
 
 	bool bversions_filter = get_conf()->find_release_filter_flag & FilterFlag::Versions;
 
@@ -1025,10 +1019,8 @@ rppair_t release_tree_cache::init_filter(const Artist_ptr artist, pfc::string8 f
 					row_data.id = atoi(id);
 
 					item = search_formatted;
-					hook->set_master(&mr_p);
 				}
 				else {
-					hook->set_master(&mr_p);
 					const mounted_param row(master_ndx, ~size_t(0), true, false);
 					item = m_rt_manager->run_hook_columns(row_data,
 						row.valid_coordinates() ? static_cast<int>(row.lparam()) : -1);
@@ -1081,10 +1073,8 @@ rppair_t release_tree_cache::init_filter(const Artist_ptr artist, pfc::string8 f
 						row_data.id = atoi(id);
 
 						sub_item = search_formatted;
-						hook->set_release(&(artist->master_releases[master_ndx]->sub_releases[j]));
 					}
 					else {
-						hook->set_release(&(artist->master_releases[master_ndx]->sub_releases[j]));
 						const mounted_param row(master_ndx, j, true, true);
 						sub_item = m_rt_manager->run_hook_columns(row_data,
 							row.valid_coordinates() ? static_cast<int>(row.lparam()) : -1);
@@ -1136,11 +1126,9 @@ rppair_t release_tree_cache::init_filter(const Artist_ptr artist, pfc::string8 f
 					row_data.id = atoi(id);
 
 					item = search_formatted;
-					hook->set_release(&(artist->releases[release_ndx]));
 				}
 				else {
 
-					hook->set_release(&(artist->releases[release_ndx]));
 					const mounted_param row(~size_t(0), release_ndx, false, true);
 					item = m_rt_manager->run_hook_columns(row_data,
 						row.valid_coordinates() ? static_cast<int>(row.lparam()) : -1);
@@ -1623,7 +1611,6 @@ void CFindReleaseTree::expand_releases(const pfc::string8& filter, t_size master
 
 void release_tree_cache::expand_releases(const pfc::string8& filter, t_size master_index, t_size master_list_pos, id_tracer* tracer_p) {
 
-	titleformat_hook_impl_multiformat_ptr hook = m_rt_manager->get_hook();
 
 	pfc::array_t<Artist_ptr> m_find_release_artists = m_rt_manager->get_find_release_artists();
 	Artist_ptr m_find_release_artist = m_rt_manager->get_find_release_artist();
@@ -1650,12 +1637,9 @@ void release_tree_cache::expand_releases(const pfc::string8& filter, t_size mast
             !m_find_release_artist->master_releases[master_index]) return;
 		try {
 
-			m_rt_manager->get_hook()->set_master(nullptr);
 			for (size_t j = 0; j < m_find_release_artist->master_releases[master_index]->sub_releases.get_size(); j++) {
 
 				row_col_data row_data_subitem;
-				hook->set_release(&(m_find_release_artist->master_releases[master_index]->sub_releases[j]));
-				hook->set_master(&(m_find_release_artist->master_releases[master_index]));
 
 				mounted_param thisparam = { master_index, j, true, true };
 				walk_lparam = thisparam.lparam();
@@ -1713,7 +1697,7 @@ void release_tree_cache::expand_releases(const pfc::string8& filter, t_size mast
 
 // from dlg callback (expand_master_release_process_callback)
 // or from local on_release_selected
-void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& master_release, int list_index, threaded_process_status& p_status, abort_callback& p_abort, const MasterRelease_ptr& staged_master) {
+void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& master_release, int list_index, threaded_process_status& p_status, abort_callback& p_abort, const MasterRelease_ptr& staged_master, bool allow_autofill) {
     // An async release load may complete after the user changes artist, tree
     // filter, or selection. Do not dereference a stale list position or mutate
     // the tree until the original row is still in the current snapshot.
@@ -1729,6 +1713,23 @@ void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& ma
         selected_row.master_ndx >= m_find_release_artist->master_releases.get_count() ||
         m_find_release_artist->master_releases[selected_row.master_ndx] != master_release)
         return;
+
+    const auto parent_at_entry = original_rows->at(static_cast<size_t>(list_index)).second;
+    const auto edit_at_entry = m_edit_release;
+    const bool may_autofill = staged_master && allow_autofill && m_dlg &&
+        ::IsWindow(edit_at_entry) && ::IsWindow(m_hwndTreeView) &&
+        parent_at_entry && TreeView_GetSelection(m_hwndTreeView) == parent_at_entry;
+    const auto edit_ticket = may_autofill ? m_dlg->current_release_edit_request() : 0;
+    pfc::string8 initial_edit;
+    if (may_autofill) initial_edit = uGetWindowText(edit_at_entry);
+    // Synchronous programmatic selection notifications during a worker's
+    // publication must not bypass the explicit final autofill admission.
+    if (m_async_master_publication) return;
+    struct publication_scope {
+        bool& active;
+        ~publication_scope() { active = false; }
+    } scope{m_async_master_publication};
+    m_async_master_publication = static_cast<bool>(staged_master);
 
     // Publish a completed, isolated worker snapshot only after the original
     // visible master row and artist identity have been verified on the UI
@@ -1807,7 +1808,16 @@ void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& ma
 	pfc::string8 release_url;
 
 	//autofill release_id textbox ...
-	size_t autofill_id = get_autofill_release_id(myparam, atoi(master_release->id));
+	// The accepted graph may still be useful after a newer manual edit,
+    // but that edit and selection belong to the user, not this worker.
+    if (!allow_autofill || (staged_master && (!may_autofill || !m_dlg ||
+        m_edit_release != edit_at_entry || !::IsWindow(edit_at_entry) ||
+        !::IsWindow(m_hwndTreeView) ||
+        m_dlg->current_release_edit_request() != edit_ticket ||
+        !pfc::string8(uGetWindowText(edit_at_entry)).equals(initial_edit) ||
+        TreeView_GetSelection(m_hwndTreeView) != parent_at_entry ||
+        vec_items->at(static_cast<size_t>(list_index)).second != parent_at_entry))) return;
+    size_t autofill_id = get_autofill_release_id(myparam, atoi(master_release->id));
 
 	if (autofill_id != ~0)
 		uSetWindowText(m_edit_release, std::to_string(autofill_id).c_str());
@@ -1945,7 +1955,6 @@ bool CFindReleaseTree::runner_qa_preview_child_filter() {
     artist->master_releases.append_single(master);
     artist->search_order_master.append_single(true);
     probe.m_find_release_artist = artist;
-    probe.m_hook = std::make_shared<titleformat_hook_impl_multiformat>(&artist);
     auto& cache = probe.m_rt_cache;
     const auto verify = [&](size_t expected_rows) {
         auto rows = cache.get_vec();
@@ -1990,17 +1999,39 @@ bool CFindReleaseTree::runner_qa_staged_master_publication() {
         MasterRelease_ptr foreign = std::make_shared<MasterRelease>("999999");
         foreign->sub_releases.append_single(version);
         foreign->loaded_releases = true;
+        const int child_key = static_cast<int>(mounted_param(row.master_ndx, 0, true, true).lparam());
+        row_col_data formatted;
+        const auto rejected = [&](const MasterRelease_ptr& source) {
+            return run_hook_columns(formatted, child_key, source).equals("[Release unavailable]") &&
+                formatted.id == -1;
+        };
+        if (!rejected(foreign)) return false;
+        staged->loaded_releases = false;
+        if (!rejected(staged)) return false;
+        staged->loaded_releases = true;
+        version->id = "12x";
+        if (!rejected(staged)) return false;
+        version->id = "410099";
+        if (master->loaded_releases || master->sub_releases.get_count()) return false;
         on_expand_master_release_done(master, static_cast<int>(index), status, abort, foreign);
         if (master->loaded_releases || master->sub_releases.get_count()) return false;
         // Negative: a stale/out-of-range row must not publish anything.
         on_expand_master_release_done(master, static_cast<int>(rows->size()), status, abort, staged);
         if (master->loaded_releases || master->sub_releases.get_count()) return false;
         // Positive: the exact live master row receives the staged versions.
-        on_expand_master_release_done(master, static_cast<int>(index), status, abort, staged);
+        if (!::IsWindow(m_edit_release)) return false;
+        const pfc::string8 saved_edit = uGetWindowText(m_edit_release);
+        uSetWindowText(m_edit_release, "410090");
+        on_expand_master_release_done(master, static_cast<int>(index), status, abort, staged, false);
+        if (!pfc::string8(uGetWindowText(m_edit_release)).equals("410090")) return false;
+        uSetWindowText(m_edit_release, saved_edit.get_ptr());
         if (!master->loaded_releases || master->sub_releases.get_count() != 1 ||
             master->sub_releases[0] != version ||
             version->master_release != master ||
             version->master_id != master->id) return false;
+        pfc::string8 displayed;
+        if (!m_rt_cache.get_cached_find_release_node(child_key, displayed, formatted) ||
+            formatted.id != 410099 || !displayed.get_length()) return false;
         // Negative: an older concurrent completion cannot replace the result.
         MasterRelease_ptr older = std::make_shared<MasterRelease>(master->id.get_ptr());
         older->sub_releases.append_single(std::make_shared<Release>("410100"));
@@ -2375,7 +2406,7 @@ std::pair<t_size, t_size> release_tree_cache::get_level_two_cache_track_count(LP
 
 LRESULT CFindReleaseTree::OnReleaseTreeSelChanged(int, LPNMHDR hdr, BOOL& bHandled) {
 
-    if (!m_dispinfo_enabled || !hdr || hdr->hwndFrom != m_hwndTreeView)
+    if (!m_dispinfo_enabled || m_async_master_publication || !hdr || hdr->hwndFrom != m_hwndTreeView)
         return FALSE;
     const std::shared_ptr<filter_cache> cache_ptr = m_rt_cache.get_bulk();
     if (!cache_ptr) return FALSE;

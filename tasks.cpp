@@ -1609,6 +1609,9 @@ void expand_master_release_process_callback::start(HWND parent) {
     m_search_ticket = dialog->current_search_request();
     m_filter_ticket = dialog->current_filter_request();
     m_filter_text = trim(uGetWindowText(dialog->m_edit_filter));
+    m_release_edit_window = dialog->m_edit_release;
+    m_release_edit_ticket = dialog->current_release_edit_request();
+    if (::IsWindow(m_release_edit_window)) m_release_edit_text = uGetWindowText(m_release_edit_window);
     m_version_request = dialog->m_version_requests.acquire({m_master_release.get(),
         m_search_ticket, m_filter_ticket, static_cast<size_t>(m_query_mode), m_pos,
         dialog->m_dctree.current_cache_generation(), m_offlineArtist_id.get_ptr(), m_filter_text.get_ptr()});
@@ -1662,8 +1665,12 @@ void expand_master_release_process_callback::on_success(HWND p_wnd) {
     // expanding; a stale background load must not touch the old dialog.
     fake_threaded_process_status status;
     abort_callback_dummy abort;
+    const HWND edit = g_discogs->find_release_dialog->m_edit_release;
+    const bool allow_autofill = edit == m_release_edit_window && ::IsWindow(edit) &&
+        g_discogs->find_release_dialog->current_release_edit_request() == m_release_edit_ticket &&
+        pfc::string8(uGetWindowText(edit)).equals(m_release_edit_text);
     g_discogs->find_release_dialog->on_expand_master_release_done(
-        m_master_release, m_pos, status, abort, m_staged_master);
+        m_master_release, m_pos, status, abort, m_staged_master, allow_autofill);
 }
 
 void expand_master_release_process_callback::on_abort(HWND p_wnd) {

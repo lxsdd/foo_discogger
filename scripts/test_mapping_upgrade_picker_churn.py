@@ -114,6 +114,7 @@ class ChurnTests(unittest.TestCase):
         self.p.u, self.p.d, self.p.picker, self.p.owner, self.p.title = self.u, FakeDialog(self.u), 2, 1, 'Save to file...'
         self.p.callback = lambda f: f
         self.p.last_target = self.p.entered_path = None
+        self.p.entry_attempted = False
         self.p.field_diagnostics = []
         def enter(edit, path):
             self.u.actions.append(('write', edit)); self.u.value = path
@@ -567,5 +568,93 @@ class ChurnTests(unittest.TestCase):
                 self.write_transition('enabled', False, change)
                 with self.assertRaises(RuntimeError): self.submit()
                 self.assertEqual(self.u.actions, [])
+
+    def initial_readback_transition(self, mutate, recover):
+        self.p.enter_path = NativeFilePicker.enter_path.__get__(self.p)
+        input_api = FocusInput(self.u, lambda: None)
+        send = input_api.send
+        def send_then_mutate(events):
+            send(events)
+            mutate()
+        input_api.send = send_then_mutate
+        original_wait = self.p.d.wait
+        def wait(test, label, timeout=15):
+            if label == 'native filename text entry':
+                self.assertEqual(timeout, 5)
+                self.assertEqual(sum(x[0] == 'unicode' for x in self.u.actions), 1)
+                self.assertFalse(test())
+                self.assertFalse(any(x[0] == 'read' for x in self.u.actions))
+                recover()
+            return original_wait(test, label, timeout)
+        self.p.d.wait = wait
+        return patch('mapping_upgrade_picker.NativePickerInput', return_value=input_api)
+
+    def test_initial_readback_transient_same_field(self):
+        for attr, unavailable, available in [('enabled', False, True),
+                ('visible', False, True), ('style', 0x50010800, 0x50010000),
+                ('style', 0x50010020, 0x50010000)]:
+            with self.subTest(attr=attr):
+                self.setUp()
+                with self.initial_readback_transition(
+                        lambda: setattr(self.u.nodes[7], attr, unavailable),
+                        lambda: setattr(self.u.nodes[7], attr, available)):
+                    self.assertEqual(self.submit(), 'shell')
+                self.assertEqual(sum(x[0] == 'unicode' for x in self.u.actions), 1)
+                self.assertIn(('confirm',8), self.u.actions)
+
+    def test_initial_readback_timeout_no_replay_or_confirmation(self):
+        with self.initial_readback_transition(
+                lambda: setattr(self.u.nodes[7], 'enabled', False), lambda: None):
+            with self.assertRaisesRegex(RuntimeError, 'native filename text entry'):
+                self.submit()
+        self.assert_no_confirm()
+        self.assertIsNone(self.p.entered_path)
+        self.assertTrue(self.p.entry_attempted)
+        self.u.nodes[7].enabled = True
+        actions = list(self.u.actions)
+        with self.assertRaisesRegex(RuntimeError, 'entry already attempted'):
+            self.p.write(7, 'C:/runner/another.tm')
+        self.assertEqual(self.u.actions, actions)
+
+    def test_initial_readback_identity_changes_are_terminal(self):
+        for mode in ('replace', 'foreign', 'reparent', 'duplicate', 'foreground', 'owner', 'button', 'cid'):
+            with self.subTest(mode=mode):
+                self.setUp()
+                def change():
+                    self.u.nodes[7].enabled = True
+                    if mode == 'replace': self.u.nodes[70] = self.u.nodes.pop(7)
+                    elif mode == 'foreign': self.u.nodes[7].owned = False
+                    elif mode == 'reparent':
+                        self.u.nodes[60] = self.u.nodes.pop(6)
+                        self.u.nodes[7].parent = 60
+                    elif mode == 'duplicate': self.u.nodes[70] = Window('Edit', 6, 1001)
+                    elif mode == 'foreground': self.u.foreground = 99
+                    elif mode == 'owner': self.u.owner = 99
+                    elif mode == 'cid': self.u.nodes[7].cid = 1234
+                    else:
+                        old = self.p.d.control
+                        self.p.d.control = lambda *args: 80 if old(*args) == 8 else 8
+                with self.initial_readback_transition(
+                        lambda: setattr(self.u.nodes[7], 'enabled', False), change):
+                    with self.assertRaises(RuntimeError): self.submit()
+                self.assert_no_confirm()
+                self.assertFalse(any(x[0] == 'read' for x in self.u.actions))
+                self.assertEqual(sum(x[0] == 'unicode' for x in self.u.actions), 1)
+
+    def test_initial_readback_wrong_text_never_confirms(self):
+        self.p.enter_path = NativeFilePicker.enter_path.__get__(self.p)
+        input_api = FocusInput(self.u, lambda: None)
+        send = input_api.send
+        def wrong(events):
+            send(events)
+            self.u.value = 'C:/wrong.tm'
+        input_api.send = wrong
+        with patch('mapping_upgrade_picker.NativePickerInput', return_value=input_api):
+            with self.assertRaisesRegex(RuntimeError, 'native filename text entry'):
+                self.submit()
+        self.assert_no_confirm()
+        self.assertIsNone(self.p.entered_path)
+        self.assertTrue(self.p.entry_attempted)
+        self.assertEqual(sum(x[0] == 'unicode' for x in self.u.actions), 1)
 
 if __name__ == '__main__': unittest.main()

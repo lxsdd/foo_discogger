@@ -75,6 +75,8 @@ jobs:
         run: |
           python3 tests/persistent_store_original_test.py
           python3 tests/persistent_store_original_test.py --mode metrics
+      - name: Original isolated tree formatter and staged edition identity
+        run: python3 tests/tree_formatter_original_test.py
       - name: Original OAuth ownership, concurrent signing and stale exchange regressions
         run: |
           python3 tests/fetch_oauth_original_test.py

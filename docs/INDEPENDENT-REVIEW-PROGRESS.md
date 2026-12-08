@@ -109,3 +109,98 @@ integration, user data, protected execution, binary provision or foreign writes.
 Protected handoff remains the separately reviewed `2aa2d52495bbe09176778944cd955994b24b3404`
 milestone/PR62; this candidate does not silently replace that pin. Whole-product
 review and COMMUNITY-MOD READY are not claimed.
+
+## 2026-12-08: qualified formatter/edit/readback reception (AGENT PR26)
+
+The preceding receiver `d495f9edb2db418953caf0d720b092d138a98123` is now
+independently terminal-qualified by exact push `47952754488`: portable-core
+`147094849829`, baseline `147094850197`, x64 units `147094850174`, x86 units
+`147094850251`, SDK `147095468414` all SUCCESS. All ten actual SDK hard steps
+SUCCESS, including package and real predecessor upgrades; zero artifacts.
+SDK logs independently contain the persistent-store eleven-check proof for
+both Win32 and x64. Optional authorized-discogs-live was skipped separately.
+
+Receive immutable CHAT donor `7b279c65da7ab6582200af54c15c3588397a0c2f`,
+parent `3b6c49d422acdc4d474e66005e8df208bfb7fe90`, exact push `47939598442`.
+Independently verify all five required jobs and ten SDK hard steps SUCCESS,
+artifacts=0. Jobs: baseline `147049286702`, portable `147049287102`, x64
+`147049287234`, x86 `147049287353`, SDK `147049965310`. Actual shared Git
+ancestor remains `2b375f85161e57244ae667acbc505bc421dd52a2`. This explicitly
+supersedes the preceding block's deferral of this donor; it does not replace
+the protected OAuth milestone or turn donor CI into receiver evidence.
+
+### Independently reviewed original paths and contracts
+
+- `find_release_tree.cpp/h::run_hook_columns` and its init/filter/update/expand
+  callers: shared mutable hook and uninitialized borrowed file-info pointer
+  removed. Per synchronous call, retain exact artist/master/release objects,
+  use owned empty file_info_impl, validate packed coordinates and strict IDs.
+  Complete private staged children must match the canonical live master; reject
+  foreign, incomplete, null and malformed rows before running titleformat.
+  The live parent's fields and staged child's fields remain deliberately distinct.
+- `tasks.cpp/h` master start/run/success/abort/error, dialog forwarding and both
+  active native edit controls: capture HWND/epoch/text before modeless work.
+  Edited/A-B-A/replaced/unavailable controls deny autofill independently of data
+  acceptance. Tree completion rechecks parent selection and current edit before
+  writing; scoped publication suppresses synchronous selection autofill and
+  resets on exceptions. Registry/request/copy-failure cleanup remains intact.
+- `scripts/mapping_upgrade_picker.py::enter_path/write`, strict read/identity
+  fences and churn regressions: wait only for initial observational readback
+  on the same unique native target within five seconds. No read while unusable,
+  no input replay, no changed owner/foreground/field/button identity acceptance.
+  Post-entry and confirmation checks stay strict. An attempted entry is terminal
+  for replay purposes even after failure. This fixes the already demonstrated
+  initial-readiness upgrade failure; it is not a general retry mechanism.
+- Reconcile actual native QA, PowerShell host reader, portable/MSVC wiring,
+  supplemental source contracts and original callback/formatter fixtures. Keep
+  the independently qualified persistent-store fix and every existing hard gate.
+
+Five receiving file conflicts were resolved explicitly: workflow, MSVC test
+runner, host GUI gate, native QA evidence and source contracts. Union both test
+sets and native evidence requirements; use distinct MSVC formatter exit 107.
+Keep the original PR26 workflow trigger header unchanged; do not import PR27's
+additional push route. Preserve own cache/request receipts and production
+multiformat.h. No PR merge, reset, force or donor ref update. Eighteen donor
+source/test/document paths received; this incremental review receipt is the
+nineteenth receiving path. Exact resulting SHA/parent/files/CI in task result.
+
+### Actual tests and boundaries
+
+Original formatter fixture has 35 checks: exact row contexts, staged/live field
+separation, invalid/foreign/incomplete/overflow/null inputs, object retention
+during replacement and formatter exceptions. Add three independent receiver
+checks for a nested inner child-format call preserving the outer master context
+and executing exactly two calls. Actual callback fixture retains all three
+AGENT copy-failure cases plus four donor edit-ownership cases: 32 checks. Native
+original staged publication verifies denied autofill preserves the sentinel
+while data publishes; actual EN_CHANGE A-B-A changes the edit epoch. Both GUI
+gates additionally require TREE_FORMATTER_IDENTITY=PASS alongside the existing
+PERSISTENT_STORE proof. These receiving native tests require the new exact SHA.
+
+Initial local `python3 tests/tree_formatter_original_test.py` execution failed
+with `LeakSanitizer does not work under ptrace`; the same corrected fixture
+passes ASan/UBSan with invoking-process-only ASAN_OPTIONS=detect_leaks=0. Local
+callback/store fixtures have the same documented restriction. Published CI
+commands and default sanitizers remain unchanged. No local SDK/native PASS is
+inferred from synthetic SDK/window boundaries. Receiving full CI is PENDING
+at source submission; native, package and both predecessor upgrades cannot be
+claimed until actual terminal step readback.
+
+All 60 current portable workflow commands were executed locally and passed.
+The picker suite ran 73 tests (including 49 churn tests); the separate package
+upgrade selftest ran 161 tests. Registry 1024, callback 32, formatter 35 and
+persistent-store 11/50 assertion receipts were observed. Workflow trigger header
+is byte-identical to the receiving parent; own persistent-store source/tests
+are unchanged. LeakSanitizer exclusions above are local only.
+
+Performance/latency/RSS before-after for formatter/edit/readback: NOT_MEASURED;
+no paired representative native workload on identical baseline/candidate host
+and compiler yet. The safe context ownership and bounded readback are correctness
+changes, not a measured UI speedup. Preserve the previous immutable allocation
+comparison rather than silently treating this new HEAD as that measurement.
+
+Next after terminal receiver CI: reproduce field-name/parameter boundary
+hypotheses, finish original process_function/string_encoded_array review, and
+continue native version-child eviction/replacement only as a coherent later
+qualified block. Whole-product DoD, protected OAuth and owner acceptance remain
+open; no new license investigation, distribution or real-media writes.

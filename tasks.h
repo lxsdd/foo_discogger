@@ -338,6 +338,9 @@ private:
     std::uint64_t m_search_ticket = 0; // Reject a master expansion from a previous search.
     std::uint64_t m_filter_ticket = 0; // A filter edit/rebuild invalidates the original master row.
     pfc::string8 m_filter_text; // Reject silent programmatic filter changes as well.
+    pfc::string8 m_release_edit_text;
+    HWND m_release_edit_window = nullptr;
+    std::uint64_t m_release_edit_ticket = 0;
     discogger_async::version_request_registry::lease m_version_request;
 
 	void safe_run(threaded_process_status& p_status, abort_callback& p_abort) override;

@@ -127,7 +127,7 @@ public:
 	bool set_node_expanded(t_size master_id, int& state, bool build);
 
 	void expand_releases(const pfc::string8& filter, t_size master_index, t_size master_list_pos);
-	void on_expand_master_release_done(const MasterRelease_ptr& master_release, int list_index, threaded_process_status& p_status, abort_callback& p_abort, const MasterRelease_ptr& staged_master = nullptr);
+	void on_expand_master_release_done(const MasterRelease_ptr& master_release, int list_index, threaded_process_status& p_status, abort_callback& p_abort, const MasterRelease_ptr& staged_master = nullptr, bool allow_autofill = true);
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
     bool runner_qa_staged_master_publication(); // Native original-host test only.
     bool runner_qa_preview_child_filter();
@@ -148,7 +148,6 @@ public:
 
 	LRESULT apply_filter(pfc::string8 strFilter, bool brolemain, bool force_redraw, bool force_rebuild, threaded_process_status& p_status, abort_callback& p_abort);
 
-	titleformat_hook_impl_multiformat_ptr get_hook() { return m_hook; }
 
 	int current_cache_generation() { return m_rt_cache.get_Version(); }
 	const Artist_ptr Get_Artist();
@@ -224,7 +223,8 @@ public:
 
 private:
 
-	pfc::string8 run_hook_columns(row_col_data& row_data, int item_data);
+	pfc::string8 run_hook_columns(row_col_data& row_data, int item_data,
+        const MasterRelease_ptr& staged_master = nullptr);
 
 	//setters/getters...
 
@@ -290,6 +290,7 @@ private:
 	QueryDefMap m_current_qdm;
 
 	bool m_dispinfo_enabled;
+    bool m_async_master_publication = false;
 
 	size_t m_post_selection_param;
 
@@ -310,8 +311,6 @@ private:
 	metadb_handle_list m_items;
 
 	playable_location_impl m_location;
-	file_info_impl* m_info_p;
-	titleformat_hook_impl_multiformat_ptr m_hook;
 
 	friend class release_tree_cache;
 };

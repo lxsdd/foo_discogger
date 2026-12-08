@@ -1,0 +1,11 @@
+# R12 — isolated exact release-row formatter
+
+CHAT parent 3b6c49d422acdc4d474e66005e8df208bfb7fe90, exact push 47934282988: five mandatory jobs and ten SDK hard gates completed successfully, zero artifacts. Current controller ea533296b7350ad807c49c4a318baf183cf09314, unchanged CHAT route.
+
+Reapply the reviewed R11 archive formatter to its pinned original method (2772 bytes FNV1a 9c0764bd; archive replacement 3728 bytes FNV1a bdf66518), remove all 18 shared-hook sites and both obsolete shared hook and uninitialized file-info pointer members. Supply an owned empty file_info_impl per formatting call. Exact current artist, canonical master and live/staged child are retained locally and strictly parsed. Actual titleformat semantics may still perform lazy reads; this is not a network-free formatting guarantee. Native original staged-master QA now rejects foreign, incomplete and malformed stages before mutation, and requires the accepted real child cache row. Both host GUI evidence paths must report TREE_FORMATTER_IDENTITY=PASS.
+
+Archive replay: 38 formatter checks and 83 portable cache checks in GCC/Clang sanitizer and GCC checked-iterator modes, 9999 edge rows and 12/12 mutations; local synthetic allocation barrier passed. The receiving formatter fixture removes the still-offline cache-transaction composition and exercises the changed method with local empty file-info, 32/32 GCC ASan/UBSan checks using the pinned method/coordinate excerpts. Native MSVC x86/x64 and exact receiving CI remain mandatory.
+
+Review donor f6fcb488d1037089bf026b7025400824368e73c3, parent 8735a4135c4831df0bb6c8a30e6c390574448760, exact push 47932311966: five mandatory jobs, ten SDK hard gates passed, zero artifacts. True shared ancestor 2b375f85161e57244ae667acbc505bc421dd52a2. Import only the actual callback fixture's copy-failure injection and distinct-lease/retry regression, preserving CHAT's four release-edit epoch cases; no donor production overwrite. Receiver CI separately required.
+
+Still open: native version-child detachment, eviction, replacement and partial-preview upgrade integration. The portable R11 cache helper remains in the verified local archive until its native lifecycle is integrated. No claim of full native cache replacement or protected OAuth acceptance, no real media writes, release, merge, or changes to PR26.

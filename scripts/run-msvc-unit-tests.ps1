@@ -128,6 +128,9 @@ $Commands.Add("python `"$PersistentOriginalTest`" --compiler cl")
 $Commands.Add('if errorlevel 1 exit /b 105')
 $Commands.Add("python `"$PersistentOriginalTest`" --compiler cl --mode metrics")
 $Commands.Add('if errorlevel 1 exit /b 106')
+$FormatterOriginalTest = Join-Path $Repo 'tests/tree_formatter_original_test.py'
+$Commands.Add("python `"$FormatterOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 107')
 $Commands.Add('exit /b 0')
 [IO.File]::WriteAllLines($Batch, $Commands, [Text.Encoding]::ASCII)
 Write-Host "Compiling portable Discogger unit tests with MSVC for $Architecture."

@@ -1783,10 +1783,12 @@ assert tree_source.count("discogger_tree::count_cached_tracks(release)") == 2
 tree_hooks = tree_source[tree_source.index("pfc::string8 CFindReleaseTree::run_hook_columns("):
                          tree_source.index("void CFindReleaseTree::rebuild_treeview()")]
 assert "discogger_tree::valid_row_indices(kind" in tree_hooks
-assert "if (!m_find_release_artist) return unavailable();" in tree_hooks
+assert "const Artist_ptr artist = m_find_release_artist;" in tree_hooks
+assert "if (!artist) return unavailable();" in tree_hooks
 assert "if (!master) return unavailable();" in tree_hooks
-assert "if (kind == discogger_tree::row_kind::subrelease &&" in tree_hooks
-assert "if (kind == discogger_tree::row_kind::standalone &&" in tree_hooks
+assert "release = children->sub_releases[myparam.release_ndx];" in tree_hooks
+assert "release = artist->releases[myparam.release_ndx];" in tree_hooks
+assert "kind != discogger_tree::row_kind::master && !release" in tree_hooks
 assert "main_release->id" not in tree_hooks
 assert "row_data.id = -1;" in tree_hooks
 assert "row_data.col_data_list.emplace_back(0, label);" in tree_hooks
@@ -4401,3 +4403,49 @@ assert "'tests/persistent_store_original_test.py'" in (root / 'scripts/run-msvc-
 assert 'store_checks = run_persistent_store_qa();' in (root / 'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('PERSISTENT_STORE=PASS checks=11 writes=1000')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
 print('PASS: original persistent store regressions wired to portable, MSVC and native host gates.')
+# Native edit ownership is independent of permission to accept version data.
+assert 'COMMAND_HANDLER(IDC_RELEASE_URL_TEXT, EN_CHANGE, OnReleaseEditChanged)' in search_dialog_h
+assert 'COMMAND_HANDLER(IDC_RELEASE_MINI_URL_TEXT, EN_CHANGE, OnReleaseEditChanged)' in search_dialog_h
+assert 'if (control && control == m_edit_release) m_release_edit_epoch.begin();' in search_dialog_h
+assert 'm_release_edit_ticket = dialog->current_release_edit_request();' in expand_parts
+assert 'edit == m_release_edit_window && ::IsWindow(edit)' in expand_foreground
+assert 'current_release_edit_request() == m_release_edit_ticket' in expand_foreground
+assert 'm_staged_master, allow_autofill' in expand_foreground
+assert 'm_dlg->current_release_edit_request() != edit_ticket' in master_completion
+assert 'TreeView_GetSelection(m_hwndTreeView) != parent_at_entry' in master_completion
+assert '!pfc::string8(uGetWindowText(edit_at_entry)).equals(initial_edit)' in master_completion
+assert 'm_async_master_publication' in selection_changed_frag
+assert master_completion.index('if (!allow_autofill ||') < master_completion.index('uSetWindowText(m_edit_release, std::to_string(autofill_id).c_str());')
+assert 'Native release edit epoch did not supersede pending autofill.' in search_dialog_cpp
+print('PASS: asynchronous master data acceptance cannot overwrite a superseding release edit or selection.')
+
+# Initial readback may wait for readiness, but cannot replay input or accept
+# changed identity; post-entry snapshot and confirmation remain strict.
+picker_entry = picker_source.split('    def enter_path(self, edit, path):', 1)[1].split('    def write(self, edit, path):', 1)[0]
+assert picker_entry.count('type_exact(') == 1
+assert picker_entry.index('type_exact(') < picker_entry.index('def settled():')
+assert 'require(len(fields) == 1' in picker_entry
+assert 'self.same_field_identity(selected, current)' in picker_entry
+assert 'self.same_field_identity(selected, live)' in picker_entry
+assert 'if not (current.usable and live.usable):' in picker_entry
+assert 'return self.read(edit) == path' in picker_entry
+assert "self.d.wait(settled, 'native filename text entry', 5)" in picker_entry
+assert picker_write.index('self.entry_attempted = True') < picker_write.index('self.enter_path(edit, path)')
+print('PASS: bounded initial readback with no input replay and unchanged strict confirmation.')
+
+# Formatter context must be scoped to the exact synchronous call.
+assert "titleformat_hook_impl_multiformat hook(&artist);" in tree_hooks
+assert "if (master) hook.set_master(&master);" in tree_hooks
+assert "if (release) hook.set_release(&release);" in tree_hooks
+assert "!staged_master->loaded_releases || staged_master == master" in tree_hooks
+assert "staged_master->id != master->id" in tree_hooks
+assert "parse_positive_discogs_id(master->id.get_ptr(), id)" in tree_hooks
+assert "parse_positive_discogs_id(release->id.get_ptr(), id)" in tree_hooks
+assert "file_info_impl row_info;" in tree_hooks
+assert tree_hooks.count("m_location, &row_info, &hook") == 3
+assert "m_hook" not in tree_source and "m_info_p" not in tree_source
+assert 'python3 tests/tree_formatter_original_test.py' in (root / '.github/workflows/validation.yml').read_text()
+assert "'tests/tree_formatter_original_test.py'" in (root / 'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'TREE_FORMATTER_IDENTITY=PASS' in (root / 'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('TREE_FORMATTER_IDENTITY=PASS')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: isolated exact-object release-row formatting.")
