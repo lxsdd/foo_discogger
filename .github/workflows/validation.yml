@@ -81,6 +81,8 @@ jobs:
         run: python3 tests/tree_formatter_original_test.py
       - name: Original packed-coordinate edition insertion and retry regressions
         run: python3 tests/version_insert_original_test.py
+      - name: Original packed-coordinate cache and native publication models
+        run: python3 tests/version_publication_original_test.py
       - name: Original OAuth ownership, concurrent signing and stale exchange regressions
         run: |
           python3 tests/fetch_oauth_original_test.py

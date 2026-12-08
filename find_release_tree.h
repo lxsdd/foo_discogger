@@ -258,6 +258,7 @@ private:
 
 	void rebuild_treeview();
     bool materialize_version_rows(size_t, HTREEITEM, size_t&);
+    bool publish_staged_version_rows(const MasterRelease_ptr&, const MasterRelease_ptr&, size_t, HTREEITEM, const pfc::string8&, abort_callback&);
 	void context_menu(size_t param_mr, POINT screen_pos);
 
 	LRESULT OnReleaseTreeGetInfo(WORD, LPNMHDR hdr, BOOL&);

@@ -134,6 +134,9 @@ $Commands.Add('if errorlevel 1 exit /b 107')
 $VersionInsertOriginalTest = Join-Path $Repo 'tests/version_insert_original_test.py'
 $Commands.Add("python `"$VersionInsertOriginalTest`" --compiler cl")
 $Commands.Add('if errorlevel 1 exit /b 108')
+$VersionPublicationOriginalTest = Join-Path $Repo 'tests/version_publication_original_test.py'
+$Commands.Add("python `"$VersionPublicationOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 109')
 $Commands.Add('exit /b 0')
 [IO.File]::WriteAllLines($Batch, $Commands, [Text.Encoding]::ASCII)
 Write-Host "Compiling portable Discogger unit tests with MSVC for $Architecture."

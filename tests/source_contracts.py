@@ -2456,21 +2456,25 @@ assert "PFC_ASSERT(core_api::is_main_thread());" in master_completion
 assert "!master_release || !m_find_release_artist || list_index < 0" in master_completion
 assert "static_cast<size_t>(list_index) >= original_rows->size()" in master_completion
 assert master_completion.index("original_rows->size()") < master_completion.index("m_rt_cache.expand_releases(")
-assert "staged_master->id != master_release->id" in master_completion
-assert "master_release->sub_releases = staged_master->sub_releases;" in master_completion
-assert "child->master_release = master_release;" in master_completion
-assert "child->master_id = master_release->id;" in master_completion
-assert master_completion.index("child->master_release = master_release;") < master_completion.index("master_release->sub_releases = staged_master->sub_releases;")
-assert "master_release->loaded_releases = true;" in master_completion
-assert master_completion.index("m_find_release_artist->master_releases[selected_row.master_ndx] != master_release") < master_completion.index("master_release->sub_releases = staged_master->sub_releases;")
+assert "master_release->sub_releases = staged_master->sub_releases;" not in master_completion
+assert "publish_staged_version_rows(master_release,staged_master,selected_row.master_ndx," in master_completion
+assert master_completion.index("m_find_release_artist->master_releases[selected_row.master_ndx] != master_release") < master_completion.index("publish_staged_version_rows(")
+version_publication = tree_source.split("bool CFindReleaseTree::publish_staged_version_rows(",1)[1].split("// from dlg callback",1)[0]
+assert "staged->id != master->id" in version_publication
+assert "child->master_release=master;" in version_publication
+assert "child->master_id=master->id;" in version_publication
+assert version_publication.index("child->master_release=master;") < version_publication.index("publish_version_cache<mounted_param>")
+assert "commit_prepared_version_children(*master,prepared);" in version_publication
+assert "master.sub_releases.move_from(prepared);" in tree_source
+assert "master.loaded_releases=true;" in tree_source
 assert "runner_qa_staged_master_publication()" in tree_source
 assert "DISCOGGER_NATIVE_MASTER_STAGED_PUBLICATION_QA=PASS" in (root / "find_release_dialog.cpp").read_text(encoding="utf-8-sig")
 assert "DISCOGGER_NATIVE_PARTIAL_MASTER_INDEX_QA=PASS" in (root / "find_release_dialog.cpp").read_text(encoding="utf-8-sig")
 assert "discogger_master::find_partial_version_index(" in parsed_releases
 assert "master_release->sub_releases[found_i]->id" in parsed_releases
 assert "master_release->sub_releases[i]->id" not in parsed_releases[parsed_releases.index("void Discogs::parseMasterVersions("):parsed_releases.index("void Discogs::parseArtist(")]
-assert "static_cast<size_t>(list_index) >= vec_items->size()" in master_completion
-assert master_completion.index("vec_items->size()") < master_completion.index("vec_items->at(list_index)")
+assert "find_vec_by_lparam(*vec_items,parent_key,accepted_row);" in master_completion
+assert master_completion.index("accepted_row==vec_items->end()") < master_completion.index("accepted_row->first->first")
 print("PASS: asynchronous master tree updates guard stale artist and row indices.")
 
 
@@ -4460,3 +4464,19 @@ assert "'tests/version_insert_original_test.py'" in (root / 'scripts/run-msvc-un
 assert 'TREE_VERSION_INSERT=PASS' in (root / 'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('TREE_VERSION_INSERT=PASS')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: native edition insertion and retry evidence wired.")
+
+# R16 canonical graph and cache commit precedes native materialization.
+assert 'discogger_tree::publish_version_cache<mounted_param>' in tree_source
+assert 'std::is_same_v<decltype(master.sub_releases),' in tree_source
+assert 'old_children.emplace_back(child,child->id);' in version_publication
+assert 'm_rt_cache.m_vec_filter.swap(prepared_filter);' in version_publication
+assert 'if (!still_current() || !materialize_version_rows(' in master_completion
+assert 'accepted_handle != parent_at_entry || !still_current()' in master_completion
+publication_header=(root/'discogger_version_publication.h').read_text()
+assert publication_header.index('detach_version_children<Coordinates>') < publication_header.index('plan.commit_detached(') < publication_header.index('commit_graph();')
+assert 'python3 tests/version_publication_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
+assert "'tests/version_publication_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'TREE_VERSION_REPLACEMENT=PASS' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('TREE_VERSION_REPLACEMENT=PASS')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+assert 'b95727c77073280f33761bd49f6431f047baa32c' in (root/'scripts/probe-official-sdk.ps1').read_text()
+print("PASS: staged native edition replacement and SDK transfer evidence wired.")

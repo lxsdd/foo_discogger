@@ -26,6 +26,20 @@ if ($LASTEXITCODE -ne 0 -or $actualCommit -cne $TemplateCommit -or
     $actualTree -cne $TemplateSdkTree) {
     throw 'Pinned SDK template Git commit/tree mismatch.'
 }
+# R16 concrete default-allocator version child transfer is source-audited
+# only for these exact official SDK files. Any later SDK must be re-reviewed.
+$VersionTransferPins = @{
+    'vendor/sdk/pfc/array.h' = 'b95727c77073280f33761bd49f6431f047baa32c'
+    'vendor/sdk/pfc/alloc.h' = 'faa657e89e59ffffbd2958855a10deded2fe8a71'
+    'vendor/sdk/pfc/primitives.h' = 'c339a956a70acaad55c78344becf49876938585a'
+}
+foreach ($entry in $VersionTransferPins.GetEnumerator()) {
+    $observed = (& $Git -C $TemplateCheckout rev-parse ('HEAD:' + $entry.Key)).Trim()
+    if ($LASTEXITCODE -ne 0 -or $observed -cne $entry.Value) {
+        throw ('Version publication SDK transfer source changed: ' + $entry.Key)
+    }
+}
+Write-Host 'DISCOGGER_VERSION_TRANSFER_SDK_PINS=PASS files=3'
 $manifest = Get-Content -LiteralPath (Join-Path $TemplateCheckout 'SDK-PIN.json') -Raw | ConvertFrom-Json
 if ($manifest.sdk_version -cne $SdkVersion -or
     $manifest.upstream_url -cne $ExpectedUrl -or
