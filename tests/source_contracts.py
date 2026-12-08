@@ -3093,7 +3093,11 @@ assert identity_header.count("id = canonical_release_id(number);") == 2
 assert "seen.emplace(canonical_id)" in artist_ids
 assert "hits.push_back({canonical_id, std::string(title)})" in artist_ids
 assert "release_id = canonical_id.c_str();" in master_ids
-assert "discogger_search::canonical_release_id(child_id.c_str())).second" in master_ids
+master_identity_stage = master_ids.split("MasterRelease_ptr Discogs::stageMasterVersionPages(", 1)[1].split("void Discogs::parseArtist(", 1)[0]
+assert "const auto canonical_id = discogger_search::canonical_release_id(child_id.c_str());" in master_identity_stage
+assert "page_release_ids.emplace(canonical_id).second" in master_identity_stage
+assert master_identity_stage.index("discogger_search::canonical_release_id(child_id.c_str())") < master_identity_stage.index("page_release_ids.emplace(canonical_id).second")
+assert master_identity_stage.index("page_release_ids.emplace(canonical_id).second") < master_identity_stage.index("page_release_order.push_back(canonical_id)")
 assert "seen_masters.emplace(discogger_search::canonical_release_id(" in native_preview
 assert "seen_releases.emplace(discogger_search::canonical_release_id(" in native_preview
 assert "Native Discogs numeric identity dedup failed." in native_preview
