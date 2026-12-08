@@ -4519,7 +4519,7 @@ assert 'dirty = false;' in encoded_setters
 assert 'python3 tests/encoded_array_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
 assert "'tests/encoded_array_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 assert 'encoded_array_checks = run_encoded_array_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
-assert "$evidence.Contains('ENCODED_ARRAY=PASS checks=67')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+assert "$evidence.Contains('ENCODED_ARRAY=PASS checks=85')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: original encoded array replacement and native evidence wired.")
 
 # R20: original delimiter regression and native evidence are additive.
@@ -4715,3 +4715,11 @@ assert '"X (Radio Edit)", "x [Extended Mix]"' in domain_qa
 assert 'tests/short_mix_test.cpp' in host_wf
 assert "'short_mix_test.cpp'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 print("PASS: strict short-track version conflict and unchanged discovery threshold.")
+
+# R54: explicit forced shape and replacement must not publish invalid depth.
+force_shape_source=(root/'string_encoded_array.cpp').read_text(encoding='utf-8-sig')
+force_shape=force_shape_source.split('void string_encoded_array::force_array(',1)[1].split('\n}\n',1)[0]
+assert 'depth > encoded_array_depth_limit' in force_shape and 'expand_depth(depth);' in force_shape
+replace_shape=force_shape_source.split('void string_encoded_array::set_item(',1)[1].split('\n}\n',1)[0]
+assert 'i >= get_width()' in replace_shape and 'v.m_depth >= encoded_array_depth_limit' in replace_shape
+assert replace_shape.index('const string_encoded_array stable(v);') < replace_shape.index('sub_array[i] = stable;')
