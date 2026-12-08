@@ -46,6 +46,8 @@ $Sources = @(
     'release_tree_snapshot_test.cpp',
     'version_requests_test.cpp',
     'version_expand_test.cpp',
+    'tree_text_test.cpp',
+    'pending_expansion_test.cpp',
     'write_safety_test.cpp',
     'tag_deletion_preflight_test.cpp',
     'multivalue_fields_test.cpp',
@@ -163,6 +165,9 @@ $Commands.Add('if errorlevel 1 exit /b 116')
 $ArtworkVisibleOriginalTest = Join-Path $Repo 'tests/artwork_visible_original_test.py'
 $Commands.Add("python `"$ArtworkVisibleOriginalTest`" --compiler cl")
 $Commands.Add('if errorlevel 1 exit /b 118')
+$TrackerOriginalTest = Join-Path $Repo 'tests/tree_tracker_original_test.py'
+$Commands.Add("python `"$TrackerOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 117')
 $Commands.Add('exit /b 0')
 [IO.File]::WriteAllLines($Batch, $Commands, [Text.Encoding]::ASCII)
 Write-Host "Compiling portable Discogger unit tests with MSVC for $Architecture."

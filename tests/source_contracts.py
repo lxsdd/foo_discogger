@@ -1780,6 +1780,13 @@ assert "hdr == nullptr || hdr->hwndFrom != m_hwndTreeView" in tree_frag
 assert "cit == cache_ptr->cache.end() || cit->second.first.col_data_list.empty()" in tree_frag
 assert tree_frag.index("cit == cache_ptr->cache.end()") < tree_frag.index("if (pItem->mask & TVIF_TEXT)")
 assert tree_frag.count("cache_ptr->cache.find(lparam)") == 1
+assert 'pItem->pszText != LPSTR_TEXTCALLBACKW && pItem->cchTextMax > 0' in tree_frag
+assert 'discogger_tree::copy_display_text(pItem->pszText,' in tree_frag
+assert '_tcscpy_s(pItem->pszText' not in tree_frag
+assert 'display.item.cchTextMax=1;' in tree_source
+assert 'display.item.pszText=LPSTR_TEXTCALLBACKW;' in tree_source
+assert 'tests/tree_text_test.cpp' in host_wf
+assert "'tree_text_test.cpp'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 assert tree_source.count("discogger_tree::count_cached_tracks(release)") == 2
 tree_hooks = tree_source[tree_source.index("pfc::string8 CFindReleaseTree::run_hook_columns("):
                          tree_source.index("void CFindReleaseTree::rebuild_treeview()")]
@@ -4610,6 +4617,17 @@ assert 'VERSION_EXPAND_ADMISSION=PASS' in (root/'tests/native-media-writer-qa.in
 assert "$evidence.Contains('VERSION_EXPAND_ADMISSION=PASS')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: native expansion request admission, retry and programmatic restoration fences.")
 
+# R31: native presentation intent is per master and independent of worker leases.
+assert 'm_pending_version_hits.remember(live.hItem,m_rt_cache.get_Version());' in version_expanding_frag
+assert 'm_pending_version_hits.cancel(live.hItem);' in version_expanding_frag
+assert 'm_pending_version_hits.take(parent_at_entry,accepted_generation)' in tree_source
+assert tree_source.count('m_pending_version_hits.clear();') >= 3
+assert 'runner_qa_pending_expansion()' in tree_source
+assert 'Native parallel master expansion intents interfered.' in (root/'find_release_dialog.cpp').read_text()
+assert 'tests/pending_expansion_test.cpp' in host_wf
+assert "'pending_expansion_test.cpp'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+print("PASS: independent native master expansion intents and completion fences.")
+
 # R28: freeze the version scope before pagination changes child count.
 assert full_versions_source.index('const bool full_versions') < full_versions_source.index('stage_master_pages<MasterRelease_ptr>')
 assert 'parseMasterVersions(roots[page], staged.get(), parse_mode, true);' in full_versions_source
@@ -4637,3 +4655,18 @@ assert 'Native stale removal mask changed visible rows.' in matching_qa
 assert 'python3 tests/artwork_visible_original_test.py' in host_wf
 assert "'tests/artwork_visible_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 print("PASS: artwork visible identity and current removal mask regression wiring.")
+
+# R32: initial tag tracking must not adopt a contradictory master or stale position.
+tracker_scan = tree_source.split('void CFindReleaseTree::init_tracker_i(',1)[1].split('void CFindReleaseTree::init_titles(',1)[0]
+assert 'tracer.master_i = tracer.master_pos = tracer.release_pos = none;' in tracker_scan
+assert 'master_count != artist->master_releases.get_count()' in tracker_scan
+assert '(!explicit_master || static_cast<size_t>(provider_master) == tracer.master_id)' in tracker_scan
+assert 'if (explicit_master || !release || !coord.is_nmrelease()' in tracker_scan
+assert 'atoi(' not in tracker_scan and 'tracer.master_tag =' not in tracker_scan
+assert 'runner_qa_tracker_identity()' in tree_source
+assert 'Native tagged master/release tracker identity failed.' in (root/'find_release_dialog.cpp').read_text()
+assert 'TRACKER_IDENTITY=PASS' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('TRACKER_IDENTITY=PASS')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+assert 'python3 tests/tree_tracker_original_test.py' in host_wf
+assert "'tests/tree_tracker_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+print("PASS: strict initial tagged master/release tracker and native evidence.")

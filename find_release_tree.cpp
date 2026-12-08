@@ -10,6 +10,7 @@
 #include "find_release_dialog.h"
 #include "find_release_tree.h"
 #include "discogger_tree_snapshot.h"
+#include "discogger_tree_text.h"
 #include "discogger_version_publication.h"
 #include "discogger_version_insert.h"
 #include "discogger_win32_version_tree.h"
@@ -99,6 +100,7 @@ void CFindReleaseTree::rebuild_treeview() {
 
 	SendMessage(m_hwndTreeView, WM_SETREDRAW, 0, 0);
 	m_hit = nullptr;
+    m_pending_version_hits.clear();
 		TreeView_DeleteAllItems(m_hwndTreeView);
 	SendMessage(m_hwndTreeView, WM_SETREDRAW, 1, 0);
 
@@ -607,80 +609,83 @@ std::pair<rppair_t, rppair_t> CFindReleaseTree::update_releases(const pfc::strin
 	return res;
 }
 
-void CFindReleaseTree::init_tracker_i(Artist_ptr artist, pfc::string8 filter_master, pfc::string8 filter_release, bool expanded, bool fast) {
+void CFindReleaseTree::init_tracker_i(Artist_ptr artist, pfc::string8 filter_master, pfc::string8 filter_release, bool /*expanded*/, bool fast) {
+    if (!m_idtracer_p) return;
+    auto& tracer = *m_idtracer_p;
+    const bool requested = tracer.has_amr() || tracer.release_tag;
+    const size_t none = pfc_infinite;
+    tracer.master_i = tracer.master_pos = tracer.release_pos = none;
+    tracer.release_i = mounted_param();
+    if (!artist || !requested) return;
 
-	t_size ires = 0;
-	bool filtered = filter_master.get_length() > 0;
-	bool matches_master = true;
-	bool matches_release = true;
-	m_idtracer_p->master_i = pfc_infinite;
-	m_idtracer_p->release_i = pfc_infinite;
-	if (!artist) {
-		return;
-	}
-	int pos = -1;
-	if (m_idtracer_p->has_amr() || m_idtracer_p->release_tag) {
-		int master_ndx = 0; int release_ndx = 0; bool master_done = false; bool release_done = false;
-		for (size_t walk = 0; walk < artist->search_order_master.get_size(); walk++) {
-			if (master_done && release_done && fast) break;
-			bool bmaster = artist->search_order_master[walk];
-			if (bmaster) {
-				MasterRelease_ptr mr_p = artist->master_releases[master_ndx];
-				if (filtered)
-					matches_master = !stricmp_utf8(mr_p->title, filter_master);
+    const auto valid_id = [](size_t id) { return id > 0 && id <= static_cast<size_t>(INT_MAX); };
+    const auto matches_id = [&](const pfc::string8& raw, size_t expected) {
+        unsigned long parsed = 0;
+        return valid_id(expected) && discogger_search::parse_positive_discogs_id(raw.get_ptr(), parsed) &&
+            static_cast<size_t>(parsed) == expected;
+    };
+    const auto matches_title = [](const pfc::string8& title, const pfc::string8& filter) {
+        return !filter.get_length() || !stricmp_utf8(title, filter);
+    };
+    // Validate the search order before deriving any positional identity.
+    size_t master_count = 0, release_count = 0;
+    for (size_t walk = 0; walk < artist->search_order_master.get_count(); ++walk) {
+        if (artist->search_order_master[walk]) ++master_count;
+        else ++release_count;
+    }
+    if (master_count != artist->master_releases.get_count() ||
+        release_count != artist->releases.get_count()) return;
 
-				if (matches_master && atoi(artist->master_releases[master_ndx]->id) == m_idtracer_p->master_id) {
-					pos++;
-					m_idtracer_p->master_i = master_ndx;
-					m_idtracer_p->master_pos = pos;
-
-					master_done = true;
-				}
-				for (size_t j = 0; j < artist->master_releases[master_ndx]->sub_releases.size(); j++) {
-					Release_ptr r_p = artist->master_releases[master_ndx]->sub_releases[j];
-					if (filtered) {
-						matches_release = !stricmp_utf8(r_p->title, filter_release);
-					}
-
-					if (matches_release && atoi(artist->master_releases[master_ndx]->sub_releases[j]->id) == m_idtracer_p->release_id) {
-						bool bmaster_fault = m_idtracer_p->master_i != master_ndx;
-						if (bmaster_fault) {
-								pfc::string8 logmsg = "Error: Master/Release mismatch";
-								log_msg(logmsg);
-						}
-						m_idtracer_p->release_i = mounted_param(master_ndx, j, true, true);
-						m_idtracer_p->release_pos = pos + j;
-						if (!m_idtracer_p->master_tag || bmaster_fault) {
-							m_idtracer_p->master_i = master_ndx;
-							m_idtracer_p->master_pos = pos;
-							m_idtracer_p->master_tag = true;
-						}
-						release_done = true;
-						break;
-					}
-				}
-			}
-			else {
-				Release_ptr r_p = artist->releases[release_ndx];
-				if (filtered)
-					matches_release = !stricmp_utf8(r_p->title, filter_release);
-
-				if (matches_release && atoi(artist->releases[release_ndx]->id) == m_idtracer_p->release_id) {
-					pos++;
-					m_idtracer_p->release_i = mounted_param(pfc_infinite, release_ndx, false, true);
-					m_idtracer_p->release_pos = pos;
-					m_idtracer_p->master_i = pfc_infinite;
-					m_idtracer_p->master_pos = -1;
-
-					release_done = true; master_done = true;
-				}
-			}
-			if (bmaster)
-				master_ndx++;
-			else
-				release_ndx++;
-		}
-	}
+    const bool explicit_master = tracer.has_master();
+    if (explicit_master && !valid_id(tracer.master_id)) return;
+    size_t master_ndx = 0, release_ndx = 0, pos = 0;
+    for (size_t walk = 0; walk < artist->search_order_master.get_count(); ++walk) {
+        if (artist->search_order_master[walk]) {
+            const size_t mi = master_ndx++;
+            const auto& master = artist->master_releases[mi];
+            const size_t parent_pos = pos++;
+            if (!master) continue;
+            const mounted_param parent(mi, none, true, false);
+            unsigned long provider_master = 0;
+            const bool master_ok = parent.is_master() &&
+                discogger_search::parse_positive_discogs_id(master->id.get_ptr(), provider_master) &&
+                (!explicit_master || static_cast<size_t>(provider_master) == tracer.master_id) &&
+                matches_title(master->title, filter_master);
+            if (master_ok && explicit_master && tracer.master_i == none) {
+                tracer.master_i = mi;
+                tracer.master_pos = parent_pos;
+            }
+            for (size_t j = 0; j < master->sub_releases.get_count(); ++j) {
+                const size_t child_pos = pos++;
+                const auto& child = master->sub_releases[j];
+                const mounted_param coord(mi, j, true, true);
+                if (!master_ok || !child || !coord.is_release() ||
+                    tracer.release_i.valid_coordinates() ||
+                    !matches_id(child->id, tracer.release_id) ||
+                    !matches_title(child->title, filter_release)) continue;
+                // A tagged master must never be replaced by a different parent.
+                // With only a release tag, infer coordinates but not tag provenance.
+                tracer.master_i = mi;
+                tracer.master_pos = parent_pos;
+                tracer.release_i = coord;
+                tracer.release_pos = child_pos;
+                if (fast) return;
+            }
+        } else {
+            const size_t ri = release_ndx++;
+            const size_t release_pos = pos++;
+            const auto& release = artist->releases[ri];
+            const mounted_param coord(none, ri, false, true);
+            // A standalone row cannot corroborate an explicit master/release pair.
+            if (explicit_master || !release || !coord.is_nmrelease() ||
+                tracer.release_i.valid_coordinates() ||
+                !matches_id(release->id, tracer.release_id) ||
+                !matches_title(release->title, filter_release)) continue;
+            tracer.release_i = coord;
+            tracer.release_pos = release_pos;
+            if (fast) return;
+        }
+    }
 }
 
 void CFindReleaseTree::init_titles(Artist_ptr artist, pfc::string8 & filter_hint) {
@@ -832,6 +837,7 @@ void CFindReleaseTree::on_get_artist_done(cupdRelSrc cupdsrc, const Artist_ptr a
 			std::lock_guard<std::mutex> guard(g_discogs->tree_locked_mutex);
 
             m_hit = nullptr;
+            m_pending_version_hits.clear();
 			m_rt_cache.vec_Clear();
 			m_rt_cache.bulk_Clear();
 			m_rt_cache.new_Version();
@@ -1493,6 +1499,7 @@ LRESULT CFindReleaseTree::apply_filter(pfc::string8 filter, bool brolemain, bool
 			// on cancellation; the next filter request can supersede it.
 			SendMessage(m_hwndTreeView, WM_SETREDRAW, 0, 0);
 			m_hit = nullptr;
+            m_pending_version_hits.clear();
 			TreeView_DeleteAllItems(m_hwndTreeView);
 			SendMessage(m_hwndTreeView, WM_SETREDRAW, 1, 0);
 
@@ -1930,6 +1937,7 @@ bool CFindReleaseTree::publish_staged_version_rows(const MasterRelease_ptr& mast
     const auto result=discogger_tree::publish_version_cache<mounted_param>(plan,cache->cache,*rows,native,
         owner,master_index,generation,current,validate,[&](HTREEITEM h,int key){
             if (m_hit==h) m_hit=nullptr;
+            m_pending_version_hits.cancel(h);
             if (m_tvi_selected==h) m_tvi_selected=nullptr;
             if (m_post_selection_param==static_cast<size_t>(key)) m_post_selection_param=pfc_infinite;
         },[&]() noexcept {
@@ -2024,7 +2032,14 @@ void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& ma
         parent.mask=TVIF_CHILDREN;
         parent.cChildren=static_cast<int>(visible_children);
         if (!TreeView_SetItem(accepted_tree,&parent) || !still_current()) return;
-        ExpandHit(parent_key);
+        // A successful graph update need not still have a presentation intent
+        // (e.g. the user collapsed that master). Other masters keep theirs.
+        if (m_pending_version_hits.take(parent_at_entry,accepted_generation)) {
+            const auto previous=m_hit;
+            m_hit=parent_at_entry; // synchronous Wine display compatibility
+            ExpandHit(parent_key);
+            if (still_current() && !m_hit && previous!=parent_at_entry) m_hit=previous;
+        }
         if (!still_current()) return;
     } else {
 
@@ -2113,6 +2128,59 @@ bool CFindReleaseTree::runner_qa_coordinate_identity() {
     if (!restored.is_release() || restored.master_ndx != 32767 || restored.release_ndx != 65535) return false;
     if (!invalid(mounted_param(static_cast<LPARAM>(0x270f270f)))) return false;
     return true;
+}
+
+bool CFindReleaseTree::runner_qa_tracker_identity() {
+    PFC_ASSERT(core_api::is_main_thread());
+    id_tracer tracer;
+    CFindReleaseTree probe(m_dlg,&tracer);
+    auto artist=std::make_shared<Artist>("410601");
+    auto a=std::make_shared<MasterRelease>("410602");
+    auto b=std::make_shared<MasterRelease>("410603");
+    auto ar=std::make_shared<Release>("410604");
+    auto br=std::make_shared<Release>("410605");
+    auto standalone=std::make_shared<Release>("410606");
+    a->title="A"; b->title="B"; ar->title="Edition A"; br->title="Edition B";
+    a->sub_releases.append_single(ar);
+    b->sub_releases.append_single(br);
+    artist->master_releases.append_single(a);
+    artist->master_releases.append_single(b);
+    artist->releases.append_single(standalone);
+    artist->search_order_master.append_single(false);
+    artist->search_order_master.append_single(true);
+    artist->search_order_master.append_single(true);
+    tracer.release_tag=true;
+    tracer.master_tag=true;
+    tracer.master_id=410603;
+    tracer.release_id=410605;
+    const auto scan=[&](const char* master="",const char* release=""){
+        probe.init_tracker_i(artist,master,release,false,true);
+    };
+    const auto none=static_cast<size_t>(pfc_infinite);
+    const auto denied=[&]{return !tracer.release_i.valid_coordinates()&&tracer.release_pos==none;};
+    scan();
+    if (tracer.master_i!=1 || tracer.master_pos!=3 || !tracer.release_i.is_release() ||
+        tracer.release_i.master_ndx!=1 || tracer.release_pos!=4) return false;
+    tracer.release_id=410604; scan();
+    if (tracer.master_i!=1 || !denied()) return false;
+    tracer.release_id=410606; scan();
+    if (tracer.master_i!=1 || !denied()) return false;
+    tracer.release_id=410605; scan("B","");
+    if (!tracer.release_i.is_release()) return false;
+    scan("","wrong");
+    if (tracer.master_i!=1 || !denied()) return false;
+    tracer.master_id=none; tracer.master_tag=false; scan();
+    if (tracer.master_i!=1 || !tracer.release_i.is_release() || tracer.master_tag) return false;
+    tracer.release_id=410606; scan();
+    if (tracer.master_i!=none || !tracer.release_i.is_nmrelease()) return false;
+    tracer.release_id=410605; br->id="410605junk"; scan();
+    if (tracer.master_i!=none || !denied()) return false;
+    br->id="000410605"; scan();
+    if (!tracer.release_i.is_release()) return false;
+    artist->search_order_master.append_single(true); scan();
+    if (tracer.master_i!=none || !denied()) return false;
+    probe.init_tracker_i(nullptr,"","",false,true);
+    return tracer.master_i==none && tracer.master_pos==none && denied();
 }
 
 bool CFindReleaseTree::runner_qa_autofill_identity() {
@@ -2240,6 +2308,61 @@ bool CFindReleaseTree::runner_qa_preview_child_filter() {
     return verify(0);
 }
 
+bool CFindReleaseTree::runner_qa_pending_expansion() {
+    PFC_ASSERT(core_api::is_main_thread());
+    const auto rows=m_rt_cache.get_vec();
+    if (!rows || !m_find_release_artist || !m_dlg) return false;
+    std::vector<std::pair<HTREEITEM,int>> masters;
+    for (const auto& visible:*rows) {
+        const mounted_param row(visible.first->first);
+        if (!row.is_master() || !visible.second ||
+            row.master_ndx>=m_find_release_artist->master_releases.get_count()) continue;
+        const auto& master=m_find_release_artist->master_releases[row.master_ndx];
+        if (master && !master->loaded_releases)
+            masters.emplace_back(visible.second,visible.first->first);
+    }
+    if (masters.size()<2) return false;
+    size_t requests=0;
+    struct qa_scope {
+        size_t*& sink;
+        size_t* saved_sink;
+        size_t& mode;
+        size_t saved_mode;
+        discogger_tree::pending_expansions<HTREEITEM>& pending;
+        discogger_tree::pending_expansions<HTREEITEM> saved_pending;
+        ~qa_scope() { sink=saved_sink; mode=saved_mode; pending=std::move(saved_pending); }
+    } scope{m_qa_version_request_count,m_qa_version_request_count,
+        m_dlg->m_query_mode,m_dlg->m_query_mode,m_pending_version_hits,m_pending_version_hits};
+    m_pending_version_hits.clear();
+    m_qa_version_request_count=&requests;
+    m_dlg->m_query_mode=SearchMode::DEFAULT_SEARCH;
+    const auto generation=m_rt_cache.get_Version();
+    const auto notify=[&](size_t i,UINT action) {
+        NMTREEVIEW notification{};
+        notification.hdr.hwndFrom=m_hwndTreeView;
+        notification.itemNew.hItem=masters[i].first;
+        notification.itemNew.lParam=masters[i].second;
+        notification.itemNew.mask=TVIF_CHILDREN;
+        notification.action=action;
+        BOOL handled=FALSE;
+        return OnReleaseTreeExpanding(0,&notification.hdr,handled);
+    };
+    // Two actual HWND master notifications, in either completion order.
+    // Only the final service dispatch is intercepted; no network request.
+    if (notify(0,TVE_EXPAND)!=TRUE || notify(1,TVE_EXPAND)!=TRUE || requests!=2 ||
+        !m_pending_version_hits.contains(masters[0].first,generation) ||
+        !m_pending_version_hits.contains(masters[1].first,generation)) return false;
+    // Model collapse cancellation without destroying another master's intent.
+    if (notify(0,TVE_COLLAPSE)!=FALSE ||
+        m_pending_version_hits.contains(masters[0].first,generation) ||
+        !m_pending_version_hits.contains(masters[1].first,generation)) return false;
+    if (notify(0,TVE_EXPAND)!=TRUE || requests!=3 ||
+        !m_pending_version_hits.take(masters[1].first,generation) ||
+        !m_pending_version_hits.contains(masters[0].first,generation) ||
+        !m_pending_version_hits.take(masters[0].first,generation)) return false;
+    return !m_pending_version_hits.take(masters[0].first,generation);
+}
+
 bool CFindReleaseTree::runner_qa_staged_master_publication() {
     PFC_ASSERT(core_api::is_main_thread());
     // Exercise the real pinned SDK array transfer (not a synthetic container).
@@ -2329,12 +2452,16 @@ bool CFindReleaseTree::runner_qa_staged_master_publication() {
                 HTREEITEM saved_hit;
                 flagreg& flags;
                 flagreg saved_flags;
+                discogger_tree::pending_expansions<HTREEITEM>& pending;
+                discogger_tree::pending_expansions<HTREEITEM> saved_pending;
                 ~qa_scope() {
                     sink=saved_sink; mode=saved_mode; hit=saved_hit; flags=saved_flags;
+                    pending=std::move(saved_pending);
                 }
             } scope{m_qa_version_request_count,m_qa_version_request_count,
                 m_dlg->m_query_mode,m_dlg->m_query_mode,m_hit,m_hit,
-                cache->cache.at(parent_key).second,cache->cache.at(parent_key).second};
+                cache->cache.at(parent_key).second,cache->cache.at(parent_key).second,
+                m_pending_version_hits,m_pending_version_hits};
             m_qa_version_request_count=&requests;
             m_dlg->m_query_mode=SearchMode::DEFAULT_SEARCH;
             NMTREEVIEW notification{};
@@ -2416,7 +2543,10 @@ bool CFindReleaseTree::runner_qa_staged_master_publication() {
         if (!::IsWindow(m_edit_release)) return false;
         const pfc::string8 saved_edit = uGetWindowText(m_edit_release);
         uSetWindowText(m_edit_release, "410090");
+        const auto intent_generation=m_rt_cache.get_Version();
+        m_pending_version_hits.remember(owner,intent_generation);
         on_expand_master_release_done(master, static_cast<int>(index), status, abort, staged, false);
+        if (m_pending_version_hits.contains(owner,intent_generation)) return false;
         if (!pfc::string8(uGetWindowText(m_edit_release)).equals("410090")) return false;
         uSetWindowText(m_edit_release, saved_edit.get_ptr());
         if (!master->loaded_releases || master->sub_releases.get_count() != 2 ||
@@ -2448,6 +2578,38 @@ bool CFindReleaseTree::runner_qa_staged_master_publication() {
         if (!materialize_version_rows(row.master_ndx,owner,visible_children) || visible_children!=2 ||
             TreeView_GetChild(m_hwndTreeView,owner)!=handle || TreeView_GetCount(m_hwndTreeView)!=count)
             return false;
+        // Exercise the original native display callback, not a copied implementation.
+        // Windows supplies the buffer capacity in UTF-16 code units.
+        {
+            NMTVDISPINFO display{};
+            display.hdr.hwndFrom=m_hwndTreeView;
+            display.item.hItem=handle;
+            display.item.lParam=child_key;
+            display.item.mask=TVIF_TEXT;
+            BOOL handled=FALSE;
+            wchar_t text[4]={L'!',L'!',L'!',L'!'};
+            display.item.pszText=text;
+            display.item.cchTextMax=2;
+            OnReleaseTreeGetInfo(0,&display.hdr,handled);
+            if (!text[0] || text[0]==L'!' || text[1] || text[2]!=L'!' || text[3]!=L'!') return false;
+            display.item.cchTextMax=1;
+            text[0]=L'!';text[1]=L'!';
+            OnReleaseTreeGetInfo(0,&display.hdr,handled);
+            if (text[0] || text[1]!=L'!') return false;
+            display.item.cchTextMax=0;
+            text[0]=L'!';
+            OnReleaseTreeGetInfo(0,&display.hdr,handled);
+            if (text[0]!=L'!') return false;
+            display.item.cchTextMax=2;
+            display.item.pszText=nullptr;
+            OnReleaseTreeGetInfo(0,&display.hdr,handled);
+            display.item.pszText=LPSTR_TEXTCALLBACKW;
+            OnReleaseTreeGetInfo(0,&display.hdr,handled);
+            display.item.pszText=text;
+            display.item.lParam=tail_key;
+            OnReleaseTreeGetInfo(0,&display.hdr,handled);
+            if (text[0] || text[1]!=L'!') return false;
+        }
         // A stale positional cache identity must be rejected before insertion.
         cached->second.first.id=410098;
         const bool rejected_identity=!materialize_version_rows(row.master_ndx,owner,visible_children);
@@ -2531,6 +2693,7 @@ LRESULT CFindReleaseTree::OnReleaseTreeExpanding(int, LPNMHDR hdr, BOOL&) {
 			int ival = 0;  // * NOT EXPANDED
 			cache_ptr->SetCacheFlag(cache_it, NodeFlag::expanded, &ival);
             if (m_hit == live.hItem) m_hit = nullptr;
+            m_pending_version_hits.cancel(live.hItem);
 		}
 		return FALSE;
 	}
@@ -2562,7 +2725,7 @@ LRESULT CFindReleaseTree::OnReleaseTreeExpanding(int, LPNMHDR hdr, BOOL&) {
             // published. Never mark added/expanded before a successful load.
             // Another explicit click can retry after failure; the existing
             // immutable request lease deduplicates clicks while in flight.
-            m_hit = live.hItem;
+            m_pending_version_hits.remember(live.hItem,m_rt_cache.get_Version());
             const int selection_index = static_cast<int>(std::distance(vec_items->begin(), master_it));
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
             if (m_qa_version_request_count) {
@@ -2573,6 +2736,8 @@ LRESULT CFindReleaseTree::OnReleaseTreeExpanding(int, LPNMHDR hdr, BOOL&) {
             m_dlg->call_expand_master_service(master_release, selection_index);
             return TRUE;
         }
+        if (!m_version_restoring && !m_async_master_publication)
+            m_pending_version_hits.cancel(live.hItem);
     }
 
 	bool fix_wine = g_os_is_wine;
@@ -2681,10 +2846,13 @@ LRESULT CFindReleaseTree::OnReleaseTreeGetInfo(WORD /*wNotifyCode*/, LPNMHDR hdr
 	int lparam = pItem->lParam;
 	mounted_param myparam(lparam);
 
+    const bool text_buffer = (pItem->mask & TVIF_TEXT) && pItem->pszText &&
+        pItem->pszText != LPSTR_TEXTCALLBACKW && pItem->cchTextMax > 0;
+    if (!cache_ptr) return FALSE;
 	// Async refresh can evict rows before pending TEXT/IMAGE/CHILDREN callbacks.
 	const auto cit = cache_ptr->cache.find(lparam);
 	if (cit == cache_ptr->cache.end() || cit->second.first.col_data_list.empty()) {
-		if ((pItem->mask & TVIF_TEXT) && pItem->pszText && pItem->cchTextMax > 0)
+		if (text_buffer)
 			pItem->pszText[0] = 0;
 		if (pItem->mask & TVIF_IMAGE) {
 			pItem->iImage = 0;
@@ -2750,6 +2918,7 @@ LRESULT CFindReleaseTree::OnReleaseTreeGetInfo(WORD /*wNotifyCode*/, LPNMHDR hdr
 
 	if (pItem->mask & TVIF_TEXT)
 	{
+        if (text_buffer) {
 		// The cache row and its first display column were validated above.
     TCHAR outBuffer[MAX_PATH + 1] = {};
 		auto row_data = cit->second.first.col_data_list.begin();
@@ -2772,7 +2941,10 @@ LRESULT CFindReleaseTree::OnReleaseTreeGetInfo(WORD /*wNotifyCode*/, LPNMHDR hdr
     pfc::stringcvt::convert_utf8_to_wide(outBuffer, MAX_PATH,
 			nodetext.get_ptr(), nodetext.get_length());
 
-		_tcscpy_s(pItem->pszText, pItem->cchTextMax, const_cast<TCHAR*>(outBuffer));
+        discogger_tree::copy_display_text(pItem->pszText,
+            static_cast<size_t>(pItem->cchTextMax), outBuffer,
+            sizeof(outBuffer) / sizeof(outBuffer[0]));
+        }
 	}
 
 	if (pItem->mask & TVIF_IMAGE) {
