@@ -181,6 +181,9 @@ struct failed_write_audit {
     std::size_t requested = 0;
     std::size_t divergent = 0;
     std::size_t unreadable = 0;
+    // Orthogonal identity observations for readable metadata, never file IDs.
+    std::size_t identity_retained = 0;
+    std::size_t identity_rebound = 0;
     void record(failed_write_file_state state) noexcept {
         switch (state) {
         case failed_write_file_state::original: ++original; break;
@@ -191,7 +194,7 @@ struct failed_write_audit {
     }
     std::size_t count() const noexcept { return original + requested + divergent + unreadable; }
     bool cannot_confirm_unchanged() const noexcept {
-        return requested != 0 || divergent != 0 || unreadable != 0;
+        return requested != 0 || divergent != 0 || unreadable != 0 || identity_rebound != 0;
     }
     // The SDK's success code is not by itself proof of physical persistence.
     // Dependent artwork requires requested metadata on every submitted file.

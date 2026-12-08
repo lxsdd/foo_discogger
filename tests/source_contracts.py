@@ -1434,6 +1434,10 @@ assert "DISCOGGER_PHYSICAL_INJECTED_PARTIAL_READBACK_" in host_partial
 assert "record_disposable_partial_qa_error" in qa_partial
 assert "qa-injected-partial-error.txt" in host_partial
 assert "failed_write_file_state" in safety_header
+assert "payload->submitted_identities.push_back(wrapper->original_physical_identity);" in manager
+assert "classify_metadata_readback_identity(" in manager
+assert "DISCOGGER_PHYSICAL_IDENTITY_READBACK_" in host_partial
+assert "MISSING_WITNESS=UNVERIFIED" in qa_partial
 print("PASS: callback-owned metadata lifetime, single-shot async failure reset and synchronous scheduling cleanup.")
 
 # Safe disk-marker TTL, independent artist freshness and legacy config migration.
@@ -4515,7 +4519,7 @@ assert 'dirty = false;' in encoded_setters
 assert 'python3 tests/encoded_array_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
 assert "'tests/encoded_array_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 assert 'encoded_array_checks = run_encoded_array_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
-assert "$evidence.Contains('ENCODED_ARRAY=PASS checks=15')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+assert "$evidence.Contains('ENCODED_ARRAY=PASS checks=31')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: original encoded array replacement and native evidence wired.")
 
 # R20: original delimiter regression and native evidence are additive.

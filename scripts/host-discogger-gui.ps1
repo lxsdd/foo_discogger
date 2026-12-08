@@ -612,7 +612,7 @@ FILE "synthetic-side-b.wav" WAVE
         }
         if(Test-Path -LiteralPath $guiEvidence -PathType Leaf){
             $evidence=Get-Content -LiteralPath $guiEvidence -Raw
-            if($evidence.Contains('ARTISTS=1') -and $evidence.Contains('RELEASES=5') -and $evidence.Contains('TRACK_SELECTION_RECOVERY=PASS') -and $evidence.Contains('MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000') -and $evidence.Contains('MEMORY_CACHE_EVICTION=PASS checks=16') -and $evidence.Contains('ORIGINAL_GZIP_RESPONSE=PASS checks=12') -and $evidence.Contains('HTTP_STREAM=PASS checks=22') -and $evidence.Contains('MATCHING_TOPOLOGY=PASS cases=4') -and $evidence.Contains('AUTOFILL_IDENTITY=PASS cases=12') -and $evidence.Contains('TRACKER_IDENTITY=PASS') -and $evidence.Contains('TREE_COORDINATE=PASS cases=10') -and $evidence.Contains('PERSISTENT_STORE=PASS checks=11 writes=1000') -and $evidence.Contains('TREE_FORMATTER_IDENTITY=PASS') -and $evidence.Contains('FORMATTER_BOUNDS=PASS checks=21') -and $evidence.Contains('FORMATTER_ARITHMETIC=PASS checks=21') -and $evidence.Contains('ENCODED_ARRAY=PASS checks=15') -and $evidence.Contains('JOIN_DELIMITER=PASS checks=15') -and $evidence.Contains('BRANCH_STATE=PASS checks=26') -and $evidence.Contains('TREE_VERSION_INSERT=PASS') -and $evidence.Contains('TREE_VERSION_REPLACEMENT=PASS') -and $evidence.Contains('FULL_VERSION_MEMBERSHIP=PASS') -and $evidence.Contains('VERSION_EXPAND_ADMISSION=PASS') -and $evidence.Contains('MASTER_VERSION_SCOPE=PASS')){
+            if($evidence.Contains('ARTISTS=1') -and $evidence.Contains('RELEASES=5') -and $evidence.Contains('TRACK_SELECTION_RECOVERY=PASS') -and $evidence.Contains('MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000') -and $evidence.Contains('MEMORY_CACHE_EVICTION=PASS checks=16') -and $evidence.Contains('ORIGINAL_GZIP_RESPONSE=PASS checks=12') -and $evidence.Contains('HTTP_STREAM=PASS checks=22') -and $evidence.Contains('MATCHING_TOPOLOGY=PASS cases=4') -and $evidence.Contains('AUTOFILL_IDENTITY=PASS cases=12') -and $evidence.Contains('TRACKER_IDENTITY=PASS') -and $evidence.Contains('TREE_COORDINATE=PASS cases=10') -and $evidence.Contains('PERSISTENT_STORE=PASS checks=11 writes=1000') -and $evidence.Contains('TREE_FORMATTER_IDENTITY=PASS') -and $evidence.Contains('FORMATTER_BOUNDS=PASS checks=21') -and $evidence.Contains('FORMATTER_ARITHMETIC=PASS checks=21') -and $evidence.Contains('ENCODED_ARRAY=PASS checks=31') -and $evidence.Contains('JOIN_DELIMITER=PASS checks=15') -and $evidence.Contains('BRANCH_STATE=PASS checks=26') -and $evidence.Contains('TREE_VERSION_INSERT=PASS') -and $evidence.Contains('TREE_VERSION_REPLACEMENT=PASS') -and $evidence.Contains('FULL_VERSION_MEMBERSHIP=PASS') -and $evidence.Contains('VERSION_EXPAND_ADMISSION=PASS') -and $evidence.Contains('MASTER_VERSION_SCOPE=PASS')){
                 $populated=$true;break
             }
         }
@@ -628,7 +628,7 @@ FILE "synthetic-side-b.wav" WAVE
     Write-Host "DISCOGGER_NATIVE_TREE_FORMATTER_IDENTITY_${Architecture}=PASS"
     Write-Host "DISCOGGER_NATIVE_FORMATTER_BOUNDS_${Architecture}=PASS checks=21"
     Write-Host "DISCOGGER_NATIVE_FORMATTER_ARITHMETIC_${Architecture}=PASS checks=21"
-    Write-Host "DISCOGGER_NATIVE_ENCODED_ARRAY_${Architecture}=PASS checks=15"
+    Write-Host "DISCOGGER_NATIVE_ENCODED_ARRAY_${Architecture}=PASS checks=31"
     Write-Host "DISCOGGER_NATIVE_JOIN_DELIMITER_${Architecture}=PASS checks=15"
     Write-Host "DISCOGGER_NATIVE_BRANCH_STATE_${Architecture}=PASS checks=26"
     Write-Host "DISCOGGER_NATIVE_TREE_VERSION_INSERT_${Architecture}=PASS"
@@ -950,7 +950,10 @@ FILE "synthetic-side-b.wav" WAVE
         if(Test-Path -LiteralPath $partialMarker -PathType Leaf){
             $proof=Get-Content -LiteralPath $partialMarker -Raw
             if($proof.Contains('FIRST=REQUESTED') -and $proof.Contains('SECOND=ORIGINAL') -and
-               $proof.Contains('SNAPSHOTS=REVOKED')){$partialObserved=$true;break}
+               $proof.Contains('SNAPSHOTS=REVOKED') -and $proof.Contains('IDENTITY_READBACK=PASS') -and
+               ($proof.Contains('MP3_IDENTITY=RETAINED') -or $proof.Contains('MP3_IDENTITY=REBOUND')) -and
+               $proof.Contains('FLAC_IDENTITY=RETAINED') -and $proof.Contains('DISTINCT_COPY=REBOUND') -and
+               $proof.Contains('MISSING_WITNESS=UNVERIFIED')){$partialObserved=$true;break}
         }
         $proc.Refresh()
         if($proc.HasExited){throw 'Host exited during injected partial-commit test.'}
@@ -971,6 +974,8 @@ FILE "synthetic-side-b.wav" WAVE
         throw 'Injected partial test unexpectedly modified the second synthetic FLAC.'
     }
     Write-Host "DISCOGGER_PHYSICAL_INJECTED_PARTIAL_READBACK_$Architecture=PASS"
+    Write-Host "DISCOGGER_PHYSICAL_IDENTITY_READBACK_$Architecture=PASS"
+    Write-Host (($proof -split "\r?\n" | Where-Object { $_ -like "MP3_IDENTITY=*" }) -join "")
 
     # Call the production sidecar writer only on a newly generated runner-local
     # fixture. Its native QA command verifies exact replacement, identical

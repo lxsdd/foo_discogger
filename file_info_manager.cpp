@@ -21,7 +21,8 @@ discogger_write_safety::failed_write_audit discogger_audit_failed_write(
         payload.infos_to_write.get_count() < total ||
         payload.original_infos.get_count() < total ||
         payload.staged_infos.size() < total ||
-        payload.original_copies.size() < total) {
+        payload.original_copies.size() < total ||
+        payload.submitted_identities.size() != total) {
         for (size_t i = 0; i < total; ++i) audit.record(state::unreadable);
         return audit;
     }
@@ -34,11 +35,22 @@ discogger_write_safety::failed_write_audit discogger_audit_failed_write(
                 throw std::runtime_error("invalid audit snapshot");
             const char* path = item->get_path();
             if (!path || !*path) throw std::runtime_error("missing audit path");
+            auto identify = discogger_write_safety::make_artwork_native_identity_reader();
+            const auto before_identity = identify(path);
+            if (before_identity.empty() || payload.submitted_identities[i].empty())
+                throw std::runtime_error("missing audit identity");
             abort_callback_dummy abort;
             service_ptr_t<input_info_reader> reader;
             input_entry::g_open_for_info_read(reader, nullptr, path, abort);
             file_info_impl actual;
             reader->get_info(0, actual, abort);
+            const auto identity = discogger_write_safety::classify_metadata_readback_identity(
+                payload.submitted_identities[i], before_identity, identify(path));
+            using identity_state = discogger_write_safety::metadata_readback_identity;
+            if (identity == identity_state::unverified)
+                throw std::runtime_error("physical identity changed during audit");
+            if (identity == identity_state::retained) ++audit.identity_retained;
+            else ++audit.identity_rebound;
             const auto equal = [&actual](const file_info& expected) {
                 return file_info::g_is_meta_equal(actual, expected) &&
                     replaygain_info::g_equal(actual.get_replaygain(), expected.get_replaygain());
@@ -206,6 +218,7 @@ void file_info_manager::write_infos(std::function<void()> after_success,
     payload->items_to_update.set_size(count);
     payload->infos_to_write.set_size(count);
     payload->original_infos.set_size(count);
+    payload->submitted_identities.reserve(count);
 
 	for (n = 0; n < count; n++) {
 		const auto& wrapper = info_wrappers[n];
@@ -232,6 +245,7 @@ void file_info_manager::write_infos(std::function<void()> after_success,
         payload->items_to_update[outptr] = items[n];
         payload->infos_to_write[outptr] = payload->staged_infos.append_copy(wrapper->info);
         payload->original_infos[outptr] = payload->original_copies.append_copy(wrapper->original_info);
+        payload->submitted_identities.push_back(wrapper->original_physical_identity);
         ++outptr;
 	}
 
@@ -317,7 +331,10 @@ void write_tags_completion::on_completion(unsigned p_code) {
             ", requested=" + std::to_string(audit.requested) +
             ", divergent=" + std::to_string(audit.divergent) +
             ", unverified=" + std::to_string(audit.unreadable) +
-            ". Reload and inspect affected files before retrying.";
+            ", same file identity=" + std::to_string(audit.identity_retained) +
+            ", different file identity=" + std::to_string(audit.identity_rebound) +
+            " (different identity may reflect host replacement; continuity is not proven). "
+            "Reload and inspect affected files before retrying.";
         if (!callback_cleanup_error.empty()) {
             message += " Callback cleanup also failed: ";
             message += callback_cleanup_error;

@@ -315,6 +315,19 @@ int main() {
     // Failed async status does not imply an atomic rollback. Unknown
     // readbacks must be counted as unverified, never as unchanged.
     using failed_state = discogger_write_safety::failed_write_file_state;
+    using identity_result = discogger_write_safety::metadata_readback_identity;
+    const auto classify = discogger_write_safety::classify_metadata_readback_identity;
+    assert(classify("a","a","a") == identity_result::retained);
+    assert(classify("a","b","b") == identity_result::rebound);
+    assert(classify("a","a","b") == identity_result::unverified);
+    assert(classify("a","b","") == identity_result::unverified);
+    assert(classify("","a","a") == identity_result::unverified);
+    assert(classify("a","","") == identity_result::unverified);
+    discogger_write_safety::failed_write_audit rebound;
+    rebound.record(discogger_write_safety::failed_write_file_state::original);
+    ++rebound.identity_rebound;
+    assert(rebound.cannot_confirm_unchanged());
+    assert(!rebound.fully_requested(1));
     discogger_write_safety::failed_write_audit audit;
     assert(audit.count() == 0 && !audit.cannot_confirm_unchanged());
     audit.record(failed_state::original);

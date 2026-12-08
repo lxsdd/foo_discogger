@@ -1,6 +1,7 @@
 // RUNNER-ONLY QA. Built ONLY when MSVC CL sets DISCOGGER_RUNNER_MEDIA_QA.
 // Never present in any ordinary user build or distributed DLL.
 #include "file_info_manager.h"
+#include "discogger_artwork_identity.h"
 #include "native-artwork-identity-fixture.h"
 #include "artwork_recovery_review_fixture.h"
 #include "gzip_response_fixture.h"
@@ -473,6 +474,58 @@ std::size_t run_encoded_array_qa() {
     check(denied && value.get_width()==2 && value.get_depth()==2 && value.get_cvalue().equals(expected.c_str()));
     value.set_value("\x01\x03");
     check(value.get_depth()==1 && value.get_width()==1 && value.get_citem(0).get_pure_cvalue().is_empty());
+    value.set_value(sample.c_str());
+    value.flatten();
+    const auto flat=std::string(1,static_cast<char>(LIST_START))+"a"+
+        static_cast<char>(LIST_SEP)+"b"+static_cast<char>(LIST_SEP)+"c"+
+        static_cast<char>(LIST_SEP)+"d"+static_cast<char>(LIST_END);
+    check(value.get_depth()==1 && value.get_width()==4 && value.get_cvalue().equals(flat.c_str()));
+    value.flatten();
+    check(value.get_depth()==1 && value.get_cvalue().equals(flat.c_str()));
+    value.set_value(pair("a","b").c_str());
+    value.increase_width(2);
+    check(value.get_depth()==1 && value.get_cvalue().equals(pair("a","a").c_str()));
+    value.increase_width(1);
+    check(value.get_width()==1 && value.get_cvalue().equals((std::string(1,static_cast<char>(LIST_START))+"a"+static_cast<char>(LIST_END)).c_str()));
+    value.increase_width(0);
+    check(value.get_depth()==1 && value.get_width()==0 && value.get_cvalue().equals("\x01\x03"));
+    denied=false;
+    try { value.increase_width(1); } catch(const string_encoding_exception&) { denied=true; }
+    check(denied && value.get_width()==0 && value.get_cvalue().equals("\x01\x03"));
+    value.set_value(pair(inner,"d").c_str());
+    value.increase_width(2);
+    check(value.get_depth()==2 && value.get_cvalue().equals(pair(inner,inner).c_str()));
+    denied=false;
+    try { value.increase_width(65537); } catch(const string_encoding_exception&) { denied=true; }
+    check(denied && value.get_cvalue().equals(pair(inner,inner).c_str()));
+    const auto wide=pair(std::string(32,'x'),"b");
+    value.set_value(wide.c_str());
+    denied=false;
+    try { value.increase_width(65536); } catch(const string_encoding_exception&) { denied=true; }
+    check(denied && value.get_cvalue().equals(wide.c_str()));
+    value.set_value("x");
+    value.pad(string_encoded_array("4"),string_encoded_array("."));
+    check(value.get_cvalue().equals("x..."));
+    value.set_value("x");
+    value.pad_right(string_encoded_array("4"),string_encoded_array("."));
+    check(value.get_cvalue().equals("...x"));
+    value.pad(string_encoded_array("4"),string_encoded_array(""));
+    check(value.get_cvalue().equals("...x"));
+    for(bool left:{false,true}){
+        value.set_value("x");
+        denied=false;
+        try {
+            if(left) value.pad_right(string_encoded_array("4"),string_encoded_array(""));
+            else value.pad(string_encoded_array("4"),string_encoded_array(""));
+        } catch(const string_encoding_exception&) { denied=true; }
+        check(denied && value.get_cvalue().equals("x"));
+        denied=false;
+        try {
+            if(left) value.pad_right(string_encoded_array("1048577"),string_encoded_array("."));
+            else value.pad(string_encoded_array("1048577"),string_encoded_array("."));
+        } catch(const string_encoding_exception&) { denied=true; }
+        check(denied && value.get_cvalue().equals("x"));
+    }
     return checks;
 }
 
@@ -684,7 +737,7 @@ void run_populated_search_gui_qa() {
         formatter_arithmetic_checks = run_formatter_arithmetic_qa();
         if (formatter_arithmetic_checks != 21) throw std::runtime_error("Missing original titleformat arithmetic checks");
         encoded_array_checks = run_encoded_array_qa();
-        if (encoded_array_checks != 15) throw std::runtime_error("Missing original encoded array checks");
+        if (encoded_array_checks != 31) throw std::runtime_error("Missing original encoded array checks");
         join_delimiter_checks = run_join_delimiter_qa();
         if (join_delimiter_checks != 15) throw std::runtime_error("Missing original join delimiter checks");
         branch_state_checks = run_branch_state_qa();
@@ -1197,9 +1250,18 @@ void run_disposable_partial_write_audit_qa() {
         payload.original_infos[i] = payload.original_copies.append_copy(manager->get_item(i));
         payload.infos_to_write[i] = payload.staged_infos.append_copy(proposed);
     }
+    {
+        auto identify = discogger_write_safety::make_artwork_native_identity_reader();
+        for (const auto& path : paths) {
+            const auto id = identify(path.c_str());
+            if (id.empty()) throw std::runtime_error("Missing native submission witness.");
+            payload.submitted_identities.push_back(id);
+        }
+    }
     payload.submitted_count = 2;
     const auto before_audit = discogger_audit_failed_write(payload);
-    if (before_audit.original != 2 || before_audit.count() != 2)
+    if (before_audit.original != 2 || before_audit.count() != 2 ||
+        before_audit.identity_retained != 2 || before_audit.identity_rebound != 0)
         throw std::runtime_error(
             "Physical baseline mismatch: original=" + std::to_string(before_audit.original) +
             " requested=" + std::to_string(before_audit.requested) +
@@ -1226,6 +1288,41 @@ void run_disposable_partial_write_audit_qa() {
             " requested=" + std::to_string(audit.requested) +
             " divergent=" + std::to_string(audit.divergent) +
             " unreadable=" + std::to_string(audit.unreadable));
+    // The SDK may keep or replace the MP3 object. The untouched FLAC must
+    // retain its ID; metadata state and identity state are separate evidence.
+    bool mp3_rebound = false;
+    {
+        auto identify = discogger_write_safety::make_artwork_native_identity_reader();
+        const auto first_now = identify(paths[0].c_str());
+        if (first_now.empty() || identify(paths[1].c_str()) != payload.submitted_identities[1])
+            throw std::runtime_error("Native partial identity evidence unavailable.");
+        mp3_rebound = first_now != payload.submitted_identities[0];
+    }
+    if (audit.identity_rebound != (mp3_rebound ? 1u : 0u) ||
+        audit.identity_retained != (mp3_rebound ? 1u : 2u))
+        throw std::runtime_error("Native audit did not distinguish metadata and physical identity.");
+    // Negative: same metadata on a distinct disposable file is not proof of
+    // continuity. Copy only the already synthetic MP3 into an unused QA name.
+    const auto copy = folder / "synthetic-identity-readback-copy.mp3";
+    if (std::filesystem::exists(copy))
+        throw std::runtime_error("Identity QA copy already exists.");
+    std::filesystem::copy_file(folder / filenames[0], copy);
+    const auto copy_units = copy.u8string();
+    const auto copy_path = "file://" + std::string(copy_units.begin(), copy_units.end());
+    const auto saved_handle = payload.items_to_update[0];
+    payload.items_to_update[0] = metadb::get()->handle_create(copy_path.c_str(), 0);
+    const auto rebound = discogger_audit_failed_write(payload);
+    payload.items_to_update[0] = saved_handle;
+    if (rebound.requested != 1 || rebound.original != 1 ||
+        rebound.identity_rebound != 1 || rebound.identity_retained != 1)
+        throw std::runtime_error("Equal metadata on a different file lost identity distinction.");
+    const auto saved_identity = payload.submitted_identities[0];
+    payload.submitted_identities[0].clear();
+    const auto missing = discogger_audit_failed_write(payload);
+    payload.submitted_identities[0] = saved_identity;
+    if (missing.unreadable != 1 || missing.original != 1 ||
+        missing.identity_retained != 1 || missing.identity_rebound != 0)
+        throw std::runtime_error("Missing submission witness was accepted.");
     // The failed-write cleanup must revoke old permission and in-memory edits.
     manager->discard_pending_changes();
     bool denied = false;
@@ -1240,6 +1337,8 @@ void run_disposable_partial_write_audit_qa() {
     std::ofstream out(marker);
     if (!out) throw std::runtime_error("Cannot record partial audit marker.");
     out << "FIRST=REQUESTED\nSECOND=ORIGINAL\nSNAPSHOTS=REVOKED\n";
+    out << "IDENTITY_READBACK=PASS\nMP3_IDENTITY=" << (mp3_rebound ? "REBOUND" : "RETAINED")
+        << "\nFLAC_IDENTITY=RETAINED\nDISTINCT_COPY=REBOUND\nMISSING_WITNESS=UNVERIFIED\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush partial audit evidence.");
 }
