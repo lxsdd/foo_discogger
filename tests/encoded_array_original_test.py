@@ -184,6 +184,9 @@ with tempfile.TemporaryDirectory(prefix='discogger-encoded-array-') as tmp:
     if a.compiler=='cl':
         cmd=['cl','/nologo','/std:c++17','/EHsc','/W4','/WX',str(cpp),'/Fe:'+str(exe),'/Fo:'+str(Path(tmp)/'test.obj')]
     else:
-        cmd=[a.compiler,'-std=c++17','-Wall','-Wextra','-Werror','-pedantic','-g','-O1','-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer','-no-pie',str(cpp),'-o',str(exe)]
+        # GCC 15 regex automaton emits optimizer-dependent maybe-uninitialized
+        # diagnostics inside libstdc++ at O1. Keep Werror and both sanitizers;
+        # run this correctness (not performance) fixture unoptimized with GCC.
+        cmd=[a.compiler,'-std=c++17','-Wall','-Wextra','-Werror','-pedantic','-g','-O0' if a.compiler == 'g++' else '-O1','-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer','-no-pie',str(cpp),'-o',str(exe)]
     subprocess.run(cmd,cwd=tmp,check=True)
     subprocess.run([str(exe)]+(['probe'] if a.baseline else []),cwd=tmp,check=True)
