@@ -222,7 +222,8 @@ bool ILOD_track_matching::listReorderItems(ctx_t ctx, const size_t* order, size_
 	int listid = ctx->GetDlgCtrlID();
 	HWND hlist = uGetDlgItem(wnd, listid);
 
-	ilo_get_coord()->reorder_map_elements(hlist, order, count, lsmode::tracks_ui);
+	auto* coord = ilo_get_coord();
+	if (!coord || !coord->reorder_map_elements(hlist, order, count, coord->GetCtrIDMode(listid))) return false;
 	((TParent*)this)->match_message_update(match_manual);
 
 	return true;

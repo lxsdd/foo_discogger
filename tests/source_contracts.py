@@ -4653,3 +4653,17 @@ assert "$evidence.Contains('TRACKER_IDENTITY=PASS')" in (root/'scripts/host-disc
 assert 'python3 tests/tree_tracker_original_test.py' in host_wf
 assert "'tests/tree_tracker_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 print("PASS: strict initial tagged master/release tracker and native evidence.")
+
+
+# R33: all four native presenters share a validated permutation commit.
+reorder_header=(root/'track_matching_dialog_presenter.h').read_text(encoding='utf-8-sig')
+reorder_source=(root/'track_matching_dialog_presenter.cpp').read_text(encoding='utf-8-sig')
+assert reorder_header.count('return discogger_matching::reorder_visible_rows(')==4
+assert 'pfc::reorder_t(m_lv' not in reorder_header
+assert 'pres && pres->ReorderMapItem(order, count)' in reorder_source
+assert 'order.get_ptr(), order.get_count(), mode' in reorder_source
+assert 'coord->GetCtrIDMode(listid))) return false;' in (root/'track_matching_ILO.cpp').read_text(encoding='utf-8-sig')
+assert 'Native matching reorder accepted an invalid permutation or lost row identity.' in (root/'track_matching_dialog.cpp').read_text(encoding='utf-8-sig')
+assert 'tests/row_reorder_test.cpp' in host_wf
+assert "'row_reorder_test.cpp'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+print("PASS: native matching row permutation validation and native review evidence.")
