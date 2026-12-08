@@ -257,6 +257,37 @@ void run_disposable_incomplete_batch_qa() {
 }
 
 
+std::size_t run_persistent_store_qa() {
+    std::size_t checks = 0;
+    const auto check = [&checks](bool ok) {
+        if (!ok) throw std::runtime_error("Original persistent store regression failed");
+        ++checks;
+    };
+    persistent_store s;
+    s.put("key", "first"); check(std::strcmp(s.get("key"), "first") == 0);
+    s.put("key", "second"); check(std::strcmp(s.get("key"), "second") == 0);
+    s.put("Key", "case");
+    check(std::strcmp(s.get("Key"), "case") == 0 && std::strcmp(s.get("key"), "second") == 0);
+    s.put("", ""); check(std::strcmp(s.get(""), "") == 0);
+    s.put("utf8", "\xc3\xa9\xe2\x99\xab");
+    check(std::strcmp(s.get("utf8"), "\xc3\xa9\xe2\x99\xab") == 0);
+    bool missing = false;
+    try { s.get("absent"); } catch (const foo_discogs_exception&) { missing = true; }
+    check(missing);
+    {
+        persistent_store copy = s;
+        copy.put("key", "copy");
+        check(std::strcmp(s.get("key"), "second") == 0);
+        check(std::strcmp(copy.get("key"), "copy") == 0);
+    }
+    check(std::strcmp(s.get("key"), "second") == 0);
+    persistent_store moved = std::move(s);
+    check(std::strcmp(moved.get("key"), "second") == 0);
+    for (int i = 0; i < 1000; ++i) moved.put("key", "updated");
+    check(std::strcmp(moved.get("key"), "updated") == 0);
+    return checks;
+}
+
 void run_populated_search_gui_qa() {
     const char* actions = std::getenv("GITHUB_ACTIONS");
     const char* runner = std::getenv("RUNNER_TEMP");
@@ -280,7 +311,10 @@ void run_populated_search_gui_qa() {
     std::size_t cache_checks = 0;
     std::size_t gzip_checks = 0;
     std::size_t stream_checks = 0;
+    std::size_t store_checks = 0;
     try {
+        store_checks = run_persistent_store_qa();
+        if (store_checks != 11) throw std::runtime_error("Missing original persistent store checks");
         stream_checks = discogger_http_qa::run<MemoryBlock>(folder / "native-http-stream");
         if (stream_checks != 22) throw std::runtime_error("Missing original PFC HTTP stream/publication checks");
         gzip_checks = run_gzip_response_fixture(myUncompress);
@@ -314,6 +348,7 @@ void run_populated_search_gui_qa() {
     out << "MATCHING_TOPOLOGY=PASS cases=4\\n";
     out << "AUTOFILL_IDENTITY=PASS cases=12\\n";
     out << "TREE_COORDINATE=PASS cases=10\\n";
+    out << "PERSISTENT_STORE=PASS checks=" << store_checks << " writes=1000\\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");
 }

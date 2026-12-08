@@ -4393,3 +4393,11 @@ assert 'version_requests_test.cpp' in (root / '.github/workflows/validation.yml'
 assert 'python3 tests/version_callbacks_test.py --source tasks.cpp' in (root / '.github/workflows/validation.yml').read_text(encoding='utf-8-sig')
 assert 'version_requests_test.cpp' in (root / 'scripts/run-msvc-unit-tests.ps1').read_text(encoding='utf-8-sig')
 print('PASS: master request lease admission, native publication ownership and completion cleanup.')
+
+# Supplemental wiring; runtime acceptance comes from the original C++ class.
+assert 'std::map<std::string, std::string, std::less<>> store;' in (root / 'multiformat.h').read_text()
+assert 'python3 tests/persistent_store_original_test.py --mode metrics' in (root / '.github/workflows/validation.yml').read_text()
+assert "'tests/persistent_store_original_test.py'" in (root / 'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'store_checks = run_persistent_store_qa();' in (root / 'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('PERSISTENT_STORE=PASS checks=11 writes=1000')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
+print('PASS: original persistent store regressions wired to portable, MSVC and native host gates.')
