@@ -15,7 +15,9 @@ s = a.source.read_text(encoding='utf-8-sig')
 start = s.index('void string_encoded_array::set_value(const char c)')
 if 'static constexpr size_t encoded_array_depth_limit = 64;' in s[:start]:
     start = s.index('static constexpr size_t encoded_array_depth_limit = 64;')
-setters = s[start:s.index('void string_encoded_array::append_item(', start)].strip()
+append_start = s.find('void string_encoded_array::append_item_checked(', start)
+if append_start < 0: append_start = s.index('void string_encoded_array::append_item(', start)
+setters = s[start:append_start].strip()
 start = s.index('void string_encoded_array::encode()')
 encoder = s[start:s.index('bool string_encoded_array::limit_depth', start)].strip()
 start = s.index('bool string_encoded_array::branch_execute(')
@@ -27,7 +29,7 @@ comparisons = '\n'.join(method(name) for name in ('_multi_longer', '_multi_not',
 def void_method(name):
     start = s.index('void string_encoded_array::' + name + '(')
     return s[start:s.index('\n}\n', start)+2]
-shape_methods = '\n'.join(void_method(name) for name in ('flatten', 'increase_width', 'split')) + '\n' + method('expand_depth')
+shape_methods = '\n'.join(void_method(name) for name in ('flatten', 'increase_width', 'split', 'force_array', 'append_item_checked', 'append_item', 'append_item_val')) + '\n' + method('expand_depth')
 h = (ROOT/'string_encoded_array.h').read_text(encoding='utf-8-sig')
 numeric_start = h.index('inline int get_numeric_value() const {')
 numeric_parser = h[numeric_start:h.index('\n\tinline double get_numeric_double_value()', numeric_start)].strip()
@@ -104,6 +106,9 @@ struct string_encoded_array {
     pfc::string8 print() const{return value;}
     NUMERIC_PARSER
     void flatten();void increase_width(size_t);void split(const pfc::string8&);bool expand_depth(size_t);
+    void force_reset(){sub_array.force_reset();value.reset();m_depth=~size_t(0);dirty=false;}
+    void force_array(size_t depth=1);void append_item_checked(const string_encoded_array&,bool);
+    void append_item(const string_encoded_array&);void append_item_val(const string_encoded_array);
     bool _pad(const string_encoded_array&,const string_encoded_array&);
     bool _pad_right(const string_encoded_array&,const string_encoded_array&);
     bool _replace_exp(const string_encoded_array&,const string_encoded_array&);
@@ -274,6 +279,34 @@ int main(int argc,char**){
     check(!a.expand_depth(0)&&a.get_cvalue().text==deep_before);
     pfc::array_t<pfc::string8> no_children;a.set_value(no_children);
     check(a.expand_depth(2)&&a.get_cvalue().text==enc({enc({""})}));
+    }
+    {
+    const A append_nested{pfc::string8(enc({"n"}).c_str())},append_new{pfc::string8("new")};
+    for(bool byval:{false,true}){
+        a.set_value("keep");bool append_denied=false;
+        try{if(byval)a.append_item_val(append_nested);else a.append_item(append_nested);}catch(const string_encoding_exception&){append_denied=true;}
+        check(append_denied&&a.get_depth()==0&&!a.get_width()&&!a.dirty&&a.get_cvalue().text=="keep");
+        if(byval)a.append_item_val(append_new);else a.append_item(append_new);
+        check(a.get_depth()==1&&a.get_width()==2&&a.get_cvalue().text==enc({"keep","new"}));
+    }
+    a.force_reset();a.force_array();bool append_denied=false;
+    try{a.append_item(append_nested);}catch(const string_encoding_exception&){append_denied=true;}
+    check(append_denied&&a.get_depth()==1&&!a.get_width());
+    a.append_item_val(append_nested);check(a.get_depth()==2&&a.get_width()==1&&a.get_cvalue().text==enc({enc({"n"})}));
+    a.force_reset();a.append_item(append_nested);check(a.get_depth()==2&&a.get_width()==1&&a.get_cvalue().text==enc({enc({"n"})}));
+    a.force_reset();a.append_item_val(append_new);check(a.get_depth()==1&&a.get_width()==1&&a.get_cvalue().text==enc({"new"}));
+    a.append_item(a.get_citem(0));check(a.get_width()==2&&a.get_cvalue().text==enc({"new","new"}));
+    a.set_value("self");a.append_item(a);check(a.get_width()==2&&a.get_cvalue().text==enc({"self","self"}));
+    const A too_deep_append{pfc::string8(nested(64).c_str())},unset_append;
+    for(const A* invalid_append:{&too_deep_append,&unset_append}){
+        a.force_reset();append_denied=false;
+        try{a.append_item_val(*invalid_append);}catch(const string_encoding_exception&){append_denied=true;}
+        check(append_denied&&a.get_depth()==~size_t(0)&&!a.get_width()&&!a.dirty);
+    }
+    a.force_reset();a.append_item(A(pfc::string8(nested(63).c_str())));check(a.get_depth()==64&&a.get_width()==1&&a.get_cvalue().text==nested(64));
+    a.force_reset();a.force_array(2);append_denied=false;
+    try{a.append_item_val(append_new);}catch(const string_encoding_exception&){append_denied=true;}
+    check(append_denied&&a.get_depth()==2&&!a.get_width());
     }
     std::cout<<"ENCODED_ARRAY_ORIGINAL_PASS checks="<<checks<<'\n';
 }

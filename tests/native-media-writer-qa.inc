@@ -594,6 +594,40 @@ std::size_t run_encoded_array_qa() {
         check(value.expand_depth(2) && value.get_cvalue().equals(wrap_depth("",2).c_str()));
     }
 
+    {
+        const auto append_wrap=[](const char* text,size_t levels){
+            return std::string(levels,static_cast<char>(LIST_START))+text+std::string(levels,static_cast<char>(LIST_END));
+        };
+        const string_encoded_array append_nested{pfc::string8(append_wrap("n",1).c_str())},append_new("new");
+        for(bool byval:{false,true}){
+            value.set_value("keep");bool append_denied=false;
+            try { if(byval)value.append_item_val(append_nested);else value.append_item(append_nested); }
+            catch(const string_encoding_exception&) { append_denied=true; }
+            check(append_denied && value.get_depth()==0 && value.get_width()==0 && value.get_cvalue().equals("keep"));
+            if(byval)value.append_item_val(append_new);else value.append_item(append_new);
+            check(value.get_depth()==1 && value.get_width()==2 && value.get_cvalue().equals(pair("keep","new").c_str()));
+        }
+        value.force_reset();value.force_array();bool append_denied=false;
+        try { value.append_item(append_nested); } catch(const string_encoding_exception&) { append_denied=true; }
+        check(append_denied && value.get_depth()==1 && value.get_width()==0);
+        value.append_item_val(append_nested);check(value.get_depth()==2 && value.get_width()==1 && value.get_cvalue().equals(append_wrap("n",2).c_str()));
+        value.force_reset();value.append_item(append_nested);check(value.get_depth()==2 && value.get_width()==1 && value.get_cvalue().equals(append_wrap("n",2).c_str()));
+        value.force_reset();value.append_item_val(append_new);check(value.get_depth()==1 && value.get_width()==1 && value.get_cvalue().equals(append_wrap("new",1).c_str()));
+        value.append_item(value.get_citem(0));check(value.get_width()==2 && value.get_cvalue().equals(pair("new","new").c_str()));
+        value.set_value("self");value.append_item(value);check(value.get_width()==2 && value.get_cvalue().equals(pair("self","self").c_str()));
+        const string_encoded_array too_deep_append{pfc::string8(append_wrap("x",64).c_str())},unset_append;
+        for(const auto* invalid_append:{&too_deep_append,&unset_append}){
+            value.force_reset();append_denied=false;
+            try { value.append_item_val(*invalid_append); } catch(const string_encoding_exception&) { append_denied=true; }
+            check(append_denied && value.get_depth()==pfc_infinite && value.get_width()==0 && value.get_cvalue().is_empty());
+        }
+        value.force_reset();value.append_item(string_encoded_array(pfc::string8(append_wrap("x",63).c_str())));
+        check(value.get_depth()==64 && value.get_width()==1 && value.get_cvalue().equals(append_wrap("x",64).c_str()));
+        value.force_reset();value.force_array(2);append_denied=false;
+        try { value.append_item_val(append_new); } catch(const string_encoding_exception&) { append_denied=true; }
+        check(append_denied && value.get_depth()==2 && value.get_width()==0);
+    }
+
     return checks;
 }
 
@@ -805,7 +839,7 @@ void run_populated_search_gui_qa() {
         formatter_arithmetic_checks = run_formatter_arithmetic_qa();
         if (formatter_arithmetic_checks != 21) throw std::runtime_error("Missing original titleformat arithmetic checks");
         encoded_array_checks = run_encoded_array_qa();
-        if (encoded_array_checks != 53) throw std::runtime_error("Missing original encoded array checks");
+        if (encoded_array_checks != 67) throw std::runtime_error("Missing original encoded array checks");
         join_delimiter_checks = run_join_delimiter_qa();
         if (join_delimiter_checks != 15) throw std::runtime_error("Missing original join delimiter checks");
         branch_state_checks = run_branch_state_qa();
