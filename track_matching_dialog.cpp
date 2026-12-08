@@ -1008,6 +1008,28 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         check(180, 120, 120, 180, 0, 0, MATCH_SUCCESS, true, true, true,
               "Sunset", "Sunset", nullptr, nullptr, nullptr, nullptr, false,
               review_reason::none, "Sunrise", "Sunrise");
+        // Short explicit titles use exact base identity, not the discovery minimum.
+        check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, true,
+              "Go (Radio Edit)", "Go (Extended Mix)", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::version);
+        check(180, 120, 120, 180, 0, 0, MATCH_FAIL, true, true, true,
+              "X (Radio Edit)", "x [Extended Mix]", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::version);
+        check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, false,
+              "Go (Radio Edit)", "Go (Extended Mix)", nullptr, nullptr, "1", "2", true,
+              review_reason::version);
+        check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, false,
+              "Go (Radio Edit)", "Go (Extended Mix)", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::version);
+        check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
+              "Go (Extended Mix)", "go [extended mix]");
+        check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
+              "A! (Radio Edit)", "A (Extended Mix)");
+        check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
+              "E.P (Radio Edit)", "E P (Extended Mix)");
+        check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, true,
+              "E.P (Radio Edit)", "e.p [Extended Mix]", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::version);
         // Same duration (including reversed mappings), but different explicit mix.
         check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, true,
               "Song (Radio Edit)", "Song (Extended Mix)");
@@ -2261,7 +2283,23 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
             // Text-only changes must not undo a user's reordered/cropped
             // review, even when the next Show has identical metadata.
             const size_t order[] = {2, 0, 1};
-            rows.reorder_map_elements(dialog.m_idc_list.m_hWnd, order, 3, lsmode::tracks_ui);
+            // Invalid owner-data requests cannot change visible identity or
+            // claim a successful manual reorder.
+            track_it original_row;
+            const auto original_index = rows.GetDiscogsTrackUiAtLvPos(0, original_row);
+            const size_t duplicate_order[] = {0, 0, 2};
+            const size_t outside_order[] = {0, 1, 3};
+            if (rows.reorder_map_elements(dialog.m_idc_list.m_hWnd, nullptr, 3, lsmode::tracks_ui) ||
+                rows.reorder_map_elements(dialog.m_idc_list.m_hWnd, order, 2, lsmode::tracks_ui) ||
+                rows.reorder_map_elements(dialog.m_idc_list.m_hWnd, order, 4, lsmode::tracks_ui) ||
+                rows.reorder_map_elements(dialog.m_idc_list.m_hWnd, duplicate_order, 3, lsmode::tracks_ui) ||
+                rows.reorder_map_elements(dialog.m_idc_list.m_hWnd, outside_order, 3, lsmode::tracks_ui) ||
+                rows.reorder_map_elements(dialog.m_idc_list.m_hWnd, order, 3, lsmode::art) ||
+                rows.reorder_map_elements(nullptr, order, 3, lsmode::tracks_ui) ||
+                rows.GetDiscogsTrackUiLvSize() != 3 ||
+                rows.GetDiscogsTrackUiAtLvPos(0, original_row) != original_index ||
+                !rows.reorder_map_elements(dialog.m_idc_list.m_hWnd, order, 3, lsmode::tracks_ui))
+                throw std::runtime_error("Native matching reorder accepted an invalid permutation or lost row identity.");
             release->country = "QA-Reordered";
             rows.Show();
             track_it reordered;

@@ -73,8 +73,12 @@ jobs:
         run: python3 tests/release_cache_original_test.py
       - name: Original tree autofill stale identity and malformed ID regression
         run: python3 tests/tree_autofill_original_test.py
+      - name: Transactional matching row permutations
+        run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie tests/row_reorder_test.cpp -o /tmp/discogger-row-reorder && /tmp/discogger-row-reorder
       - name: Original tagged master and release tracker identity
         run: python3 tests/tree_tracker_original_test.py
+      - name: Original initial tracker selection consensus
+        run: python3 tests/tracker_selection_original_test.py
       - name: Original reordered and cropped artwork identity
         run: python3 tests/artwork_visible_original_test.py
       - name: Original packed tree coordinate roundtrip and alias rejection
@@ -115,6 +119,8 @@ jobs:
         run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 tests/collaboration_fallback_test.cpp -o /tmp/discogger-search-test
       - name: Run collaboration search fallback tests
         run: /tmp/discogger-search-test
+      - name: Short track mix conflict regressions
+        run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie tests/short_mix_test.cpp -o /tmp/discogger-short-mix && /tmp/discogger-short-mix
       - name: Compile and run exact-filter fallback visibility tests
         run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 tests/search_visibility_test.cpp -o /tmp/discogger-search-visibility && /tmp/discogger-search-visibility
       - name: Compile and run same-dialog stale search request regressions

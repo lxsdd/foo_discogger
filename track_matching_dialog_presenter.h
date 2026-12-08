@@ -8,6 +8,7 @@
 
 #include "multiformat.h"
 #include "track_matching_utils.h"
+#include "discogger_row_reorder.h"
 #include "tag_writer.h"
 
 #define ENCODE_DISCOGS(d,t)		((d==-1||t==-1) ? -1 : ((d<<16)|t))
@@ -125,7 +126,7 @@ public:
 	virtual void Reset() {}
 
 	virtual bool SwapMapItem(size_t key1, size_t key2) = 0;
-	virtual void ReorderMapItem(size_t const* order, size_t count) = 0;
+	virtual bool ReorderMapItem(size_t const* order, size_t count) = 0;
 
   std::vector<pfc::string8>m_vtitles;
 
@@ -207,7 +208,7 @@ public:
 	size_t DeleteLvRow(size_t position) = 0;
 
 	virtual bool SwapMapItem(size_t key1, size_t key2) = 0;
-	virtual void ReorderMapItem(size_t const* order, size_t count) = 0;
+	virtual bool ReorderMapItem(size_t const* order, size_t count) = 0;
 
 	virtual void SetUIList(CListControlOwnerData* uilist = nullptr);
 	void SetHeaderColumnFormat(size_t icol, size_t fmt);
@@ -292,8 +293,8 @@ public:
 		return bres;
 	}
 
-	void ReorderMapItem(size_t const* order, size_t count) override {
-		pfc::reorder_t(m_lvtracks, order, count);
+	bool ReorderMapItem(size_t const* order, size_t count) override {
+		return discogger_matching::reorder_visible_rows(m_lvtracks, order, count);
 	}
 
 	void Reset() override { m_vtracks.clear(); m_lvtracks.clear(); }
@@ -362,8 +363,8 @@ public:
 		return bres;
 	}
 
-	void ReorderMapItem(size_t const* order, size_t count) override {
-		pfc::reorder_t(m_lvfiles, order, count);
+	bool ReorderMapItem(size_t const* order, size_t count) override {
+		return discogger_matching::reorder_visible_rows(m_lvfiles, order, count);
 	}
 
 	void Reset() override { m_vfiles.clear(); m_lvfiles.clear(); }
@@ -458,8 +459,8 @@ public:
 		if (bres) std::swap(m_lvimages.at(key1), m_lvimages.at(key2));
 		return bres;
 	}
-	void ReorderMapItem(size_t const* order, size_t count) override {
-		pfc::reorder_t(m_lvimages, order, count);
+	bool ReorderMapItem(size_t const* order, size_t count) override {
+		return discogger_matching::reorder_visible_rows(m_lvimages, order, count);
 	}
 
 	void Populate();
@@ -570,8 +571,8 @@ public:
 		if (bres) std::swap(m_lvimage_files.at(key1), m_lvimage_files.at(key2));
 		return bres;
 	}
-	void ReorderMapItem(size_t const* order, size_t count) override {
-		pfc::reorder_t(m_lvimage_files, order, count);
+	bool ReorderMapItem(size_t const* order, size_t count) override {
+		return discogger_matching::reorder_visible_rows(m_lvimage_files, order, count);
 	}
 	size_t GetLvRow(size_t position, getimages_file_it& out) {
 		if (!m_lvimage_files.size() || position >= m_lvimage_files.size()) return pfc_infinite;
@@ -633,7 +634,7 @@ public:
 	}
 
 	void swap_map_elements(HWND hwnd, const size_t key1, const size_t key2, lsmode mode = lsmode::default_mode);
-	void reorder_map_elements(HWND hwnd, size_t const* order, size_t count, lsmode mode = lsmode::default_mode);
+	bool reorder_map_elements(HWND hwnd, size_t const* order, size_t count, lsmode mode = lsmode::default_mode);
 
 	//
 	void set_listview_mode() {}

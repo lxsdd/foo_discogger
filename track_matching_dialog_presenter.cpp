@@ -267,26 +267,8 @@ size_t coord_presenters::ListUserCmdDELETE(HWND hwnd, lsmode mode, int cmd,
 }
 
 size_t coord_presenters::ListUserCmdMOVE(HWND hwnd, lsmode mode, int cmd, bit_array_bittable cmdmask, bit_array_bittable are_albums, pfc::array_t<size_t> order, bool cmdmod) {
-
-	presenter* pres = nullptr;
-	auto bin = form_mode[mode];
-
-	if (bin->first.GetListView() == hwnd) {
-		pres = &bin->first;
-	}
-	else if (bin->second.GetListView() == hwnd) {
-		pres = &bin->second;
-	}
-	else {
-		return pfc_infinite;
-	}
-
-	bool bcrop = cmdmod;
-	const size_t count = pres->GetDataLvSize();
-	const size_t cAlbumArt = m_tag_writer->GetArtCount(art_src::alb);
-	pres->ReorderMapItem(order.get_ptr(), pres->GetDataLvSize());
-
-	return pfc_infinite;
+    reorder_map_elements(hwnd, order.get_ptr(), order.get_count(), mode);
+    return pfc_infinite;
 }
 bool coord_presenters::ShowFormMode(lsmode mode, bool showleft, bool showright , bool populate /*= true*/, bool invalidate /*= false*/) {
 	PFC_ASSERT(mode == lsmode::tracks_ui || mode == lsmode::art);
@@ -382,26 +364,15 @@ void coord_presenters::swap_map_elements(HWND hwnd, const size_t key1, const siz
 	}
 }
 
-void coord_presenters::reorder_map_elements(HWND hwnd, size_t const* order, size_t count, lsmode mode) {
-
-	presenter* pres = nullptr;
-	auto fm = form_mode[lsmode::tracks_ui];
-
-	if (fm->first.GetListView() == hwnd)
-		pres = &fm->first;
-
-	else if (fm->second.GetListView() == hwnd)
-		pres = &fm->second;
-
-	fm = form_mode[lsmode::art];
-
-	if (fm->first.GetListView() == hwnd)
-		pres = &fm->first;
-
-	else if (fm->second.GetListView() == hwnd)
-		pres = &fm->second;
-
-	if (pres) pres->ReorderMapItem(order, count);
+bool coord_presenters::reorder_map_elements(HWND hwnd, size_t const* order, size_t count, lsmode mode) {
+    if (!hwnd || !::IsWindow(hwnd) || mode != GetCtrIDMode(::GetDlgCtrlID(hwnd))) return false;
+    const auto found = form_mode.find(mode);
+    if (found == form_mode.end()) return false;
+    const auto fm = found->second;
+    presenter* pres = nullptr;
+    if (fm->first.GetListView() == hwnd) pres = &fm->first;
+    else if (fm->second.GetListView() == hwnd) pres = &fm->second;
+    return pres && pres->ReorderMapItem(order, count);
 }
 
 void coord_presenters::PullConf(lsmode mode, bool tracks, foo_conf* out_conf) {

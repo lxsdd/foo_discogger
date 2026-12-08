@@ -4678,3 +4678,41 @@ assert "$evidence.Contains('TRACKER_IDENTITY=PASS')" in (root/'scripts/host-disc
 assert 'python3 tests/tree_tracker_original_test.py' in host_wf
 assert "'tests/tree_tracker_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 print("PASS: strict initial tagged master/release tracker and native evidence.")
+
+
+
+# R33: all four native presenters share a validated permutation commit.
+reorder_header=(root/'track_matching_dialog_presenter.h').read_text(encoding='utf-8-sig')
+reorder_source=(root/'track_matching_dialog_presenter.cpp').read_text(encoding='utf-8-sig')
+assert reorder_header.count('return discogger_matching::reorder_visible_rows(')==4
+assert 'pfc::reorder_t(m_lv' not in reorder_header
+assert 'pres && pres->ReorderMapItem(order, count)' in reorder_source
+assert 'order.get_ptr(), order.get_count(), mode' in reorder_source
+assert 'coord->GetCtrIDMode(listid))) return false;' in (root/'track_matching_ILO.cpp').read_text(encoding='utf-8-sig')
+assert 'Native matching reorder accepted an invalid permutation or lost row identity.' in (root/'track_matching_dialog.cpp').read_text(encoding='utf-8-sig')
+assert 'tests/row_reorder_test.cpp' in host_wf
+assert "'row_reorder_test.cpp'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+print("PASS: native matching row permutation validation and native review evidence.")
+
+
+# R35: initial tracker requires a unanimous identity across all selected files.
+tracker_selection=(root/'find_release_utils.h').read_text(encoding='utf-8-sig').split('bool init_tracker_tags(',1)[1].split('\n};',1)[0]
+assert 'items[0]' not in tracker_selection
+assert 'masters.unanimous_id(parsed)' in tracker_selection and 'releases.unanimous_id(parsed)' in tracker_selection
+assert 'info.meta_get_count_by_name(field)' in tracker_selection and 'releases.observe_unavailable();' in tracker_selection
+assert 'runner_qa_tracker_selection_consensus(m_items);' in (root/'find_release_dialog.cpp').read_text(encoding='utf-8-sig')
+assert 'python3 tests/tracker_selection_original_test.py' in host_wf
+assert "'tests/tracker_selection_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+print("PASS: initial tracker selection consensus and native metadata QA wiring.")
+
+
+# R36: short track titles need exact base spelling for negative version evidence.
+short_mix_frag=plan.split('inline bool explicit_track_version_conflict(',1)[1].split('inline bool release_title_fields_match(',1)[0]
+assert 'significant >= 3 || ascii_lower(file_base) == ascii_lower(release_base)' in short_mix_frag
+assert "return ch != ' ';" in short_mix_frag
+assert 'if (needle.size() < 3) return false;' in plan.split('inline bool release_title_fields_match(',1)[1]
+assert '"Go (Radio Edit)", "Go (Extended Mix)"' in domain_qa
+assert '"X (Radio Edit)", "x [Extended Mix]"' in domain_qa
+assert 'tests/short_mix_test.cpp' in host_wf
+assert "'short_mix_test.cpp'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+print("PASS: strict short-track version conflict and unchanged discovery threshold.")

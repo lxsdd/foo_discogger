@@ -69,6 +69,12 @@ struct local_release_summary {
         ++valid;
     }
     void observe_unavailable() { ++unavailable; }
+    // Auto-open is justified only by one ID present on every selected file.
+    // Padded spellings of the same positive ID are equivalent.
+    bool unanimous_id(unsigned long& result) const noexcept {
+        return valid && !missing && !invalid && !unavailable && !mixed &&
+            parse_positive_discogs_id(first_id, result);
+    }
     std::string caption() const {
         std::string out = "Files Release Id: ";
         if (mixed) out += "mixed IDs";

@@ -451,8 +451,16 @@ inline bool explicit_track_version_conflict(std::string_view file_title,
     const auto release_version = explicit_release_version(release_title);
     if (file_version.empty() || release_version.empty() || file_version == release_version)
         return false;
-    const auto base = fold_title_words(without_terminal_mix_suffix(file_title));
-    return base.size() >= 3 && base == fold_title_words(without_terminal_mix_suffix(release_title));
+    const auto file_base = without_terminal_mix_suffix(file_title);
+    const auto release_base = without_terminal_mix_suffix(release_title);
+    const auto folded = fold_title_words(file_base);
+    if (folded.empty() || folded != fold_title_words(release_base)) return false;
+    // The discovery minimum is not a track-identity requirement. For a
+    // short title require exact ASCII-case-insensitive base spelling;
+    // punctuation/diacritic folding alone must not supply a short-title veto.
+    const auto significant = std::count_if(folded.begin(), folded.end(),
+        [](char ch) { return ch != ' '; });
+    return significant >= 3 || ascii_lower(file_base) == ascii_lower(release_base);
 }
 inline bool release_title_fields_match(std::string_view requested,
         std::string_view result, bool require_version) {

@@ -2670,6 +2670,64 @@ std::array<size_t, 3> CFindReleaseDialog::runner_qa_live_search_probe(const char
     return {artists.get_count(), known_release_matches, m_dctree.Get_Size()};
 }
 
+static void runner_qa_tracker_selection_consensus(const metadb_handle_list& files) {
+    file_info_impl original;
+    if (!files.get_count() || !files[0] || !files[0]->get_info(original))
+        throw std::runtime_error("Tracker selection QA needs a synthetic source.");
+    metadb_handle_list selected;
+    for (const char* suffix : {".tracker-consensus-qa-a", ".tracker-consensus-qa-b"}) {
+        pfc::string8 path = files[0]->get_path();
+        path << suffix;
+        selected.add_item(metadb::get()->handle_create(playable_location_impl(path, 0)));
+    }
+    if (selected[0] == selected[1] || selected[0] == files[0] || selected[1] == files[0])
+        throw std::runtime_error("Tracker selection QA handle collision.");
+    const auto stats = files[0]->get_filestats();
+    id_tracer tracer;
+    const auto check = [&](const char* r1, const char* r2, const char* m1, const char* m2,
+                           size_t expected_release, size_t expected_master,
+                           const char* extra = nullptr, bool reverse = false) {
+        const char* releases[] = {r1, r2};
+        const char* masters[] = {m1, m2};
+        auto hints = metadb_hint_list_v3::create();
+        for (size_t i = 0; i < 2; ++i) {
+            file_info_impl info = original;
+            info.meta_remove_field(TAG_RELEASE_ID);
+            info.meta_remove_field(TAG_MASTER_RELEASE_ID);
+            if (releases[i]) info.meta_set(TAG_RELEASE_ID, releases[i]);
+            if (masters[i]) info.meta_set(TAG_MASTER_RELEASE_ID, masters[i]);
+            if (i == 1 && extra) info.meta_add(TAG_RELEASE_ID, extra);
+            hints->add_hint_forced(selected[i], info, stats, true);
+        }
+        hints->on_done();
+        metadb_handle_list input;
+        input.add_item(selected[reverse ? 1 : 0]);
+        input.add_item(selected[reverse ? 0 : 1]);
+        tracer.init_tracker_tags(input);
+        if (tracer.release_id != expected_release || tracer.master_id != expected_master ||
+            tracer.release_tag != (expected_release != pfc_infinite) ||
+            tracer.master_tag != (expected_master != pfc_infinite))
+            throw std::runtime_error("Native initial tracker accepted a non-unanimous file identity.");
+    };
+    const size_t none = pfc_infinite;
+    check("410997", "000410997", "410996", "000410996", 410997, 410996);
+    check("410997", "410998", "410996", "410996", none, 410996);
+    check("410997", "410998", "410996", "410996", none, 410996, nullptr, true);
+    check("410997", nullptr, "410996", "410996", none, 410996);
+    check(nullptr, "410997", "410996", "410996", none, 410996);
+    check("410997", "410997", "410996", "410995", 410997, none);
+    check("410997", "410997", nullptr, "410996", 410997, none);
+    check("410997", "2147483648", "410996", "410996", none, 410996);
+    check("410997", "410997junk", "410996", "410996", none, 410996);
+    check("410997", "410997", "410996", "410996", none, 410996, "410998");
+    check("410997", "410997", "410996", "410996", 410997, 410996);
+    metadb_handle_list empty;
+    tracer.init_tracker_tags(empty);
+    if (tracer.has_release() || tracer.has_master() || tracer.release_tag || tracer.master_tag)
+        throw std::runtime_error("Native empty tracker selection retained old identity.");
+    log_msg("DISCOGGER_NATIVE_TRACKER_SELECTION_CONSENSUS_QA=PASS cases=12");
+}
+
 std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() {
     if (!::IsWindow(m_hWnd) || !::IsWindow(m_artist_list) || !::IsWindow(m_release_tree))
         throw std::runtime_error("Synthetic result QA requires an open native Find Releases dialog.");
@@ -2791,6 +2849,7 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
     runner_qa_native_master_child_isolation();
     runner_qa_native_search_preview_fields();
     CTrackMatchingDialog::test_selection_recovery(m_hWnd, m_items);
+    runner_qa_tracker_selection_consensus(m_items);
     // Run the same SDK-independent failure classifier inside the original
     // Win32/x64 foobar host. No network, OAuth, tags or cache writes.
     for (int status : {401, 403, 404, 429}) {
