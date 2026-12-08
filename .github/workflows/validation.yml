@@ -149,6 +149,8 @@ jobs:
           python3 tests/version_callbacks_test.py --source tasks.cpp
       - name: Explicit version expansion versus local preview restoration
         run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie tests/version_expand_test.cpp -o /tmp/discogger-version-expand && /tmp/discogger-version-expand
+      - name: Independent pending native master expansion intents
+        run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie tests/pending_expansion_test.cpp -o /tmp/discogger-pending-expand && /tmp/discogger-pending-expand
       - name: Bounded native tree display text and UTF-16 boundaries
         run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie tests/tree_text_test.cpp -o /tmp/discogger-tree-text && /tmp/discogger-tree-text
       - name: Compile and run strict direct release ID validation

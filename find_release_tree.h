@@ -9,6 +9,7 @@
 #include "history_oplog.h"
 #include "find_release_utils.h"
 #include "discogger_version_expand.h"
+#include "discogger_pending_expansion.h"
 #include "find_release_artist_dlg.h"
 
 #include "icon_map.h"
@@ -131,6 +132,7 @@ public:
 	void on_expand_master_release_done(const MasterRelease_ptr& master_release, int list_index, threaded_process_status& p_status, abort_callback& p_abort, const MasterRelease_ptr& staged_master = nullptr, bool allow_autofill = true);
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
     bool runner_qa_staged_master_publication(); // Native original-host test only.
+    bool runner_qa_pending_expansion();
     bool runner_qa_preview_child_filter();
     bool runner_qa_autofill_identity();
     bool runner_qa_coordinate_identity();
@@ -285,6 +287,7 @@ private:
 
 	HTREEITEM m_tvi_selected = NULL;
 	HTREEITEM m_hit = NULL;
+    discogger_tree::pending_expansions<HTREEITEM> m_pending_version_hits;
 
 	CImageList m_hImageList;
 

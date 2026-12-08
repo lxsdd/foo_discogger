@@ -4616,6 +4616,17 @@ assert 'VERSION_EXPAND_ADMISSION=PASS' in (root/'tests/native-media-writer-qa.in
 assert "$evidence.Contains('VERSION_EXPAND_ADMISSION=PASS')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: native expansion request admission, retry and programmatic restoration fences.")
 
+# R31: native presentation intent is per master and independent of worker leases.
+assert 'm_pending_version_hits.remember(live.hItem,m_rt_cache.get_Version());' in version_expanding_frag
+assert 'm_pending_version_hits.cancel(live.hItem);' in version_expanding_frag
+assert 'm_pending_version_hits.take(parent_at_entry,accepted_generation)' in tree_source
+assert tree_source.count('m_pending_version_hits.clear();') >= 3
+assert 'runner_qa_pending_expansion()' in tree_source
+assert 'Native parallel master expansion intents interfered.' in (root/'find_release_dialog.cpp').read_text()
+assert 'tests/pending_expansion_test.cpp' in host_wf
+assert "'pending_expansion_test.cpp'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+print("PASS: independent native master expansion intents and completion fences.")
+
 # R25: freeze the version scope before pagination changes child count.
 assert full_versions_source.index('const bool full_versions') < full_versions_source.index('stage_master_pages<MasterRelease_ptr>')
 assert 'parseMasterVersions(roots[page], staged.get(), parse_mode, true);' in full_versions_source

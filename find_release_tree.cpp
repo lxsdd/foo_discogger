@@ -100,6 +100,7 @@ void CFindReleaseTree::rebuild_treeview() {
 
 	SendMessage(m_hwndTreeView, WM_SETREDRAW, 0, 0);
 	m_hit = nullptr;
+    m_pending_version_hits.clear();
 		TreeView_DeleteAllItems(m_hwndTreeView);
 	SendMessage(m_hwndTreeView, WM_SETREDRAW, 1, 0);
 
@@ -833,6 +834,7 @@ void CFindReleaseTree::on_get_artist_done(cupdRelSrc cupdsrc, const Artist_ptr a
 			std::lock_guard<std::mutex> guard(g_discogs->tree_locked_mutex);
 
             m_hit = nullptr;
+            m_pending_version_hits.clear();
 			m_rt_cache.vec_Clear();
 			m_rt_cache.bulk_Clear();
 			m_rt_cache.new_Version();
@@ -1494,6 +1496,7 @@ LRESULT CFindReleaseTree::apply_filter(pfc::string8 filter, bool brolemain, bool
 			// on cancellation; the next filter request can supersede it.
 			SendMessage(m_hwndTreeView, WM_SETREDRAW, 0, 0);
 			m_hit = nullptr;
+            m_pending_version_hits.clear();
 			TreeView_DeleteAllItems(m_hwndTreeView);
 			SendMessage(m_hwndTreeView, WM_SETREDRAW, 1, 0);
 
@@ -1931,6 +1934,7 @@ bool CFindReleaseTree::publish_staged_version_rows(const MasterRelease_ptr& mast
     const auto result=discogger_tree::publish_version_cache<mounted_param>(plan,cache->cache,*rows,native,
         owner,master_index,generation,current,validate,[&](HTREEITEM h,int key){
             if (m_hit==h) m_hit=nullptr;
+            m_pending_version_hits.cancel(h);
             if (m_tvi_selected==h) m_tvi_selected=nullptr;
             if (m_post_selection_param==static_cast<size_t>(key)) m_post_selection_param=pfc_infinite;
         },[&]() noexcept {
@@ -2025,7 +2029,14 @@ void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& ma
         parent.mask=TVIF_CHILDREN;
         parent.cChildren=static_cast<int>(visible_children);
         if (!TreeView_SetItem(accepted_tree,&parent) || !still_current()) return;
-        ExpandHit(parent_key);
+        // A successful graph update need not still have a presentation intent
+        // (e.g. the user collapsed that master). Other masters keep theirs.
+        if (m_pending_version_hits.take(parent_at_entry,accepted_generation)) {
+            const auto previous=m_hit;
+            m_hit=parent_at_entry; // synchronous Wine display compatibility
+            ExpandHit(parent_key);
+            if (still_current() && !m_hit && previous!=parent_at_entry) m_hit=previous;
+        }
         if (!still_current()) return;
     } else {
 
@@ -2241,6 +2252,61 @@ bool CFindReleaseTree::runner_qa_preview_child_filter() {
     return verify(0);
 }
 
+bool CFindReleaseTree::runner_qa_pending_expansion() {
+    PFC_ASSERT(core_api::is_main_thread());
+    const auto rows=m_rt_cache.get_vec();
+    if (!rows || !m_find_release_artist || !m_dlg) return false;
+    std::vector<std::pair<HTREEITEM,int>> masters;
+    for (const auto& visible:*rows) {
+        const mounted_param row(visible.first->first);
+        if (!row.is_master() || !visible.second ||
+            row.master_ndx>=m_find_release_artist->master_releases.get_count()) continue;
+        const auto& master=m_find_release_artist->master_releases[row.master_ndx];
+        if (master && !master->loaded_releases)
+            masters.emplace_back(visible.second,visible.first->first);
+    }
+    if (masters.size()<2) return false;
+    size_t requests=0;
+    struct qa_scope {
+        size_t*& sink;
+        size_t* saved_sink;
+        size_t& mode;
+        size_t saved_mode;
+        discogger_tree::pending_expansions<HTREEITEM>& pending;
+        discogger_tree::pending_expansions<HTREEITEM> saved_pending;
+        ~qa_scope() { sink=saved_sink; mode=saved_mode; pending=std::move(saved_pending); }
+    } scope{m_qa_version_request_count,m_qa_version_request_count,
+        m_dlg->m_query_mode,m_dlg->m_query_mode,m_pending_version_hits,m_pending_version_hits};
+    m_pending_version_hits.clear();
+    m_qa_version_request_count=&requests;
+    m_dlg->m_query_mode=SearchMode::DEFAULT_SEARCH;
+    const auto generation=m_rt_cache.get_Version();
+    const auto notify=[&](size_t i,UINT action) {
+        NMTREEVIEW notification{};
+        notification.hdr.hwndFrom=m_hwndTreeView;
+        notification.itemNew.hItem=masters[i].first;
+        notification.itemNew.lParam=masters[i].second;
+        notification.itemNew.mask=TVIF_CHILDREN;
+        notification.action=action;
+        BOOL handled=FALSE;
+        return OnReleaseTreeExpanding(0,&notification.hdr,handled);
+    };
+    // Two actual HWND master notifications, in either completion order.
+    // Only the final service dispatch is intercepted; no network request.
+    if (notify(0,TVE_EXPAND)!=TRUE || notify(1,TVE_EXPAND)!=TRUE || requests!=2 ||
+        !m_pending_version_hits.contains(masters[0].first,generation) ||
+        !m_pending_version_hits.contains(masters[1].first,generation)) return false;
+    // Model collapse cancellation without destroying another master's intent.
+    if (notify(0,TVE_COLLAPSE)!=FALSE ||
+        m_pending_version_hits.contains(masters[0].first,generation) ||
+        !m_pending_version_hits.contains(masters[1].first,generation)) return false;
+    if (notify(0,TVE_EXPAND)!=TRUE || requests!=3 ||
+        !m_pending_version_hits.take(masters[1].first,generation) ||
+        !m_pending_version_hits.contains(masters[0].first,generation) ||
+        !m_pending_version_hits.take(masters[0].first,generation)) return false;
+    return !m_pending_version_hits.take(masters[0].first,generation);
+}
+
 bool CFindReleaseTree::runner_qa_staged_master_publication() {
     PFC_ASSERT(core_api::is_main_thread());
     // Exercise the real pinned SDK array transfer (not a synthetic container).
@@ -2330,12 +2396,16 @@ bool CFindReleaseTree::runner_qa_staged_master_publication() {
                 HTREEITEM saved_hit;
                 flagreg& flags;
                 flagreg saved_flags;
+                discogger_tree::pending_expansions<HTREEITEM>& pending;
+                discogger_tree::pending_expansions<HTREEITEM> saved_pending;
                 ~qa_scope() {
                     sink=saved_sink; mode=saved_mode; hit=saved_hit; flags=saved_flags;
+                    pending=std::move(saved_pending);
                 }
             } scope{m_qa_version_request_count,m_qa_version_request_count,
                 m_dlg->m_query_mode,m_dlg->m_query_mode,m_hit,m_hit,
-                cache->cache.at(parent_key).second,cache->cache.at(parent_key).second};
+                cache->cache.at(parent_key).second,cache->cache.at(parent_key).second,
+                m_pending_version_hits,m_pending_version_hits};
             m_qa_version_request_count=&requests;
             m_dlg->m_query_mode=SearchMode::DEFAULT_SEARCH;
             NMTREEVIEW notification{};
@@ -2417,7 +2487,10 @@ bool CFindReleaseTree::runner_qa_staged_master_publication() {
         if (!::IsWindow(m_edit_release)) return false;
         const pfc::string8 saved_edit = uGetWindowText(m_edit_release);
         uSetWindowText(m_edit_release, "410090");
+        const auto intent_generation=m_rt_cache.get_Version();
+        m_pending_version_hits.remember(owner,intent_generation);
         on_expand_master_release_done(master, static_cast<int>(index), status, abort, staged, false);
+        if (m_pending_version_hits.contains(owner,intent_generation)) return false;
         if (!pfc::string8(uGetWindowText(m_edit_release)).equals("410090")) return false;
         uSetWindowText(m_edit_release, saved_edit.get_ptr());
         if (!master->loaded_releases || master->sub_releases.get_count() != 2 ||
@@ -2564,6 +2637,7 @@ LRESULT CFindReleaseTree::OnReleaseTreeExpanding(int, LPNMHDR hdr, BOOL&) {
 			int ival = 0;  // * NOT EXPANDED
 			cache_ptr->SetCacheFlag(cache_it, NodeFlag::expanded, &ival);
             if (m_hit == live.hItem) m_hit = nullptr;
+            m_pending_version_hits.cancel(live.hItem);
 		}
 		return FALSE;
 	}
@@ -2595,7 +2669,7 @@ LRESULT CFindReleaseTree::OnReleaseTreeExpanding(int, LPNMHDR hdr, BOOL&) {
             // published. Never mark added/expanded before a successful load.
             // Another explicit click can retry after failure; the existing
             // immutable request lease deduplicates clicks while in flight.
-            m_hit = live.hItem;
+            m_pending_version_hits.remember(live.hItem,m_rt_cache.get_Version());
             const int selection_index = static_cast<int>(std::distance(vec_items->begin(), master_it));
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
             if (m_qa_version_request_count) {
@@ -2606,6 +2680,8 @@ LRESULT CFindReleaseTree::OnReleaseTreeExpanding(int, LPNMHDR hdr, BOOL&) {
             m_dlg->call_expand_master_service(master_release, selection_index);
             return TRUE;
         }
+        if (!m_version_restoring && !m_async_master_publication)
+            m_pending_version_hits.cancel(live.hItem);
     }
 
 	bool fix_wine = g_os_is_wine;

@@ -3267,6 +3267,8 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
         IsDlgButtonChecked(IDC_CHK_ONLY_EXACT_MATCHES) != BST_CHECKED ||
         m_dctree.Get_Size() != 5)
         throw std::runtime_error("Native exact-only same-ID union lost visibility or release tree.");
+    if (!m_dctree.runner_qa_pending_expansion())
+        throw std::runtime_error("Native parallel master expansion intents interfered.");
     CheckDlgButton(IDC_CHK_ONLY_EXACT_MATCHES, BST_UNCHECKED);
     on_search_artist_done(two_artists, exact, false);
     if (m_dctree.Get_Size() != 3)

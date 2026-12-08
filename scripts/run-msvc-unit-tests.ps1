@@ -47,6 +47,7 @@ $Sources = @(
     'version_requests_test.cpp',
     'version_expand_test.cpp',
     'tree_text_test.cpp',
+    'pending_expansion_test.cpp',
     'write_safety_test.cpp',
     'tag_deletion_preflight_test.cpp',
     'multivalue_fields_test.cpp',
