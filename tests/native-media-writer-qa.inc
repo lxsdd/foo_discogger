@@ -474,6 +474,58 @@ std::size_t run_encoded_array_qa() {
     check(denied && value.get_width()==2 && value.get_depth()==2 && value.get_cvalue().equals(expected.c_str()));
     value.set_value("\x01\x03");
     check(value.get_depth()==1 && value.get_width()==1 && value.get_citem(0).get_pure_cvalue().is_empty());
+    value.set_value(sample.c_str());
+    value.flatten();
+    const auto flat=std::string(1,static_cast<char>(LIST_START))+"a"+
+        static_cast<char>(LIST_SEP)+"b"+static_cast<char>(LIST_SEP)+"c"+
+        static_cast<char>(LIST_SEP)+"d"+static_cast<char>(LIST_END);
+    check(value.get_depth()==1 && value.get_width()==4 && value.get_cvalue().equals(flat.c_str()));
+    value.flatten();
+    check(value.get_depth()==1 && value.get_cvalue().equals(flat.c_str()));
+    value.set_value(pair("a","b").c_str());
+    value.increase_width(2);
+    check(value.get_depth()==1 && value.get_cvalue().equals(pair("a","a").c_str()));
+    value.increase_width(1);
+    check(value.get_width()==1 && value.get_cvalue().equals((std::string(1,static_cast<char>(LIST_START))+"a"+static_cast<char>(LIST_END)).c_str()));
+    value.increase_width(0);
+    check(value.get_depth()==1 && value.get_width()==0 && value.get_cvalue().equals("\x01\x03"));
+    denied=false;
+    try { value.increase_width(1); } catch(const string_encoding_exception&) { denied=true; }
+    check(denied && value.get_width()==0 && value.get_cvalue().equals("\x01\x03"));
+    value.set_value(pair(inner,"d").c_str());
+    value.increase_width(2);
+    check(value.get_depth()==2 && value.get_cvalue().equals(pair(inner,inner).c_str()));
+    denied=false;
+    try { value.increase_width(65537); } catch(const string_encoding_exception&) { denied=true; }
+    check(denied && value.get_cvalue().equals(pair(inner,inner).c_str()));
+    const auto wide=pair(std::string(32,'x'),"b");
+    value.set_value(wide.c_str());
+    denied=false;
+    try { value.increase_width(65536); } catch(const string_encoding_exception&) { denied=true; }
+    check(denied && value.get_cvalue().equals(wide.c_str()));
+    value.set_value("x");
+    value.pad(string_encoded_array("4"),string_encoded_array("."));
+    check(value.get_cvalue().equals("x..."));
+    value.set_value("x");
+    value.pad_right(string_encoded_array("4"),string_encoded_array("."));
+    check(value.get_cvalue().equals("...x"));
+    value.pad(string_encoded_array("4"),string_encoded_array(""));
+    check(value.get_cvalue().equals("...x"));
+    for(bool left:{false,true}){
+        value.set_value("x");
+        denied=false;
+        try {
+            if(left) value.pad_right(string_encoded_array("4"),string_encoded_array(""));
+            else value.pad(string_encoded_array("4"),string_encoded_array(""));
+        } catch(const string_encoding_exception&) { denied=true; }
+        check(denied && value.get_cvalue().equals("x"));
+        denied=false;
+        try {
+            if(left) value.pad_right(string_encoded_array("1048577"),string_encoded_array("."));
+            else value.pad(string_encoded_array("1048577"),string_encoded_array("."));
+        } catch(const string_encoding_exception&) { denied=true; }
+        check(denied && value.get_cvalue().equals("x"));
+    }
     return checks;
 }
 
@@ -685,7 +737,7 @@ void run_populated_search_gui_qa() {
         formatter_arithmetic_checks = run_formatter_arithmetic_qa();
         if (formatter_arithmetic_checks != 21) throw std::runtime_error("Missing original titleformat arithmetic checks");
         encoded_array_checks = run_encoded_array_qa();
-        if (encoded_array_checks != 15) throw std::runtime_error("Missing original encoded array checks");
+        if (encoded_array_checks != 31) throw std::runtime_error("Missing original encoded array checks");
         join_delimiter_checks = run_join_delimiter_qa();
         if (join_delimiter_checks != 15) throw std::runtime_error("Missing original join delimiter checks");
         branch_state_checks = run_branch_state_qa();

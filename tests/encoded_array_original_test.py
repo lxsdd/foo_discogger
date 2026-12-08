@@ -23,7 +23,14 @@ recursion = s[start:s.index('void string_encoded_array::unique()', start)].strip
 def method(name):
     start = s.index('bool string_encoded_array::' + name + '(')
     return s[start:s.index('\n}\n', start)+2]
-comparisons = '\n'.join(method(name) for name in ('_multi_longer', '_multi_not', '_multi_if', '_any', '_replace_exp', '_search_exp'))
+comparisons = '\n'.join(method(name) for name in ('_multi_longer', '_multi_not', '_multi_if', '_any', '_replace_exp', '_search_exp', '_pad', '_pad_right'))
+def void_method(name):
+    start = s.index('void string_encoded_array::' + name + '(')
+    return s[start:s.index('\n}\n', start)+2]
+shape_methods = '\n'.join(void_method(name) for name in ('flatten', 'increase_width'))
+h = (ROOT/'string_encoded_array.h').read_text(encoding='utf-8-sig')
+numeric_start = h.index('inline int get_numeric_value() const {')
+numeric_parser = h[numeric_start:h.index('\n\tinline double get_numeric_double_value()', numeric_start)].strip()
 fixture = r'''
 #include <algorithm>
 #include <cassert>
@@ -55,7 +62,10 @@ struct string8 {
     void add_char(char c){text.push_back(c);}
     void add_byte(char c){text.push_back(c);}
     void add_string(const string8& s){text+=s.text;}
+    string8& operator<<(const string8& s){text+=s.text;return *this;}
+    friend std::ostream& operator<<(std::ostream& out,const string8& s){return out<<s.text;}
 };
+bool string_is_numeric(const char* s){bool valid=false;for(;*s;++s){if(*s<'0'||*s>'9')return false;valid=true;}return valid;}
 template<class T> struct array_t:std::vector<T>{
     using std::vector<T>::operator=;
     void force_reset(){this->clear();}
@@ -67,7 +77,7 @@ template<class T> struct array_t:std::vector<T>{
 }
 struct string_encoding_exception:std::exception{
     std::string message;
-    string_encoding_exception& operator<<(const char* s){message+=s;return *this;}
+    template<class T> string_encoding_exception& operator<<(const T& v){std::ostringstream s;s<<v;message+=s.str();return *this;}
     const char* what() const noexcept override{return message.c_str();}
 };
 struct string_encoded_array {
@@ -90,6 +100,10 @@ struct string_encoded_array {
     bool branch_execute(bool(string_encoded_array::*)(const string_encoded_array&),const string_encoded_array&,size_t depth=0,size_t other_depth=0);
     bool branch_execute(bool(string_encoded_array::*)(const string_encoded_array&,const string_encoded_array&),const string_encoded_array&,const string_encoded_array&,size_t depth=0,size_t other_depth=0);
     pfc::string8 print() const{return value;}
+    NUMERIC_PARSER
+    void flatten();void increase_width(size_t);
+    bool _pad(const string_encoded_array&,const string_encoded_array&);
+    bool _pad_right(const string_encoded_array&,const string_encoded_array&);
     bool _replace_exp(const string_encoded_array&,const string_encoded_array&);
     bool _search_exp(const string_encoded_array&);
     bool _multi_longer(const string_encoded_array&);bool _multi_not();
@@ -100,6 +114,7 @@ SETTERS
 ENCODER
 RECURSION
 COMPARISONS
+SHAPE_METHODS
 using A=string_encoded_array;
 std::string enc(const std::vector<std::string>& items){std::string s(1,LIST_START);for(size_t i=0;i<items.size();++i){if(i)s+=LIST_SEP;s+=items[i];}return s+LIST_END;}
 std::string nested(size_t depth){return std::string(depth,LIST_START)+"x"+std::string(depth,LIST_END);}
@@ -176,9 +191,46 @@ int main(int argc,char**){
     const A patterns{pfc::string8(enc({"[","x"}).c_str())};
     check(a.branch_execute(&A::_replace_exp,patterns,replacement));
     check(a.get_cvalue().text==enc({re,"zyz"}));
+    {
+    // Shape consistency: preserve order, flatten nested and ragged arrays,
+    // re-encode on resize, reject impossible expansion before mutation.
+    a.set_value(enc({enc({"a","b"}),"c",enc({enc({"d"}),"e"})}).c_str());
+    a.flatten();check(a.get_depth()==1&&a.get_width()==5&&a.get_cvalue().text==enc({"a","b","c","d","e"}));
+    a.flatten();check(!a.dirty&&a.get_depth()==1);
+    a.set_value("scalar");a.flatten();check(a.get_depth()==0&&a.get_cvalue().text=="scalar");
+    a.set_value(enc({"a","b"}).c_str());a.increase_width(3);
+    check(a.get_depth()==1&&a.get_width()==3&&a.get_cvalue().text==enc({"a","a","a"}));
+    a.increase_width(1);check(a.get_width()==1&&a.get_cvalue().text==enc({"a"}));
+    a.increase_width(0);check(a.get_depth()==1&&a.get_width()==0&&a.get_cvalue().text==enc({}));
+    bool denied=false;try{a.increase_width(1);}catch(const string_encoding_exception&){denied=true;}
+    check(denied&&a.get_width()==0&&a.get_cvalue().text==enc({}));
+    a.set_value(enc({enc({"b","c"})}).c_str());a.increase_width(2);
+    check(a.get_depth()==2&&a.get_width()==2&&a.get_cvalue().text==enc({enc({"b","c"}),enc({"b","c"})}));
+    const auto repeat_prior=a.get_cvalue().text;
+    denied=false;try{a.increase_width(65537);}catch(const string_encoding_exception&){denied=true;}
+    check(denied&&a.get_cvalue().text==repeat_prior);
+    a.set_value(enc({std::string(32,'x')}).c_str());const auto large_prior=a.get_cvalue().text;
+    denied=false;try{a.increase_width(65536);}catch(const string_encoding_exception&){denied=true;}
+    check(denied&&a.get_cvalue().text==large_prior);
+    const A len{pfc::string8("4")},too_big{pfc::string8("1048577")},empty_pad{pfc::string8("")},dot{pfc::string8(".")};
+    a.set_value("x");check(a.branch_execute(&A::_pad,len,dot)&&a.get_cvalue().text=="x...");
+    a.set_value("x");check(a.branch_execute(&A::_pad_right,len,dot)&&a.get_cvalue().text=="...x");
+    a.set_value("abcd");check(!a.branch_execute(&A::_pad,len,empty_pad)&&a.get_cvalue().text=="abcd");
+    check(!a.branch_execute(&A::_pad_right,len,empty_pad)&&a.get_cvalue().text=="abcd");
+    for(bool left:{false,true}){
+        a.set_value("x");denied=false;
+        try{if(left)a.branch_execute(&A::_pad_right,len,empty_pad);else a.branch_execute(&A::_pad,len,empty_pad);}
+        catch(const string_encoding_exception&){denied=true;}
+        check(denied&&a.get_cvalue().text=="x");
+        denied=false;
+        try{if(left)a.branch_execute(&A::_pad_right,too_big,dot);else a.branch_execute(&A::_pad,too_big,dot);}
+        catch(const string_encoding_exception&){denied=true;}
+        check(denied&&a.get_cvalue().text=="x");
+    }
+    }
     std::cout<<"ENCODED_ARRAY_ORIGINAL_PASS checks="<<checks<<'\n';
 }
-'''.replace('SETTERS', setters).replace('ENCODER', encoder).replace('RECURSION', recursion).replace('COMPARISONS', comparisons)
+'''.replace('SETTERS', setters).replace('ENCODER', encoder).replace('RECURSION', recursion).replace('COMPARISONS', comparisons).replace('SHAPE_METHODS', shape_methods).replace('NUMERIC_PARSER', numeric_parser)
 with tempfile.TemporaryDirectory(prefix='discogger-encoded-array-') as tmp:
     cpp=Path(tmp)/'test.cpp'; exe=Path(tmp)/('test.exe' if a.compiler=='cl' else 'test')
     cpp.write_text(fixture, encoding='utf-8')

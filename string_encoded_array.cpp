@@ -36,6 +36,9 @@ void string_encoded_array::set_value(const pfc::string8 &str) {
 
 // Bound recursion for untrusted encoded metadata; valid Discogs arrays are shallow.
 static constexpr size_t encoded_array_depth_limit = 64;
+// Local limits on explicit formatter-driven expansion, not metadata decoding.
+static constexpr size_t formatter_expansion_byte_limit = 1024 * 1024;
+static constexpr size_t formatter_expansion_width_limit = 65536;
 
 void string_encoded_array::set_value(const char c) {
     pfc::string8 decoded;
@@ -245,10 +248,34 @@ void string_encoded_array::split(const pfc::string8 &delim) {
 }
 
 void string_encoded_array::increase_width(size_t length) {
-	sub_array.set_size(length);
-	for (size_t i = 1; i < length; i++) {
-		sub_array[i] = sub_array[0];
-	}
+    // arrayn() repeats its first item. Stage privately before replacing the
+    // old children, including an explicit zero-width result.
+    if (!has_array() || (length != 0 && !get_width()) ||
+        length > formatter_expansion_width_limit) {
+        string_encoding_exception ex;
+        ex << "Invalid or excessive array repetition width.";
+        throw ex;
+    }
+    pfc::array_t<string_encoded_array> repeated;
+    size_t result_depth = 1;
+    if (length != 0) {
+        string_encoded_array first = sub_array[0];
+        const size_t bytes = first.get_cvalue().get_length();
+        // Two delimiters plus separators; division avoids multiplication overflow.
+        if (first.m_depth >= encoded_array_depth_limit ||
+            bytes >= formatter_expansion_byte_limit ||
+            length > (formatter_expansion_byte_limit - 1) / (bytes + 1)) {
+            string_encoding_exception ex;
+            ex << "Array repetition exceeds formatter output limit.";
+            throw ex;
+        }
+        result_depth = first.m_depth + 1;
+        repeated.set_size(length);
+        for (size_t i = 0; i < length; ++i) repeated[i] = first;
+    }
+    sub_array.move_from(repeated);
+    m_depth = result_depth;
+    dirty = true;
 }
 
 bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(), size_t depth) {
@@ -447,23 +474,29 @@ void string_encoded_array::unique() {
 }
 
 void string_encoded_array::flatten() {
-	if (has_array()) {
-		const size_t count = get_width();
-		pfc::array_t<string_encoded_array> new_sub_array;
-		for (size_t i = 0; i < count; i++) {
-			if (sub_array[i].has_array()) {
-				dirty = true;
-				sub_array[i].flatten();
-				for (size_t j = 0; j < sub_array[i].get_width(); j++) {
-					new_sub_array.append_single(sub_array[i].get_item(j));
-				}
-			}
-			else {
-				new_sub_array.append_single(sub_array[i]);
-			}
-		}
-		sub_array = new_sub_array;
-	}
+    if (!has_array()) return;
+    bool changed = m_depth != 1;
+    const size_t count = get_width();
+    for (size_t i = 0; i < count; ++i) {
+        changed |= sub_array[i].has_array();
+        dirty |= sub_array[i].dirty;
+    }
+    if (!changed) return;
+    // Collect leaves in their original order without mutating intermediate
+    // child arrays. Publish the flattened shape and depth together.
+    pfc::array_t<string_encoded_array> leaves;
+    const auto collect = [&](const auto& self, const string_encoded_array& node) -> void {
+        if (node.has_array()) {
+            for (size_t i = 0; i < node.get_width(); ++i)
+                self(self, node.sub_array[i]);
+        } else {
+            leaves.append_single(node);
+        }
+    };
+    collect(collect, *this);
+    sub_array.move_from(leaves);
+    m_depth = 1;
+    dirty = true;
 }
 
 void string_encoded_array::force_array(size_t depth) {
@@ -655,46 +688,54 @@ bool string_encoded_array::_wrap(const string_encoded_array &other) {
 }
 
 bool string_encoded_array::_pad(const string_encoded_array &max_len, const string_encoded_array &padchar) {
-	PFC_ASSERT(m_depth == 0);
-	if (max_len.m_depth != m_depth) {
-		array_param_too_deep(2);
-	}
-	if (padchar.m_depth != m_depth) {
-		array_param_too_deep(3);
-	}
-	const size_t max_length = max_len.get_numeric_value();
-	const size_t count = value.get_length();
-	if (count < max_length) {
-		const char pad_char = padchar.value[0];
-		for (size_t i = 0; i < max_length - count; i++) {
-			value.add_char(pad_char);
-		}
-		return true;
-	}
-	return false;
+    PFC_ASSERT(m_depth == 0);
+    if (max_len.m_depth != m_depth) array_param_too_deep(2);
+    if (padchar.m_depth != m_depth) array_param_too_deep(3);
+    const int requested = max_len.get_numeric_value();
+    if (requested < 0) {
+        string_encoding_exception ex;
+        ex << "Invalid formatter padding length.";
+        throw ex;
+    }
+    const size_t max_length = static_cast<size_t>(requested);
+    const size_t count = value.get_length();
+    if (count >= max_length) return false;
+    if (max_length > formatter_expansion_byte_limit || !padchar.value.get_length()) {
+        string_encoding_exception ex;
+        ex << "Invalid or excessive formatter padding.";
+        throw ex;
+    }
+    const char pad_char = padchar.value[0];
+    pfc::string8 padded = value;
+    for (size_t i = count; i < max_length; ++i) padded.add_char(pad_char);
+    value = padded;
+    return true;
 }
 
 bool string_encoded_array::_pad_right(const string_encoded_array &max_len, const string_encoded_array &padchar) {
-	PFC_ASSERT(m_depth == 0);
-	if (max_len.m_depth != m_depth) {
-		array_param_too_deep(2);
-	}
-	if (padchar.m_depth != m_depth) {
-		array_param_too_deep(3);
-	}
-	const size_t max_length = max_len.get_numeric_value();
-	pfc::string8 temp;
-	const size_t count = value.get_length();
-	const char pad_char = padchar.value[0];
-	if (count < max_length) {
-		for (size_t i = 0; i < max_length - count; i++) {
-			temp.add_char(pad_char);
-		}
-		temp << value;
-		value = temp;
-		return true;
-	}
-	return false;
+    PFC_ASSERT(m_depth == 0);
+    if (max_len.m_depth != m_depth) array_param_too_deep(2);
+    if (padchar.m_depth != m_depth) array_param_too_deep(3);
+    const int requested = max_len.get_numeric_value();
+    if (requested < 0) {
+        string_encoding_exception ex;
+        ex << "Invalid formatter padding length.";
+        throw ex;
+    }
+    const size_t max_length = static_cast<size_t>(requested);
+    const size_t count = value.get_length();
+    if (count >= max_length) return false;
+    if (max_length > formatter_expansion_byte_limit || !padchar.value.get_length()) {
+        string_encoding_exception ex;
+        ex << "Invalid or excessive formatter padding.";
+        throw ex;
+    }
+    const char pad_char = padchar.value[0];
+    pfc::string8 padded;
+    for (size_t i = count; i < max_length; ++i) padded.add_char(pad_char);
+    padded << value;
+    value = padded;
+    return true;
 }
 
 bool string_encoded_array::_strcmp(const string_encoded_array &other) {
