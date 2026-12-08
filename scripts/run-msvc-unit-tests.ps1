@@ -143,6 +143,9 @@ $Commands.Add('if errorlevel 1 exit /b 110')
 $EncodedArrayOriginalTest = Join-Path $Repo 'tests/encoded_array_original_test.py'
 $Commands.Add("python `"$EncodedArrayOriginalTest`" --compiler cl")
 $Commands.Add('if errorlevel 1 exit /b 111')
+$JoinOriginalTest = Join-Path $Repo 'tests/join_original_test.py'
+$Commands.Add("python `"$JoinOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 112')
 $Commands.Add('exit /b 0')
 [IO.File]::WriteAllLines($Batch, $Commands, [Text.Encoding]::ASCII)
 Write-Host "Compiling portable Discogger unit tests with MSVC for $Architecture."

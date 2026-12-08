@@ -476,6 +476,57 @@ std::size_t run_encoded_array_qa() {
     return checks;
 }
 
+std::size_t run_join_delimiter_qa() {
+    std::size_t checks=0;
+    const auto check=[&](bool ok) {
+        if (!ok) throw std::runtime_error("Native join delimiter regression failed");
+        ++checks;
+    };
+    const auto make=[](std::initializer_list<const char*> items) {
+        pfc::array_t<pfc::string8> values;
+        for (const char* item:items) values.append_single(pfc::string8(item));
+        return string_encoded_array(values);
+    };
+    const auto run=[&](string_encoded_array value,const string_encoded_array& delim,
+                       bool names,const char* expected) {
+        if (names) value.joinnames(delim); else value.join(delim);
+        check(value.get_depth()==0 && value.get_width()==0 &&
+            value.get_cvalue().equals(expected));
+    };
+    run(make({"A","B","C"}),string_encoded_array(", "),false,"A, B, C");
+    run(make({"A","B","C"}),make({"/","+"}),false,"A/B+C");
+    run(make({"A","B","C","D","E"}),make({"/","+"}),false,"A/B+C/D+E");
+    run(make({"A","","C","D"}),make({"x","y","z"}),false,"AyCzD");
+    run(make({"duck","frog","lion","elephant"}),make({"&",",","featuring"}),true,
+        "duck & frog, lion featuring elephant");
+    run(make({"A","B","C","D","E"}),make({"&"}),true,"A & B & C & D & E");
+    run(make({"A","","C","D"}),make({"&",",","feat."}),true,"A, C feat. D");
+    run(make({"A","B","C"}),string_encoded_array(""),false,"ABC");
+    run(make({"","A",""}),make({}),false,"A");
+    const auto deny=[&](const string_encoded_array& delim,bool names) {
+        auto value=make({"A","B"});
+        const pfc::string8 before=value.get_cvalue();
+        bool caught=false;
+        try { if (names) value.joinnames(delim); else value.join(delim); }
+        catch (const string_encoding_exception&) { caught=true; }
+        check(caught && value.get_depth()==1 && value.get_width()==2 &&
+            value.get_cvalue().equals(before.get_ptr()));
+    };
+    deny(make({}),false);
+    deny(make({}),true);
+    const auto nested=make({"\x01" "x" "\x03"});
+    deny(nested,true);
+    auto alias=make({"A","B","C"});
+    alias.join(alias);
+    check(alias.get_depth()==0 && alias.get_width()==0 && alias.get_cvalue().equals("AABBC"));
+    alias=make({"A","B","C"});
+    alias.join(alias.get_citem(0));
+    check(alias.get_depth()==0 && alias.get_width()==0 && alias.get_cvalue().equals("AABAC"));
+    run(make({"Bj\xC3\xB6rk","R\xC3\xB6yksopp"}),string_encoded_array(" & "),false,
+        "Bj\xC3\xB6rk & R\xC3\xB6yksopp");
+    return checks;
+}
+
 void run_populated_search_gui_qa() {
     const char* actions = std::getenv("GITHUB_ACTIONS");
     const char* runner = std::getenv("RUNNER_TEMP");
@@ -503,6 +554,7 @@ void run_populated_search_gui_qa() {
     std::size_t formatter_bounds_checks = 0;
     std::size_t formatter_arithmetic_checks = 0;
     std::size_t encoded_array_checks = 0;
+    std::size_t join_delimiter_checks = 0;
     try {
         store_checks = run_persistent_store_qa();
         if (store_checks != 11) throw std::runtime_error("Missing original persistent store checks");
@@ -512,6 +564,8 @@ void run_populated_search_gui_qa() {
         if (formatter_arithmetic_checks != 21) throw std::runtime_error("Missing original titleformat arithmetic checks");
         encoded_array_checks = run_encoded_array_qa();
         if (encoded_array_checks != 15) throw std::runtime_error("Missing original encoded array checks");
+        join_delimiter_checks = run_join_delimiter_qa();
+        if (join_delimiter_checks != 15) throw std::runtime_error("Missing original join delimiter checks");
         stream_checks = discogger_http_qa::run<MemoryBlock>(folder / "native-http-stream");
         if (stream_checks != 22) throw std::runtime_error("Missing original PFC HTTP stream/publication checks");
         gzip_checks = run_gzip_response_fixture(myUncompress);
@@ -549,6 +603,7 @@ void run_populated_search_gui_qa() {
     out << "FORMATTER_BOUNDS=PASS checks=" << formatter_bounds_checks << "\\n";
     out << "FORMATTER_ARITHMETIC=PASS checks=" << formatter_arithmetic_checks << "\\n";
     out << "ENCODED_ARRAY=PASS checks=" << encoded_array_checks << "\\n";
+    out << "JOIN_DELIMITER=PASS checks=" << join_delimiter_checks << "\\n";
     out << "TREE_FORMATTER_IDENTITY=PASS\\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");

@@ -464,24 +464,32 @@ bool string_encoded_array::_join(const string_encoded_array &delim) {
 	if (delim.has_array() && delim.m_depth != m_depth) {
 		array_param_too_deep(2);
 	}
-	value.reset();
+	pfc::string8 joined;
 	bool first = true;
 	const string_encoded_array *pd = &delim;
 	const size_t count = sub_array.get_size();
 	for (size_t i = 0; i < count; i++) {
-		pfc::string8 sub_item = sub_array[i].value;
+		const pfc::string8& sub_item = sub_array[i].value;
 		if (!sub_item.get_length()) {  // filter out empty strings when force squashing array
 			continue;
 		}
 		if (!first) {
 			if (delim.has_array()) {
-				pd = &delim.get_citem(delim.get_width() % i);
+				const size_t width = delim.get_width();
+				if (!width) {
+					string_encoding_exception ex;
+					ex << "Empty delimiter array.";
+					throw ex;
+				}
+				// Use the original item position; skipped blanks also skip their delimiter.
+				pd = &delim.get_citem((i - 1) % width);
 			}
-			value.add_string(pd->value);
+			joined.add_string(pd->value);
 		}
 		first = false;
-		value.add_string(sub_item);
+		joined.add_string(sub_item);
 	}
+	value = joined;
 	sub_array.force_reset();
 	m_depth = 0;
 	return true;
@@ -492,32 +500,35 @@ bool string_encoded_array::_joinnames(const string_encoded_array &delim) {
 	if (delim.has_array() && delim.m_depth != m_depth) {
 		array_param_too_deep(2);
 	}
-	value.reset();
+	pfc::string8 joined;
 	bool first = true;
 	const string_encoded_array *pd = &delim;
 	const size_t count = sub_array.get_size();
 	for (size_t i = 0; i < count; i++) {
-		pfc::string8 sub_item = sub_array[i].value;
+		const pfc::string8& sub_item = sub_array[i].value;
 		if (!sub_item.get_length()) {  // filter out empty strings when force squashing array
 			continue;
 		}
 		if (!first) {
 			if (delim.has_array()) {
-				size_t j = i - 1;
-				if (j >= delim.get_width()) {
-					j = j - delim.get_width();
+				const size_t width = delim.get_width();
+				if (!width) {
+					string_encoding_exception ex;
+					ex << "Empty delimiter array.";
+					throw ex;
 				}
-				pd = &delim.get_citem(j);
+				pd = &delim.get_citem((i - 1) % width);
 			}
 			if (!STR_EQUAL(pd->value, ",")) {
-				value.add_char(' ');
+				joined.add_char(' ');
 			}
-			value.add_string(pd->value);
-			value.add_char(' ');
+			joined.add_string(pd->value);
+			joined.add_char(' ');
 		}
 		first = false;
-		value.add_string(sub_item);
+		joined.add_string(sub_item);
 	}
+	value = joined;
 	sub_array.force_reset();
 	m_depth = 0;
 	return true;

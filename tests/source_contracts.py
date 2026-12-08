@@ -4496,3 +4496,16 @@ assert "'tests/encoded_array_original_test.py'" in (root/'scripts/run-msvc-unit-
 assert 'encoded_array_checks = run_encoded_array_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('ENCODED_ARRAY=PASS checks=15')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: original encoded array replacement and native evidence wired.")
+
+# R20: original delimiter regression and native evidence are additive.
+join_source=(root/'string_encoded_array.cpp').read_text(encoding='utf-8-sig')
+join_methods=join_source.split('bool string_encoded_array::_join(',1)[1].split('bool string_encoded_array::_zip(',1)[0]
+assert join_methods.count('(i - 1) % width') == 2
+assert join_methods.count('Empty delimiter array.') == 2
+assert join_methods.count('value = joined;') == 2
+assert 'delim.get_width() % i' not in join_methods
+assert 'python3 tests/join_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
+assert "'tests/join_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'join_delimiter_checks = run_join_delimiter_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('JOIN_DELIMITER=PASS checks=15')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: original join delimiter bounds and native evidence wired.")
