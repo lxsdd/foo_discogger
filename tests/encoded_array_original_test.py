@@ -43,6 +43,8 @@ struct string8 {
     string8(const char* s):text(s){}
     const char* get_ptr() const{return text.c_str();}
     size_t get_length() const{return text.size();}
+    // Match integer literals without competing with the implicit const char* conversion on MSVC x86.
+    char operator[](int i) const{return text.at(static_cast<size_t>(i));}
     char operator[](size_t i) const{return text.at(i);}
     operator const char*() const{return get_ptr();}
     void reset(){text.clear();}
