@@ -288,6 +288,305 @@ std::size_t run_persistent_store_qa() {
     return checks;
 }
 
+std::size_t run_formatter_bounds_qa() {
+    std::size_t checks=0;
+    const auto check=[&](bool ok) {
+        if (!ok) throw std::runtime_error("Native titleformat boundary regression failed");
+        ++checks;
+    };
+    Release_ptr release=std::make_shared<Release>("410099");
+    titleformat_hook_impl_multiformat hook(&release);
+    hook.set_custom("CUSTOM",string_encoded_array(pfc::string8("value")));
+    pfc::string8 value;
+    titleformat_text_out_impl_string out(value);
+    bool found=false;
+    const char raw_id[]={'R','E','L','E','A','S','E','_','I','D'};
+    check(hook.process_field(&out,raw_id,sizeof(raw_id),found) && found && value.equals("410099"));
+    value.reset(); found=false;
+    check(hook.process_field(&out,"CUSTOM",6,found) && found && value.equals("value"));
+    value.reset(); found=false;
+    check(hook.process_field(&out,"<<CUSTOM>>",10,found) && found && value.get_length()!=0);
+    const auto reject=[&](const char* name,size_t length) {
+        value.reset(); found=true;
+        check(!hook.process_field(&out,name,length,found) && !found && !value.get_length());
+    };
+    for (const std::string name:{"","<","<>","<<>>","<RELEASE_ID","RELEASE_ID>","RELEASE_","RELEASE","R"})
+        reject(name.data(),name.size());
+    reject(nullptr,0);
+    const std::string embedded("CUSTOM\0TAIL",11);
+    reject(embedded.data(),embedded.size());
+    release.reset();
+    reject(raw_id,sizeof(raw_id));
+    class arguments : public titleformat_hook_function_params {
+    public:
+        std::vector<std::string> values;
+        t_size get_param_count() override { return values.size(); }
+        void get_param(t_size i,const char*& s,t_size& n) override {
+            const auto& item=values.at(i); s=item.data(); n=item.size();
+        }
+    } args;
+    for (const std::string name:{"join","joinnames","split"}) {
+        value.reset(); found=true; bool failed=false;
+        try { hook.process_function(&out,name.data(),name.size(),&args,found); }
+        catch (const foo_discogs_exception& ex) {
+            failed=std::string(ex.what()).find("invalid number of arguments")!=std::string::npos;
+        }
+        check(failed && !found && !value.get_length());
+    }
+    args.values={"scalar"};
+    for (const std::string name:{"first","last"}) {
+        value.reset(); found=false;
+        check(hook.process_function(&out,name.data(),name.size(),&args,found) && found && value.equals("scalar"));
+    }
+    value.reset(); found=true; args.values.clear();
+    check(!hook.process_function(&out,"unknown",7,&args,found) && !found && !value.get_length());
+    return checks;
+}
+
+std::size_t run_formatter_arithmetic_qa() {
+    std::size_t checks=0;
+    const auto check=[&](bool ok) {
+        if (!ok) throw std::runtime_error("Native titleformat arithmetic regression failed");
+        ++checks;
+    };
+    Release_ptr release;
+    titleformat_hook_impl_multiformat hook(&release);
+    pfc::string8 value;
+    titleformat_text_out_impl_string out(value);
+    bool found=false;
+    class arguments : public titleformat_hook_function_params {
+    public:
+        std::vector<std::string> values;
+        t_size get_param_count() override { return values.size(); }
+        void get_param(t_size i,const char*& s,t_size& n) override {
+            const auto& item=values.at(i); s=item.data(); n=item.size();
+        }
+    } args;
+    const auto encoded=[](const char* a,const char* b) {
+        return std::string(1,static_cast<char>(LIST_START))+a+
+            static_cast<char>(LIST_SEP)+b+static_cast<char>(LIST_END);
+    };
+    const auto run=[&](const std::string& name,std::vector<std::string> items,const std::string& expected) {
+        args.values=std::move(items);value.reset();found=false;
+        check(hook.process_function(&out,name.data(),name.size(),&args,found) &&
+            found && value.equals(expected.c_str()));
+    };
+    const auto reject=[&](const std::string& name,std::vector<std::string> items,const char* diagnostic) {
+        args.values=std::move(items);value.reset();found=true;
+        bool failed=false;
+        try { hook.process_function(&out,name.data(),name.size(),&args,found); }
+        catch (const foo_discogs_exception& ex) {
+            failed=std::string(ex.what()).find(diagnostic)!=std::string::npos;
+        }
+        check(failed && !found && !value.get_length());
+    };
+    run("multi_div",{"7","2"},"3");
+    run("multi_mod",{"7","2"},"1");
+    run("multi_mod",{"-7","2"},"-1");
+    run("multi_round",{"-1.2","0"},"-1");
+    run("multi_round",{"-1.5","0"},"-2");
+    run("multi_round",{"1","20"},"1");
+    run("multi_divd",{"7","0"},"7");
+    run("sum",{encoded("1","2.5")},"3.5");
+    run("multi_add",{encoded("1","2"),"3"},encoded("4","5"));
+    reject("multi_div",{"7","0"},"Invalid integer division");
+    reject("multi_div",{"7","2147483648"},"Invalid integer parameter");
+    reject("multi_mod",{"7","0"},"Invalid modulo divisor");
+    reject("multi_round",{"1","309"},"Invalid rounding precision");
+    reject("multi_round",{"1e308","1"},"Rounding scale overflow");
+    reject("multi_mul",{"1e308","2"},"Non-finite arithmetic result");
+    reject("sum",{encoded("1e308","1e308")},"Non-finite arithmetic result");
+    reject("multi_add",{"1","nan"},"Invalid numeric parameter");
+    reject("multi_add",{"1","1e999"},"Invalid numeric parameter");
+    reject("multi_div",{encoded("8","6"),encoded("2","0")},"Invalid integer division");
+    string_encoded_array scalar("7");
+    bool division_rejected=false;
+    try { scalar.multi_div(string_encoded_array("0")); }
+    catch (const string_encoding_exception&) { division_rejected=true; }
+    check(division_rejected && scalar.get_cvalue().equals("7"));
+    const auto old_sum=encoded("1e308","1e308");
+    string_encoded_array sum_value{pfc::string8(old_sum.c_str())};
+    bool sum_rejected=false;
+    try { sum_value.sum(); }
+    catch (const string_encoding_exception&) { sum_rejected=true; }
+    check(sum_rejected && sum_value.has_array() && sum_value.get_width()==2 &&
+        sum_value.get_cvalue().equals(old_sum.c_str()));
+    return checks;
+}
+
+std::size_t run_encoded_array_qa() {
+    std::size_t checks=0;
+    const auto check=[&](bool ok) {
+        if (!ok) throw std::runtime_error("Native encoded array regression failed");
+        ++checks;
+    };
+    const auto pair=[](const std::string& a,const std::string& b) {
+        return std::string(1,static_cast<char>(LIST_START))+a+
+            static_cast<char>(LIST_SEP)+b+static_cast<char>(LIST_END);
+    };
+    const auto nested=[](size_t depth) {
+        return std::string(depth,static_cast<char>(LIST_START))+"x"+
+            std::string(depth,static_cast<char>(LIST_END));
+    };
+    const auto inner=pair("b","c");
+    const auto sample=std::string(1,static_cast<char>(LIST_START))+"a"+
+        static_cast<char>(LIST_SEP)+inner+static_cast<char>(LIST_SEP)+"d"+
+        static_cast<char>(LIST_END);
+    string_encoded_array value{pfc::string8(sample.c_str())};
+    check(value.get_depth()==2 && value.get_width()==3 && value.get_cvalue().equals(sample.c_str()));
+    check(value.get_citem(1).get_depth()==1 && value.get_citem(1).get_width()==2);
+    value.set_value('z');
+    check(!value.has_array() && value.get_depth()==0 && value.get_width()==0 && value.get_cvalue().equals("z"));
+    value.set_value(sample.c_str());
+    const auto reject=[&](const char* input) {
+        bool denied=false;
+        try { value.set_value(input); }
+        catch (const string_encoding_exception&) { denied=true; }
+        check(denied && value.get_depth()==2 && value.get_width()==3 &&
+            value.get_cvalue().equals(sample.c_str()));
+    };
+    reject("\x01");
+    reject("\x03");
+    reject("\x02");
+    reject(nested(65).c_str());
+    reject(nullptr);
+    value.set_value(nested(64).c_str());
+    check(value.get_depth()==64 && value.get_cvalue().equals(nested(64).c_str()));
+    value.set_value(sample.c_str());
+    value.set_value(value.get_cvalue());
+    check(value.get_width()==3 && value.get_cvalue().equals(sample.c_str()));
+    value.set_value(value.get_citem(1).get_pure_cvalue());
+    check(value.get_width()==2 && value.get_depth()==1 && value.get_cvalue().equals(inner.c_str()));
+    value.set_value("prefix-suffix");
+    value.set_value(value.get_cvalue().get_ptr()+7);
+    check(value.get_cvalue().equals("suffix") && !value.get_width());
+    pfc::array_t<pfc::string8> values;
+    values.append_single(pfc::string8("a"));
+    values.append_single(pfc::string8(inner.c_str()));
+    value.set_value(values);
+    const auto expected=pair("a",inner);
+    check(value.get_depth()==2 && value.get_width()==2 && value.get_cvalue().equals(expected.c_str()));
+    values.append_single(pfc::string8("\x01"));
+    bool denied=false;
+    try { value.set_value(values); }
+    catch (const string_encoding_exception&) { denied=true; }
+    check(denied && value.get_width()==2 && value.get_depth()==2 && value.get_cvalue().equals(expected.c_str()));
+    value.set_value("\x01\x03");
+    check(value.get_depth()==1 && value.get_width()==1 && value.get_citem(0).get_pure_cvalue().is_empty());
+    return checks;
+}
+
+std::size_t run_join_delimiter_qa() {
+    std::size_t checks=0;
+    const auto check=[&](bool ok) {
+        if (!ok) throw std::runtime_error("Native join delimiter regression failed");
+        ++checks;
+    };
+    const auto make=[](std::initializer_list<const char*> items) {
+        pfc::array_t<pfc::string8> values;
+        for (const char* item:items) values.append_single(pfc::string8(item));
+        return string_encoded_array(values);
+    };
+    const auto run=[&](string_encoded_array value,const string_encoded_array& delim,
+                       bool names,const char* expected) {
+        if (names) value.joinnames(delim); else value.join(delim);
+        check(value.get_depth()==0 && value.get_width()==0 &&
+            value.get_cvalue().equals(expected));
+    };
+    run(make({"A","B","C"}),string_encoded_array(", "),false,"A, B, C");
+    run(make({"A","B","C"}),make({"/","+"}),false,"A/B+C");
+    run(make({"A","B","C","D","E"}),make({"/","+"}),false,"A/B+C/D+E");
+    run(make({"A","","C","D"}),make({"x","y","z"}),false,"AyCzD");
+    run(make({"duck","frog","lion","elephant"}),make({"&",",","featuring"}),true,
+        "duck & frog, lion featuring elephant");
+    run(make({"A","B","C","D","E"}),make({"&"}),true,"A & B & C & D & E");
+    run(make({"A","","C","D"}),make({"&",",","feat."}),true,"A, C feat. D");
+    run(make({"A","B","C"}),string_encoded_array(""),false,"ABC");
+    run(make({"","A",""}),make({}),false,"A");
+    const auto deny=[&](const string_encoded_array& delim,bool names) {
+        auto value=make({"A","B"});
+        const pfc::string8 before=value.get_cvalue();
+        bool caught=false;
+        try { if (names) value.joinnames(delim); else value.join(delim); }
+        catch (const string_encoding_exception&) { caught=true; }
+        check(caught && value.get_depth()==1 && value.get_width()==2 &&
+            value.get_cvalue().equals(before.get_ptr()));
+    };
+    deny(make({}),false);
+    deny(make({}),true);
+    const auto nested=make({"\x01" "x" "\x03"});
+    deny(nested,true);
+    auto alias=make({"A","B","C"});
+    alias.join(alias);
+    check(alias.get_depth()==0 && alias.get_width()==0 && alias.get_cvalue().equals("AABBC"));
+    alias=make({"A","B","C"});
+    alias.join(alias.get_citem(0));
+    check(alias.get_depth()==0 && alias.get_width()==0 && alias.get_cvalue().equals("AABAC"));
+    run(make({"Bj\xC3\xB6rk","R\xC3\xB6yksopp"}),string_encoded_array(" & "),false,
+        "Bj\xC3\xB6rk & R\xC3\xB6yksopp");
+    return checks;
+}
+
+std::size_t run_branch_state_qa() {
+    std::size_t checks=0;
+    const auto check=[&](bool ok) {
+        if (!ok) throw std::runtime_error("Native branch state regression failed");
+        ++checks;
+    };
+    const auto make=[](std::initializer_list<const char*> items) {
+        pfc::array_t<pfc::string8> values;
+        for (const char* item:items) values.append_single(pfc::string8(item));
+        return string_encoded_array(values);
+    };
+    const auto encoded=[](std::initializer_list<std::string> items) {
+        std::string result(1,static_cast<char>(LIST_START));
+        bool first=true;
+        for(const auto& item:items) {
+            if(!first) result+=static_cast<char>(LIST_SEP);
+            result+=item;
+            first=false;
+        }
+        result+=static_cast<char>(LIST_END);
+        return result;
+    };
+    auto value=make({"",""});
+    value.count();
+    check(value.get_width()==2 && value.get_cvalue().equals(encoded({"",""}).c_str()));
+    value=make({"a","b"});
+    value.filter(string_encoded_array("absent"));
+    check(value.get_width()==2 && value.get_cvalue().equals(encoded({"a","b"}).c_str()));
+    value=make({});
+    check(value.get_width()==0 && value.get_cvalue().equals(encoded({}).c_str()));
+    value.extend(make({"b"}));
+    check(value.get_width()==1 && value.get_cvalue().equals(encoded({"b"}).c_str()));
+    value.extend(make({}));
+    check(value.get_width()==1 && value.get_cvalue().equals(encoded({"b"}).c_str()));
+    value.extend(make({"c","d"}));
+    check(value.get_width()==3 && value.get_cvalue().equals(encoded({"b","c","d"}).c_str()));
+    value.extend(value);
+    check(value.get_width()==6 && value.get_cvalue().equals(encoded({"b","c","d","b","c","d"}).c_str()));
+    const auto inner=encoded({"a"});
+    const auto expected=encoded({encoded({"a","b"})});
+    for (int mode=0;mode<2;++mode) {
+        value=make({inner.c_str()});
+        const pfc::string8 prior=value.get_cvalue();
+        check(prior.equals(encoded({inner}).c_str()));
+        value.get_item_unsafe(0).append_item(string_encoded_array("b"));
+        if (mode==0) value.filter(make({"absent"}));
+        else value.replace(string_encoded_array("absent"),string_encoded_array("x"));
+        check(value.get_depth()==2 && value.get_cvalue().equals(expected.c_str()));
+    }
+    value=make({"8","6"});
+    const pfc::string8 before=value.get_cvalue();
+    bool caught=false;
+    try { value.multi_div(make({"2","0"})); }
+    catch(const string_encoding_exception&) { caught=true; }
+    // Partial mutation is still local and must serialize accurately; no rollback claim.
+    check(caught && before.equals(encoded({"8","6"}).c_str()) &&
+        value.get_cvalue().equals(encoded({"4","6"}).c_str()));
+    return checks;
+}
+
 void run_populated_search_gui_qa() {
     const char* actions = std::getenv("GITHUB_ACTIONS");
     const char* runner = std::getenv("RUNNER_TEMP");
@@ -312,9 +611,24 @@ void run_populated_search_gui_qa() {
     std::size_t gzip_checks = 0;
     std::size_t stream_checks = 0;
     std::size_t store_checks = 0;
+    std::size_t formatter_bounds_checks = 0;
+    std::size_t formatter_arithmetic_checks = 0;
+    std::size_t encoded_array_checks = 0;
+    std::size_t join_delimiter_checks = 0;
+    std::size_t branch_state_checks = 0;
     try {
         store_checks = run_persistent_store_qa();
         if (store_checks != 11) throw std::runtime_error("Missing original persistent store checks");
+        formatter_bounds_checks = run_formatter_bounds_qa();
+        if (formatter_bounds_checks != 21) throw std::runtime_error("Missing original titleformat boundary checks");
+        formatter_arithmetic_checks = run_formatter_arithmetic_qa();
+        if (formatter_arithmetic_checks != 21) throw std::runtime_error("Missing original titleformat arithmetic checks");
+        encoded_array_checks = run_encoded_array_qa();
+        if (encoded_array_checks != 15) throw std::runtime_error("Missing original encoded array checks");
+        join_delimiter_checks = run_join_delimiter_qa();
+        if (join_delimiter_checks != 15) throw std::runtime_error("Missing original join delimiter checks");
+        branch_state_checks = run_branch_state_qa();
+        if (branch_state_checks != 12) throw std::runtime_error("Missing original branch state checks");
         stream_checks = discogger_http_qa::run<MemoryBlock>(folder / "native-http-stream");
         if (stream_checks != 22) throw std::runtime_error("Missing original PFC HTTP stream/publication checks");
         gzip_checks = run_gzip_response_fixture(myUncompress);
@@ -355,6 +669,11 @@ void run_populated_search_gui_qa() {
     out << "FULL_VERSION_MEMBERSHIP=PASS\\n";
     out << "VERSION_EXPAND_ADMISSION=PASS\\n";
     out << "MASTER_VERSION_SCOPE=PASS\n";
+    out << "FORMATTER_BOUNDS=PASS checks=" << formatter_bounds_checks << "\\n";
+    out << "FORMATTER_ARITHMETIC=PASS checks=" << formatter_arithmetic_checks << "\\n";
+    out << "ENCODED_ARRAY=PASS checks=" << encoded_array_checks << "\\n";
+    out << "JOIN_DELIMITER=PASS checks=" << join_delimiter_checks << "\\n";
+    out << "BRANCH_STATE=PASS checks=" << branch_state_checks << "\\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");
 }

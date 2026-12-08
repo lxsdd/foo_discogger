@@ -3,14 +3,22 @@
 #include "multiformat.h"
 #include "querydefmap.h"
 #include "string_encoded_array.h"
+#include <cstring>
 
 bool titleformat_hook_impl_multiformat::process_field(titleformat_text_out * p_out, const char * p_name, size_t p_name_length, bool & p_found_flag) {
-	size_t multi_depth = 0;
-	while (p_name[0] == '<' && p_name[p_name_length - 1] == '>') {
+	p_found_flag = false;
+    if (!p_out || !p_name || !p_name_length || p_name_length == pfc::infinite_size ||
+        std::memchr(p_name, 0, p_name_length)) return false;
+    size_t multi_depth = 0;
+    while (p_name_length >= 2 && p_name[0] == '<' && p_name[p_name_length - 1] == '>') {
 		p_name += 1;
 		p_name_length -= 2;
 		multi_depth++;
 	}
+    if (!p_name_length || p_name[0] == '<' || p_name[p_name_length - 1] == '>') return false;
+    const auto prefix = [&](const char* text, size_t size) {
+        return p_name_length > size && std::memcmp(p_name, text, size) == 0;
+    };
 	abort_callback_impl p_abort; 
 	pfc::string8 tag_name;
 	string_encoded_array result;
@@ -23,37 +31,37 @@ bool titleformat_hook_impl_multiformat::process_field(titleformat_text_out * p_o
 			if (it != custom_map.cend()) {
 				result = it->second;
 			}
-			else if (release != nullptr && STR_EQUALN(p_name, "RELEASE_", 8)) {
-				tag_name = substr(p_name, 8, p_name_length - 8);
+			else if ((release && *release) && prefix("RELEASE_", 8)) {
+				tag_name = substr(temp, 8, p_name_length - 8);
 				result = (*release)->get_data(tag_name, p_status, p_abort);
 			}
-			else if ((release_track != nullptr || release != nullptr) && STR_EQUALN(p_name, "ARTISTS_", 8)) {
+			else if (((release_track && *release_track) || (release && *release)) && prefix("ARTISTS_", 8)) {
 				tag_name = pfc::string8(p_name, p_name_length);
-				if (release_track != nullptr && (*release_track)->artists.get_size()) {
+				if ((release_track && *release_track) && (*release_track)->artists.get_size()) {
 					result = (*release_track)->get_data(tag_name, p_status, p_abort);
 				}
-				else if (release != nullptr) {
+				else if ((release && *release)) {
 					result = (*release)->get_data(tag_name, p_status, p_abort);
 				}
 			}
-			else if (artist != nullptr && STR_EQUALN(p_name, "ARTIST_", 7)) {
-				tag_name = substr(p_name, 7, p_name_length - 7);
+			else if ((artist && *artist) && prefix("ARTIST_", 7)) {
+				tag_name = substr(temp, 7, p_name_length - 7);
 				result = (*artist)->get_data(tag_name, p_status, p_abort);
 			}
-			else if (release_track != nullptr && STR_EQUALN(p_name, "TRACK_", 6)) {
-				tag_name = substr(p_name, 6, p_name_length - 6);
+			else if ((release_track && *release_track) && prefix("TRACK_", 6)) {
+				tag_name = substr(temp, 6, p_name_length - 6);
 				result = (*release_track)->get_data(tag_name, p_status, p_abort);
 			}
-			else if (release_disc != nullptr && STR_EQUALN(p_name, "DISC_", 5)) {
-				tag_name = substr(p_name, 5, p_name_length - 5);
+			else if ((release_disc && *release_disc) && prefix("DISC_", 5)) {
+				tag_name = substr(temp, 5, p_name_length - 5);
 				result = (*release_disc)->get_data(tag_name, p_status, p_abort);
 			}
-			else if (master_release != nullptr && STR_EQUALN(p_name, "MASTER_RELEASE_", 15)) {
-				tag_name = substr(p_name, 15, p_name_length - 15);
+			else if ((master_release && *master_release) && prefix("MASTER_RELEASE_", 15)) {
+				tag_name = substr(temp, 15, p_name_length - 15);
 				result = (*master_release)->get_data(tag_name, p_status, p_abort);
 			}
-			else if (image != nullptr && STR_EQUALN(p_name, "IMAGE_", 6)) {
-				tag_name = substr(p_name, 6, p_name_length - 6);
+			else if ((image && *image) && prefix("IMAGE_", 6)) {
+				tag_name = substr(temp, 6, p_name_length - 6);
 				result = (*image)->get_data(tag_name, p_status, p_abort);
 			}
 			else {
@@ -86,6 +94,9 @@ bool titleformat_hook_impl_multiformat::process_field(titleformat_text_out * p_o
 
 bool titleformat_hook_impl_multiformat::process_function(titleformat_text_out * p_out, const char * p_name,
 		size_t p_name_length, titleformat_hook_function_params * p_params, bool & p_found_flag) {
+    p_found_flag = false;
+    if (!p_out || !p_params || !p_name || !p_name_length || p_name_length == pfc::infinite_size ||
+        std::memchr(p_name, 0, p_name_length)) return false;
 
 	try {
 
@@ -96,8 +107,15 @@ bool titleformat_hook_impl_multiformat::process_function(titleformat_text_out * 
 		const char *field_name = nullptr;
 		size_t field_name_length = 0;
 		for (size_t i = 0; i < param_count; i++) {
+            field_name = nullptr;
+            field_name_length = 0;
 			p_params->get_param(i, field_name, field_name_length);
-			pfc::string8 str = pfc::string8(field_name, field_name_length);
+            if ((!field_name && field_name_length) || field_name_length == pfc::infinite_size) {
+                foo_discogs_exception ex;
+                ex << "Invalid titleformat argument buffer.";
+                throw ex;
+            }
+            pfc::string8 str(field_name ? field_name : "", field_name_length);
 			params[i] = string_encoded_array(str);
 		}
 
@@ -113,7 +131,7 @@ bool titleformat_hook_impl_multiformat::process_function(titleformat_text_out * 
 			else {
 				wrong_param_count = true;
 			}
-			result = &params[0];
+            if (!wrong_param_count) result = &params[0];
 		}
 
 		else if (pfc::strcmp_ex(p_name, p_name_length, "joinnames", pfc::infinite_size) == 0) {
@@ -123,7 +141,7 @@ bool titleformat_hook_impl_multiformat::process_function(titleformat_text_out * 
 			else {
 				wrong_param_count = true;
 			}
-			result = &params[0];
+            if (!wrong_param_count) result = &params[0];
 		}
 
 		else if (pfc::strcmp_ex(p_name, p_name_length, "zip", pfc::infinite_size) == 0) {
@@ -170,7 +188,7 @@ bool titleformat_hook_impl_multiformat::process_function(titleformat_text_out * 
 			else {
 				wrong_param_count = true;
 			}
-			result = &params[0];
+            if (!wrong_param_count) result = &params[0];
 		}
 
 		else if (pfc::strcmp_ex(p_name, p_name_length, "array", pfc::infinite_size) == 0) {
@@ -220,7 +238,12 @@ bool titleformat_hook_impl_multiformat::process_function(titleformat_text_out * 
 		else if (pfc::strcmp_ex(p_name, p_name_length, "first", pfc::infinite_size) == 0 ) {
 			if (param_count == 1) {
 				if (params[0].has_array()) {
+                    if (!params[0].get_width()) {
+                        params[0].set_value("");
+                        result = &params[0];
+                    } else {
 					result = &params[0].get_item_unsafe(0);
+                    }
 				}
 				else {
 					result = &params[0];
@@ -234,7 +257,12 @@ bool titleformat_hook_impl_multiformat::process_function(titleformat_text_out * 
 		else if (pfc::strcmp_ex(p_name, p_name_length, "last", pfc::infinite_size) == 0) {
 			if (param_count == 1) {
 				if (params[0].has_array()) {
+                    if (!params[0].get_width()) {
+                        params[0].set_value("");
+                        result = &params[0];
+                    } else {
 					result = &params[0].get_item_unsafe(params[0].get_width() - 1);
+                    }
 				}
 				else {
 					result = &params[0];
@@ -899,7 +927,7 @@ bool titleformat_hook_impl_multiformat::process_function(titleformat_text_out * 
 			return false;
 		}
 
-		if (wrong_param_count) {
+		if (wrong_param_count || !result) {
 			foo_discogs_exception ex;
 			ex << "Function $" << pfc::string8(p_name, p_name_length) << " invalid number of arguments.";
 			throw ex;

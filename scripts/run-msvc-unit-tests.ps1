@@ -142,6 +142,24 @@ $Commands.Add('if errorlevel 1 exit /b 109')
 $MasterScopeOriginalTest = Join-Path $Repo 'tests/master_scope_original_test.py'
 $Commands.Add("python `"$MasterScopeOriginalTest`" --compiler cl")
 $Commands.Add('if errorlevel 1 exit /b 110')
+$FieldOriginalTest = Join-Path $Repo 'tests/formatter_field_original_test.py'
+$FunctionOriginalTest = Join-Path $Repo 'tests/formatter_function_original_test.py'
+$Commands.Add("python `"$FieldOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 111')
+$Commands.Add("python `"$FunctionOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 112')
+$ArithmeticOriginalTest = Join-Path $Repo 'tests/formatter_arithmetic_original_test.py'
+$Commands.Add("python `"$ArithmeticOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 113')
+$EncodedArrayOriginalTest = Join-Path $Repo 'tests/encoded_array_original_test.py'
+$Commands.Add("python `"$EncodedArrayOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 114')
+$JoinOriginalTest = Join-Path $Repo 'tests/join_original_test.py'
+$Commands.Add("python `"$JoinOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 115')
+$BranchStateOriginalTest = Join-Path $Repo 'tests/branch_state_original_test.py'
+$Commands.Add("python `"$BranchStateOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 116')
 $Commands.Add('exit /b 0')
 [IO.File]::WriteAllLines($Batch, $Commands, [Text.Encoding]::ASCII)
 Write-Host "Compiling portable Discogger unit tests with MSVC for $Architecture."

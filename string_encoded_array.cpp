@@ -1,11 +1,18 @@
 #include "stdafx.h"
 #include "string_encoded_array.h"
 #include "utils.h"
+#include <limits>
+#include <algorithm>
 
 inline void PRINTDOUBLE(pfc::string8 &v, double d) {
-	std::ostringstream s;
-	s << d;
-	v << pfc::string8(s.str().c_str());
+    if (!std::isfinite(d)) {
+        string_encoding_exception ex;
+        ex << "Non-finite arithmetic result.";
+        throw ex;
+    }
+    std::ostringstream s;
+    s << d;
+    v = pfc::string8(s.str().c_str());
 }
 
 string_encoded_array::string_encoded_array() {
@@ -27,76 +34,83 @@ void string_encoded_array::set_value(const pfc::string8 &str) {
 	set_value((const char*)str);
 }
 
+// Bound recursion for untrusted encoded metadata; valid Discogs arrays are shallow.
+static constexpr size_t encoded_array_depth_limit = 64;
+
 void string_encoded_array::set_value(const char c) {
-	value.reset();
-	value.add_char(c);
-	m_depth = 0;
+    pfc::string8 decoded;
+    decoded.add_char(c);
+    value = decoded;
+    sub_array.force_reset();
+    m_depth = 0;
+    dirty = false;
 }
 
 void string_encoded_array::set_value(const char *str) {
-	value = str;
-	sub_array.force_reset();
-	const size_t length = strlen(str);
-	if (str[0] == LIST_START && str[length - 1] == LIST_END) {
-		pfc::string8 item = "";
-		int depth = 1;
-		int max_depth = 1;
-		for (size_t pos = 1; pos < length - 1; pos++) {
-			if (str[pos] == LIST_START) {
-				if (depth == 0) {
-					string_encoding_exception ex;
-					ex << "Tried decoding corrupt string: embedded start";
-					throw ex;
-				}
-				depth++;
-				max_depth = max(max_depth, depth);
-			}
-			else if (str[pos] == LIST_END) {
-				depth--;
-				if (depth < 0) {
-					string_encoding_exception ex;
-					ex << "Tried decoding corrupt string: depth < 0";
-					throw ex;
-				}
-			}
-			else if (str[pos] == LIST_SEP && depth == 1) {
-				sub_array.append_single(string_encoded_array(item));
-				item.reset();
-				continue;
-			}
-			item.add_byte(str[pos]);
-		}
-		if (depth != 1) {
-			string_encoding_exception ex;
-			ex << "Tried decoding corrupt string: depth > 0";
-			throw ex;
-		}
-		sub_array.append_single(string_encoded_array(item));
-		m_depth = max_depth;
-	}
-	else {
-		for (size_t i = 0; i < length; i++) {
-			if (str[i] == LIST_START || str[i] == LIST_END || str[i] == LIST_SEP) {
-				string_encoding_exception ex;
-				ex << "Corrupted array string: missing start byte";
-				throw ex;
-			}
-		}
-		m_depth = 0;
-	}
+    const auto reject = [](const char* reason) {
+        string_encoding_exception ex;
+        ex << reason;
+        throw ex;
+    };
+    if (!str) reject("Null encoded array input.");
+    // Copy before touching current state: input may refer to this value or
+    // to a child of this array. Decode all children privately before commit.
+    const pfc::string8 decoded(str);
+    const char* input = decoded.get_ptr();
+    const size_t length = decoded.get_length();
+    pfc::array_t<string_encoded_array> parsed;
+    size_t max_depth = 0;
+    if (length >= 2 && input[0] == LIST_START && input[length - 1] == LIST_END) {
+        pfc::string8 item;
+        size_t depth = 1;
+        max_depth = 1;
+        for (size_t pos = 1; pos < length - 1; ++pos) {
+            if (input[pos] == LIST_START) {
+                if (depth == encoded_array_depth_limit) reject("Encoded array nesting limit exceeded.");
+                ++depth;
+                max_depth = (std::max)(max_depth, depth);
+            } else if (input[pos] == LIST_END) {
+                if (depth == 1) reject("Corrupt encoded array: premature end.");
+                --depth;
+            } else if (input[pos] == LIST_SEP && depth == 1) {
+                parsed.append_single(string_encoded_array(item));
+                item.reset();
+                continue;
+            }
+            item.add_byte(input[pos]);
+        }
+        if (depth != 1) reject("Corrupt encoded array: unclosed nested list.");
+        // Preserve the historical empty encoding as one empty scalar child.
+        parsed.append_single(string_encoded_array(item));
+    } else {
+        for (size_t i = 0; i < length; ++i)
+            if (input[i] == LIST_START || input[i] == LIST_END || input[i] == LIST_SEP)
+                reject("Corrupted array string: missing start byte");
+    }
+    value = decoded;
+    sub_array.move_from(parsed);
+    m_depth = max_depth;
+    dirty = false;
 }
 
 void string_encoded_array::set_value(const pfc::array_t<pfc::string8> &arr) {
-	dirty = true;
-	const size_t count = arr.get_size();
-	sub_array.set_size(count);
-	size_t max_depth = 0;
-	for (size_t i = 0; i < count; i++) {
-		string_encoded_array add(arr[i]);
-		sub_array[i] = add;
-		max_depth = max(max_depth, add.get_depth());
-	}
-	m_depth = max_depth + 1;
+    const size_t count = arr.get_size();
+    pfc::array_t<string_encoded_array> parsed;
+    parsed.set_size(count);
+    size_t max_depth = 0;
+    for (size_t i = 0; i < count; ++i) {
+        string_encoded_array add(arr[i]);
+        if (add.get_depth() >= encoded_array_depth_limit) {
+            string_encoding_exception ex;
+            ex << "Encoded array nesting limit exceeded.";
+            throw ex;
+        }
+        parsed[i] = add;
+        max_depth = (std::max)(max_depth, add.get_depth());
+    }
+    sub_array.move_from(parsed);
+    m_depth = max_depth + 1;
+    dirty = true;
 }
 
 void string_encoded_array::append_item(const string_encoded_array &v) {
@@ -151,23 +165,20 @@ void string_encoded_array::set_item(size_t i, string_encoded_array &v) {
 }
 
 void string_encoded_array::encode() {
-	if (!dirty) {
-		return;
-	}
-	if (has_array()) {
-		value.reset();
-		value.add_byte(LIST_START);
-		const size_t count = sub_array.get_size();
-		for (size_t i = 0; i < count; i++) {
-			sub_array[i].encode();
-			value.add_string(sub_array[i].get_cvalue());
-			if (i != count - 1) {
-				value.add_byte(LIST_SEP);
-			}
-		}
-		value.add_byte(LIST_END);
-		dirty = false;
-	}
+    if (!dirty) return;
+    if (has_array()) {
+        pfc::string8 encoded;
+        encoded.add_byte(LIST_START);
+        const size_t count = sub_array.get_size();
+        for (size_t i = 0; i < count; ++i) {
+            sub_array[i].encode();
+            encoded.add_string(sub_array[i].get_cvalue());
+            if (i != count - 1) encoded.add_byte(LIST_SEP);
+        }
+        encoded.add_byte(LIST_END);
+        value = encoded;
+    }
+    dirty = false;
 }
 
 bool string_encoded_array::limit_depth(size_t depth) {
@@ -246,12 +257,8 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(), s
 		bool _changed = false;
 		for (size_t i = 0; i < count; i++) {
 			bool changed = sub_array[i].branch_execute(func, depth);
-			if (sub_array[i].has_array()) {
-				sub_array[i].dirty = changed;
-			}
-			else {
-				sub_array[i].dirty = false;
-			}
+			// Retain earlier unencoded changes even if the current operation is a no-op.
+			dirty |= sub_array[i].dirty || changed;
 			if (changed) {
 				m_depth = sub_array[i].m_depth + 1;
 			}
@@ -269,7 +276,7 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(), s
 			dirty = false;
 		}
 		else {
-			dirty = _dirty;
+			dirty |= _dirty;
 		}
 		return _dirty;
 	}
@@ -295,12 +302,8 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 				p1 = &other1.get_citem(i);
 			}
 			bool changed = sub_array[i].branch_execute(func, *p1, depth, other_depth);
-			if (sub_array[i].has_array()) {
-				sub_array[i].dirty = changed;
-			}
-			else {
-				sub_array[i].dirty = false;
-			}
+			// Retain earlier unencoded changes even if the current operation is a no-op.
+			dirty |= sub_array[i].dirty || changed;
 			if (changed) {
 				m_depth = sub_array[i].m_depth + 1;
 			}
@@ -318,7 +321,7 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 			dirty = false;
 		}
 		else {
-			dirty = _dirty;
+			dirty |= _dirty;
 		}
 		return _dirty;
 	}
@@ -356,13 +359,8 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 				p2 = &other2.get_citem(i);
 			}
 			bool changed = sub_array[i].branch_execute(func, *p1, *p2, depth);
-			if (sub_array[i].has_array()) {
-				sub_array[i].dirty = changed;
-			}
-			else {
-				sub_array[i].dirty = false;
-			}
-			changed |= sub_array[i].dirty;
+			// Retain earlier unencoded changes even if the current operation is a no-op.
+			dirty |= sub_array[i].dirty || changed;
 			if (changed) {
 				m_depth = sub_array[i].m_depth + 1;
 			}
@@ -380,7 +378,7 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 			dirty = false;
 		}
 		else {
-			dirty = changed;
+			dirty |= changed;
 		}
 		return changed;
 	}
@@ -453,24 +451,32 @@ bool string_encoded_array::_join(const string_encoded_array &delim) {
 	if (delim.has_array() && delim.m_depth != m_depth) {
 		array_param_too_deep(2);
 	}
-	value.reset();
+	pfc::string8 joined;
 	bool first = true;
 	const string_encoded_array *pd = &delim;
 	const size_t count = sub_array.get_size();
 	for (size_t i = 0; i < count; i++) {
-		pfc::string8 sub_item = sub_array[i].value;
+		const pfc::string8& sub_item = sub_array[i].value;
 		if (!sub_item.get_length()) {  // filter out empty strings when force squashing array
 			continue;
 		}
 		if (!first) {
 			if (delim.has_array()) {
-				pd = &delim.get_citem(delim.get_width() % i);
+				const size_t width = delim.get_width();
+				if (!width) {
+					string_encoding_exception ex;
+					ex << "Empty delimiter array.";
+					throw ex;
+				}
+				// Use the original item position; skipped blanks also skip their delimiter.
+				pd = &delim.get_citem((i - 1) % width);
 			}
-			value.add_string(pd->value);
+			joined.add_string(pd->value);
 		}
 		first = false;
-		value.add_string(sub_item);
+		joined.add_string(sub_item);
 	}
+	value = joined;
 	sub_array.force_reset();
 	m_depth = 0;
 	return true;
@@ -481,32 +487,35 @@ bool string_encoded_array::_joinnames(const string_encoded_array &delim) {
 	if (delim.has_array() && delim.m_depth != m_depth) {
 		array_param_too_deep(2);
 	}
-	value.reset();
+	pfc::string8 joined;
 	bool first = true;
 	const string_encoded_array *pd = &delim;
 	const size_t count = sub_array.get_size();
 	for (size_t i = 0; i < count; i++) {
-		pfc::string8 sub_item = sub_array[i].value;
+		const pfc::string8& sub_item = sub_array[i].value;
 		if (!sub_item.get_length()) {  // filter out empty strings when force squashing array
 			continue;
 		}
 		if (!first) {
 			if (delim.has_array()) {
-				size_t j = i - 1;
-				if (j >= delim.get_width()) {
-					j = j - delim.get_width();
+				const size_t width = delim.get_width();
+				if (!width) {
+					string_encoding_exception ex;
+					ex << "Empty delimiter array.";
+					throw ex;
 				}
-				pd = &delim.get_citem(j);
+				pd = &delim.get_citem((i - 1) % width);
 			}
 			if (!STR_EQUAL(pd->value, ",")) {
-				value.add_char(' ');
+				joined.add_char(' ');
 			}
-			value.add_string(pd->value);
-			value.add_char(' ');
+			joined.add_string(pd->value);
+			joined.add_char(' ');
 		}
 		first = false;
-		value.add_string(sub_item);
+		joined.add_string(sub_item);
 	}
+	value = joined;
 	sub_array.force_reset();
 	m_depth = 0;
 	return true;
@@ -837,11 +846,12 @@ bool string_encoded_array::_extend(const string_encoded_array &other) {
 	}
 	const size_t count = get_width();
 	const size_t new_count = other.get_width();
+	if (!new_count) return false;
 	sub_array.set_size(count + new_count);
 	for (size_t i = 0; i < new_count; i++) {
 		sub_array[count + i] = other.get_citem(i);
 	}
-	return count != 0;
+	return true;
 }
 
 bool string_encoded_array::_append(const string_encoded_array &other) {
@@ -1028,7 +1038,6 @@ bool string_encoded_array::_multi_add(const string_encoded_array& other) {
 	}
 	double me_num = get_numeric_double_value();
 	double other_num = other.get_numeric_double_value();
-	value.reset();
 	PRINTDOUBLE(value, me_num + other_num);
 	return true;
 }
@@ -1040,7 +1049,6 @@ bool string_encoded_array::_multi_sub(const string_encoded_array& other) {
 	}
 	double me_num = get_numeric_double_value();
 	double other_num = other.get_numeric_double_value();
-	value.reset();
 	PRINTDOUBLE(value, me_num - other_num);
 	return true;
 }
@@ -1052,7 +1060,6 @@ bool string_encoded_array::_multi_mul(const string_encoded_array& other) {
 	}
 	double me_num = get_numeric_double_value();
 	double other_num = other.get_numeric_double_value();
-	value.reset();
 	PRINTDOUBLE(value, me_num * other_num);
 	return true;
 }
@@ -1064,8 +1071,14 @@ bool string_encoded_array::_multi_div(const string_encoded_array& other) {
 	}
 	int me_num = get_numeric_value();
 	int other_num = other.get_numeric_value();
-	value.reset();
-	value << (value, me_num / other_num);
+    if (other_num == 0 || (me_num == (std::numeric_limits<int>::min)() && other_num == -1)) {
+        string_encoding_exception ex;
+        ex << "Invalid integer division.";
+        throw ex;
+    }
+    pfc::string8 quotient;
+    quotient << (me_num / other_num);
+    value = quotient;
 	return true;
 }
 
@@ -1076,9 +1089,8 @@ bool string_encoded_array::_multi_divd(const string_encoded_array& other) {
 	}
 	double me_num = get_numeric_double_value();
 	double other_num = other.get_numeric_double_value();
-	value.reset();
 	if (me_num == 0) {
-		value << "0";
+		value = "0";
 	}
 	else if (other_num == 0) {
 		PRINTDOUBLE(value, me_num);
@@ -1096,8 +1108,12 @@ bool string_encoded_array::_multi_mod(const string_encoded_array& other) {
 	}
 	double me_num = get_numeric_double_value();
 	double other_num = other.get_numeric_double_value();
-	value.reset();
-	PRINTDOUBLE(value, fmod(me_num,other_num));
+    if (other_num == 0) {
+        string_encoding_exception ex;
+        ex << "Invalid modulo divisor.";
+        throw ex;
+    }
+    PRINTDOUBLE(value, std::fmod(me_num, other_num));
 	return true;
 }
 
@@ -1107,22 +1123,22 @@ bool string_encoded_array::_multi_round(const string_encoded_array& other) {
 		array_param_too_deep(2);
 	}
 	double me_num = get_numeric_double_value();
-	if (me_num == 0) {
-		return false;
-	}
-	int sigdigs = other.get_numeric_value();
-	unsigned long long int multiplier = (unsigned long long int) pow(10, sigdigs);
-	long double out_num = me_num * multiplier;
-	if (me_num > 0) {
-		out_num += 0.5;
-	}
-	else {
-		out_num -= 0.5;
-	}
-	out_num = floor(out_num);
-	out_num = out_num / multiplier;
-	value.reset();
-	PRINTDOUBLE(value, out_num);
+    const int sigdigs = other.get_numeric_value();
+    if (sigdigs < 0 || sigdigs > std::numeric_limits<double>::max_exponent10) {
+        string_encoding_exception ex;
+        ex << "Invalid rounding precision.";
+        throw ex;
+    }
+    if (me_num == 0) return false;
+    const double multiplier = std::pow(10.0, sigdigs);
+    const double scaled = me_num * multiplier;
+    if (!std::isfinite(scaled)) {
+        string_encoding_exception ex;
+        ex << "Rounding scale overflow.";
+        throw ex;
+    }
+    const double rounded = std::round(scaled) / multiplier;
+    PRINTDOUBLE(value, rounded == 0 ? 0.0 : rounded);
 	return true;
 }
 
@@ -1137,7 +1153,6 @@ bool string_encoded_array::_multi_min(const string_encoded_array& other) {
 		return false;
 	}
 	else {
-		value.reset();
 		PRINTDOUBLE(value, other_num);
 		return true;
 	}
@@ -1154,7 +1169,6 @@ bool string_encoded_array::_multi_max(const string_encoded_array& other) {
 		return false;
 	}
 	else {
-		value.reset();
 		PRINTDOUBLE(value, other_num);
 		return true;
 	}
@@ -1174,9 +1188,8 @@ bool string_encoded_array::_sum() {
 	if (!valid) {
 		return false;
 	}
-	sub_array.force_reset();
-	value = "";
 	PRINTDOUBLE(value, result);
+	sub_array.force_reset();
 	m_depth = 0;
 	return true;
 }

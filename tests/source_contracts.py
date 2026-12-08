@@ -4462,6 +4462,82 @@ assert 'TREE_FORMATTER_IDENTITY=PASS' in (root / 'tests/native-media-writer-qa.i
 assert "$evidence.Contains('TREE_FORMATTER_IDENTITY=PASS')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: isolated exact-object release-row formatting.")
 
+# Actual original titleformat field/argument regression gates.
+formatter_source=(root/'multiformat.cpp').read_text(encoding='utf-8-sig')
+assert 'while (p_name_length >= 2 &&' in formatter_source
+assert 'p_name_length > size && std::memcmp(p_name, text, size) == 0' in formatter_source
+assert 'substr(p_name,' not in formatter_source
+assert formatter_source.count('if (!wrong_param_count) result = &params[0];') == 3
+assert 'if (wrong_param_count || !result)' in formatter_source
+assert 'Invalid titleformat argument buffer.' in formatter_source
+for test in ('formatter_field_original_test.py','formatter_function_original_test.py'):
+    assert 'python3 tests/'+test in (root/'.github/workflows/validation.yml').read_text()
+    assert "'tests/"+test+"'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'formatter_bounds_checks = run_formatter_bounds_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('FORMATTER_BOUNDS=PASS checks=21')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: original titleformat bounded field and argument dispatch wiring.")
+
+# R17: original arithmetic must reject invalid domains before publication.
+arithmetic_source=(root/'string_encoded_array.cpp').read_text(encoding='utf-8-sig')
+numeric_header=(root/'string_encoded_array.h').read_text(encoding='utf-8-sig')
+assert 'if (!std::isfinite(d))' in arithmetic_source
+assert 'if (other_num == 0 || (me_num == (std::numeric_limits<int>::min)() && other_num == -1))' in arithmetic_source
+assert 'Invalid modulo divisor.' in arithmetic_source
+assert 'const double rounded = std::round(scaled) / multiplier;' in arithmetic_source
+assert 'unsigned long long int multiplier' not in arithmetic_source
+assert 'if (std::isfinite(parsed)) return parsed;' in numeric_header
+assert 'catch (const std::out_of_range&) {}' in numeric_header
+assert 'PRINTDOUBLE(value, result);\n\tsub_array.force_reset();' in arithmetic_source
+assert 'python3 tests/formatter_arithmetic_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
+assert "'tests/formatter_arithmetic_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'formatter_arithmetic_checks = run_formatter_arithmetic_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('FORMATTER_ARITHMETIC=PASS checks=21')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: original formatter arithmetic guards and native evidence wired.")
+
+# R19: validate and prepare privately before replacing encoded array state.
+encoded_source=(root/'string_encoded_array.cpp').read_text(encoding='utf-8-sig')
+encoded_setters=encoded_source.split('static constexpr size_t encoded_array_depth_limit = 64;',1)[1].split('void string_encoded_array::append_item(',1)[0]
+assert 'if (!str) reject("Null encoded array input.");' in encoded_setters
+assert 'const pfc::string8 decoded(str);' in encoded_setters
+assert 'if (depth == encoded_array_depth_limit)' in encoded_setters
+assert encoded_setters.count('sub_array.move_from(parsed);') == 2
+assert 'value = decoded;\n    sub_array.move_from(parsed);' in encoded_setters
+assert 'dirty = false;' in encoded_setters
+assert 'python3 tests/encoded_array_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
+assert "'tests/encoded_array_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'encoded_array_checks = run_encoded_array_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('ENCODED_ARRAY=PASS checks=15')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: original encoded array replacement and native evidence wired.")
+
+# R20: original delimiter regression and native evidence are additive.
+join_source=(root/'string_encoded_array.cpp').read_text(encoding='utf-8-sig')
+join_methods=join_source.split('bool string_encoded_array::_join(',1)[1].split('bool string_encoded_array::_zip(',1)[0]
+assert join_methods.count('(i - 1) % width') == 2
+assert join_methods.count('Empty delimiter array.') == 2
+assert join_methods.count('value = joined;') == 2
+assert 'delim.get_width() % i' not in join_methods
+assert 'python3 tests/join_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
+assert "'tests/join_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'join_delimiter_checks = run_join_delimiter_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('JOIN_DELIMITER=PASS checks=15')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: original join delimiter bounds and native evidence wired.")
+
+# R21: preserve pending encoded state and accurately report extend mutation.
+branch_source=(root/'string_encoded_array.cpp').read_text(encoding='utf-8-sig')
+branch_methods=branch_source.split('bool string_encoded_array::branch_execute(',1)[1].split('void string_encoded_array::unique(',1)[0]
+assert branch_methods.count('dirty |= sub_array[i].dirty || changed;') == 3
+assert branch_methods.count('dirty |= _dirty;') == 2
+assert 'dirty |= changed;' in branch_methods
+assert 'sub_array[i].dirty = changed;' not in branch_methods
+extend_method=branch_source.split('bool string_encoded_array::_extend(',1)[1].split('bool string_encoded_array::_append(',1)[0]
+assert 'if (!new_count) return false;' in extend_method
+assert 'return true;' in extend_method
+assert 'python3 tests/branch_state_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
+assert "'tests/branch_state_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'branch_state_checks = run_branch_state_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('BRANCH_STATE=PASS checks=12')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: original recursive array state and native evidence wired.")
+
 # R13 insertion subset: authoritative plan, retry on exact prefix only.
 assert 'discogger_tree::plan_authoritative_children<mounted_param>' in tree_source
 assert 'discogger_tree::ensure_version_children<mounted_param>' in tree_source
