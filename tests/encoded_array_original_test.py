@@ -27,7 +27,7 @@ comparisons = '\n'.join(method(name) for name in ('_multi_longer', '_multi_not',
 def void_method(name):
     start = s.index('void string_encoded_array::' + name + '(')
     return s[start:s.index('\n}\n', start)+2]
-shape_methods = '\n'.join(void_method(name) for name in ('flatten', 'increase_width'))
+shape_methods = '\n'.join(void_method(name) for name in ('flatten', 'increase_width', 'split')) + '\n' + method('expand_depth')
 h = (ROOT/'string_encoded_array.h').read_text(encoding='utf-8-sig')
 numeric_start = h.index('inline int get_numeric_value() const {')
 numeric_parser = h[numeric_start:h.index('\n\tinline double get_numeric_double_value()', numeric_start)].strip()
@@ -40,6 +40,7 @@ fixture = r'''
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 using std::max;
 #define PFC_ASSERT(x) assert(x)
@@ -49,6 +50,7 @@ struct string8 {
     std::string text;
     string8()=default;
     string8(const char* s):text(s){}
+    string8(const char* s,size_t n):text(s,n){}
     const char* get_ptr() const{return text.c_str();}
     const char* c_str() const{return text.c_str();}
     std::string toString() const{return text;}
@@ -101,7 +103,7 @@ struct string_encoded_array {
     bool branch_execute(bool(string_encoded_array::*)(const string_encoded_array&,const string_encoded_array&),const string_encoded_array&,const string_encoded_array&,size_t depth=0,size_t other_depth=0);
     pfc::string8 print() const{return value;}
     NUMERIC_PARSER
-    void flatten();void increase_width(size_t);
+    void flatten();void increase_width(size_t);void split(const pfc::string8&);bool expand_depth(size_t);
     bool _pad(const string_encoded_array&,const string_encoded_array&);
     bool _pad_right(const string_encoded_array&,const string_encoded_array&);
     bool _replace_exp(const string_encoded_array&,const string_encoded_array&);
@@ -227,6 +229,51 @@ int main(int argc,char**){
         catch(const string_encoding_exception&){denied=true;}
         check(denied&&a.get_cvalue().text=="x");
     }
+    }
+    {
+    // Split: exact token order, historical empty-token policy and unchanged rejection.
+    const auto split_case=[&](const char* input,const char* delimiter,const std::vector<std::string>& expected){
+        a.set_value(input);a.split(pfc::string8(delimiter));
+        check(a.get_depth()==1&&a.get_width()==expected.size()&&a.get_cvalue().text==enc(expected));
+    };
+    split_case("Single",";",{"Single"});
+    split_case("a;b",";",{"a","b"});
+    split_case("",";",{});
+    split_case(";a;;b;",";",{"","a","","b"});
+    split_case(";",";",{""});
+    split_case("a::b::","::",{"a","b"});
+    split_case("a\xC2\xB7" "b","\xC2\xB7",{"a","b"});
+    a.set_value("single");bool split_denied=false;
+    try{a.split(pfc::string8(""));}catch(const string_encoding_exception&){split_denied=true;}
+    check(split_denied&&a.get_depth()==0&&a.get_cvalue().text=="single");
+    a.set_value("");split_denied=false;
+    try{a.split(pfc::string8(""));}catch(const string_encoding_exception&){split_denied=true;}
+    check(split_denied&&a.get_depth()==0&&a.get_cvalue().text.empty());
+    a.set_value(enc({"a","b"}).c_str());split_denied=false;
+    try{a.split(pfc::string8(";"));}catch(const string_encoding_exception&){split_denied=true;}
+    check(split_denied&&a.get_width()==2&&a.get_cvalue().text==enc({"a","b"}));
+    a.set_value(static_cast<char>(LIST_START));split_denied=false;
+    try{a.split(pfc::string8(";"));}catch(const string_encoding_exception&){split_denied=true;}
+    check(split_denied&&a.get_depth()==0&&a.get_cvalue().text==std::string(1,LIST_START));
+    }
+    {
+    a.set_value("Title");
+    check(a.expand_depth(1)&&a.get_depth()==1&&a.get_width()==1&&a.get_cvalue().text==enc({"Title"}));
+    check(!a.expand_depth(1)&&!a.dirty);
+    check(a.expand_depth(2)&&a.get_depth()==2&&a.get_cvalue().text==enc({enc({"Title"})}));
+    a.set_value("");check(a.expand_depth(2)&&a.get_cvalue().text==enc({enc({""})}));
+    a.set_value(enc({"a","b"}).c_str());check(a.expand_depth(2)&&a.get_cvalue().text==enc({enc({"a"}),enc({"b"})}));
+    a.set_value(enc({"left",enc({"right"})}).c_str());check(a.expand_depth(2)&&a.get_cvalue().text==enc({enc({"left"}),enc({"right"})}));
+    a.set_value("kept");bool depth_denied=false;
+    try{a.expand_depth(65);}catch(const string_encoding_exception&){depth_denied=true;}
+    check(depth_denied&&a.get_depth()==0&&a.get_cvalue().text=="kept");
+    check(a.expand_depth(64)&&a.get_depth()==64&&a.get_cvalue().text==std::string(64,LIST_START)+"kept"+std::string(64,LIST_END));
+    const auto deep_before=a.get_cvalue().text;depth_denied=false;
+    try{a.expand_depth(1);}catch(const string_encoding_exception&){depth_denied=true;}
+    check(depth_denied&&a.get_depth()==64&&a.get_cvalue().text==deep_before);
+    check(!a.expand_depth(0)&&a.get_cvalue().text==deep_before);
+    pfc::array_t<pfc::string8> no_children;a.set_value(no_children);
+    check(a.expand_depth(2)&&a.get_cvalue().text==enc({enc({""})}));
     }
     std::cout<<"ENCODED_ARRAY_ORIGINAL_PASS checks="<<checks<<'\n';
 }

@@ -11,6 +11,8 @@ bool titleformat_hook_impl_multiformat::process_field(titleformat_text_out * p_o
         std::memchr(p_name, 0, p_name_length)) return false;
     size_t multi_depth = 0;
     while (p_name_length >= 2 && p_name[0] == '<' && p_name[p_name_length - 1] == '>') {
+        // Match the encoded-array decoder's supported nesting depth.
+        if (multi_depth == 64) return false;
 		p_name += 1;
 		p_name_length -= 2;
 		multi_depth++;

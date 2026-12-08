@@ -3,6 +3,7 @@
 #include "utils.h"
 #include <limits>
 #include <algorithm>
+#include <string_view>
 
 inline void PRINTDOUBLE(pfc::string8 &v, double d) {
     if (!std::isfinite(d)) {
@@ -209,42 +210,72 @@ bool string_encoded_array::limit_depth(size_t depth) {
 }
 
 bool string_encoded_array::expand_depth(size_t depth) {
-	if (depth != 0) {
-		bool changed = false;
-		if (get_width() == 0) {
-			string_encoded_array x("");
-			sub_array.append_single(x);
-			changed = true;
-			m_depth = 1;
-		}
-		if (m_depth) {
-			for (size_t i = 0; i < sub_array.get_size(); i++) {
-				bool _changed = sub_array[i].expand_depth(depth - 1);
-				changed |= _changed;
-			}
-			if (changed) {
-				dirty = true;
-			}
-		}
-		m_depth = depth;
-		return changed;
-	}
-	return false;
+    if (!depth) return false;
+    if (depth > encoded_array_depth_limit || (has_array() && m_depth > depth)) {
+        string_encoding_exception ex;
+        ex << "Invalid field expansion depth.";
+        throw ex;
+    }
+    // Field expansion preserves scalar contents and pads absent branches.
+    // Work on a private copy so a failed allocation/validation cannot leave
+    // a partly expanded field or incorrect depth in the caller's value.
+    string_encoded_array staged(*this);
+    const auto expand = [&](const auto& self, string_encoded_array& node, size_t target) -> bool {
+        if (!target) {
+            if (node.has_array()) {
+                string_encoding_exception ex;
+                ex << "Field expansion cannot reduce array depth.";
+                throw ex;
+            }
+            return false;
+        }
+        bool changed = node.m_depth != target;
+        if (!node.has_array() || !node.get_width()) {
+            const pfc::string8 seed = node.has_array() ? pfc::string8("") : node.value;
+            node.sub_array.force_reset();
+            node.sub_array.append_single(string_encoded_array(seed));
+            changed = true;
+        }
+        for (size_t i = 0; i < node.get_width(); ++i) {
+            changed |= self(self, node.sub_array[i], target - 1);
+            changed |= node.sub_array[i].dirty && !node.dirty;
+        }
+        node.m_depth = target;
+        node.dirty |= changed;
+        return changed;
+    };
+    if (!expand(expand, staged, depth)) return false;
+    *this = staged;
+    return true;
 }
 
 void string_encoded_array::split(const pfc::string8 &delim) {
-	pfc::array_t<pfc::string8> tokens;
-	tokenize(value, delim, tokens, false);
-	for (size_t i = 0; i < tokens.get_size(); i++) {
-		if (i == 0) {
-			set_value(tokens[i]);
-		}
-		else {
-			append_item(tokens[i]);
-		}
-	}
-	dirty = true;
-	m_depth = 1;
+    if (has_array() || !delim.get_length()) {
+        string_encoding_exception ex;
+        ex << "Split requires a scalar and a nonempty delimiter.";
+        throw ex;
+    }
+    const std::string_view input(value.get_ptr(), value.get_length());
+    const std::string_view separator(delim.get_ptr(), delim.get_length());
+    if (input.find_first_of("\x01\x02\x03") != std::string_view::npos) {
+        string_encoding_exception ex;
+        ex << "Split input contains encoded array delimiters.";
+        throw ex;
+    }
+    pfc::array_t<pfc::string8> tokens;
+    size_t start = 0;
+    while (start < input.size()) {
+        const size_t end = input.find(separator, start);
+        if (end == std::string_view::npos) {
+            tokens.append_single(pfc::string8(input.data() + start, input.size() - start));
+            break;
+        }
+        tokens.append_single(pfc::string8(input.data() + start, end - start));
+        start = end + separator.size();
+    }
+    // Match historical leading/interior blank handling and omit a trailing blank.
+    // Publish the whole array even when there is exactly one token or none.
+    set_value(tokens);
 }
 
 void string_encoded_array::increase_width(size_t length) {

@@ -306,7 +306,11 @@ std::size_t run_formatter_bounds_qa() {
     value.reset(); found=false;
     check(hook.process_field(&out,"CUSTOM",6,found) && found && value.equals("value"));
     value.reset(); found=false;
-    check(hook.process_field(&out,"<<CUSTOM>>",10,found) && found && value.get_length()!=0);
+    check(hook.process_field(&out,"<<CUSTOM>>",10,found) && found && value.equals("\x01\x01value\x03\x03"));
+    const std::string deep_field=std::string(64,'<')+"CUSTOM"+std::string(64,'>');
+    const std::string deep_expected=std::string(64,static_cast<char>(LIST_START))+"value"+std::string(64,static_cast<char>(LIST_END));
+    value.reset(); found=false;
+    check(hook.process_field(&out,deep_field.data(),deep_field.size(),found) && found && value.equals(deep_expected.c_str()));
     const auto reject=[&](const char* name,size_t length) {
         value.reset(); found=true;
         check(!hook.process_field(&out,name,length,found) && !found && !value.get_length());
@@ -314,6 +318,8 @@ std::size_t run_formatter_bounds_qa() {
     for (const std::string name:{"","<","<>","<<>>","<RELEASE_ID","RELEASE_ID>","RELEASE_","RELEASE","R"})
         reject(name.data(),name.size());
     reject(nullptr,0);
+    const std::string excessive_field=std::string(65,'<')+"RELEASE_ID"+std::string(65,'>');
+    reject(excessive_field.data(),excessive_field.size());
     const std::string embedded("CUSTOM\0TAIL",11);
     reject(embedded.data(),embedded.size());
     release.reset();
@@ -526,6 +532,68 @@ std::size_t run_encoded_array_qa() {
         } catch(const string_encoding_exception&) { denied=true; }
         check(denied && value.get_cvalue().equals("x"));
     }
+    {
+        const auto split_encoded=[](std::initializer_list<const char*> items) {
+            std::string out(1,static_cast<char>(LIST_START));
+            bool first=true;
+            for(const auto item:items) {
+                if(!first) out+=static_cast<char>(LIST_SEP);
+                first=false;out+=item;
+            }
+            return out+static_cast<char>(LIST_END);
+        };
+        const auto split_case=[&](const char* input,const char* delimiter,std::initializer_list<const char*> expected_items) {
+            value.set_value(input);value.split(pfc::string8(delimiter));
+            check(value.get_depth()==1 && value.get_width()==expected_items.size() &&
+                value.get_cvalue().equals(split_encoded(expected_items).c_str()));
+        };
+        split_case("Single",";",{"Single"});
+        split_case("a;b",";",{"a","b"});
+        split_case("",";",{});
+        split_case(";a;;b;",";",{"","a","","b"});
+        split_case(";",";",{""});
+        split_case("a::b::","::",{"a","b"});
+        split_case("a\xC2\xB7" "b","\xC2\xB7",{"a","b"});
+        value.set_value("single");bool split_denied=false;
+        try { value.split(pfc::string8("")); } catch(const string_encoding_exception&) { split_denied=true; }
+        check(split_denied && value.get_depth()==0 && value.get_cvalue().equals("single"));
+        value.set_value("");split_denied=false;
+        try { value.split(pfc::string8("")); } catch(const string_encoding_exception&) { split_denied=true; }
+        check(split_denied && value.get_depth()==0 && value.get_cvalue().is_empty());
+        value.set_value(split_encoded({"a","b"}).c_str());split_denied=false;
+        try { value.split(pfc::string8(";")); } catch(const string_encoding_exception&) { split_denied=true; }
+        check(split_denied && value.get_width()==2 && value.get_cvalue().equals(split_encoded({"a","b"}).c_str()));
+        value.set_value(static_cast<char>(LIST_START));split_denied=false;
+        try { value.split(pfc::string8(";")); } catch(const string_encoding_exception&) { split_denied=true; }
+        check(split_denied && value.get_depth()==0 && value.get_cvalue().equals("\x01"));
+    }
+
+    {
+        const auto wrap_depth=[](const char* text,size_t levels) {
+            return std::string(levels,static_cast<char>(LIST_START))+text+std::string(levels,static_cast<char>(LIST_END));
+        };
+        value.set_value("Title");
+        check(value.expand_depth(1) && value.get_depth()==1 && value.get_width()==1 && value.get_cvalue().equals(wrap_depth("Title",1).c_str()));
+        check(!value.expand_depth(1));
+        check(value.expand_depth(2) && value.get_depth()==2 && value.get_cvalue().equals(wrap_depth("Title",2).c_str()));
+        value.set_value("");
+        check(value.expand_depth(2) && value.get_cvalue().equals(wrap_depth("",2).c_str()));
+        value.set_value(pair("a","b").c_str());
+        check(value.expand_depth(2) && value.get_cvalue().equals(pair(wrap_depth("a",1),wrap_depth("b",1)).c_str()));
+        value.set_value(pair("left",wrap_depth("right",1)).c_str());
+        check(value.expand_depth(2) && value.get_cvalue().equals(pair(wrap_depth("left",1),wrap_depth("right",1)).c_str()));
+        value.set_value("kept");bool depth_denied=false;
+        try { value.expand_depth(65); } catch(const string_encoding_exception&) { depth_denied=true; }
+        check(depth_denied && value.get_depth()==0 && value.get_cvalue().equals("kept"));
+        check(value.expand_depth(64) && value.get_depth()==64 && value.get_cvalue().equals(wrap_depth("kept",64).c_str()));
+        const pfc::string8 deep_before=value.get_cvalue();depth_denied=false;
+        try { value.expand_depth(1); } catch(const string_encoding_exception&) { depth_denied=true; }
+        check(depth_denied && value.get_depth()==64 && value.get_cvalue().equals(deep_before.c_str()));
+        check(!value.expand_depth(0) && value.get_cvalue().equals(deep_before.c_str()));
+        pfc::array_t<pfc::string8> no_children;value.set_value(no_children);
+        check(value.expand_depth(2) && value.get_cvalue().equals(wrap_depth("",2).c_str()));
+    }
+
     return checks;
 }
 
@@ -733,11 +801,11 @@ void run_populated_search_gui_qa() {
         store_checks = run_persistent_store_qa();
         if (store_checks != 11) throw std::runtime_error("Missing original persistent store checks");
         formatter_bounds_checks = run_formatter_bounds_qa();
-        if (formatter_bounds_checks != 21) throw std::runtime_error("Missing original titleformat boundary checks");
+        if (formatter_bounds_checks != 23) throw std::runtime_error("Missing original titleformat boundary checks");
         formatter_arithmetic_checks = run_formatter_arithmetic_qa();
         if (formatter_arithmetic_checks != 21) throw std::runtime_error("Missing original titleformat arithmetic checks");
         encoded_array_checks = run_encoded_array_qa();
-        if (encoded_array_checks != 31) throw std::runtime_error("Missing original encoded array checks");
+        if (encoded_array_checks != 53) throw std::runtime_error("Missing original encoded array checks");
         join_delimiter_checks = run_join_delimiter_qa();
         if (join_delimiter_checks != 15) throw std::runtime_error("Missing original join delimiter checks");
         branch_state_checks = run_branch_state_qa();
