@@ -3088,7 +3088,9 @@ MasterRelease_ptr Discogs::stageMasterVersionPages(
     // release identities make the assembled page set ambiguous: abort the
     // entire transaction rather than silently hiding a missing version.
     std::unordered_set<std::string> page_release_ids;
-    return discogger_master::stage_master_pages<MasterRelease_ptr>(
+    std::vector<std::string> page_release_order;
+    const bool full_versions = !(query_mode & SearchMode::AT);
+    auto result = discogger_master::stage_master_pages<MasterRelease_ptr>(
         roots.size(),
         [&]() {
             MasterRelease_ptr staged = std::make_shared<MasterRelease>(current.id.c_str());
@@ -3111,9 +3113,10 @@ MasterRelease_ptr Discogs::stageMasterVersionPages(
                 const pfc::string8 child_id = JSONAttributeString(child, "id");
                 if (!discogger_search::valid_release_id(child_id.c_str()))
                     throw foo_discogs_exception("Invalid master version ID; retaining prior list.");
-                if (!page_release_ids.emplace(
-                        discogger_search::canonical_release_id(child_id.c_str())).second)
+                const auto canonical_id = discogger_search::canonical_release_id(child_id.c_str());
+                if (!page_release_ids.emplace(canonical_id).second)
                     throw foo_discogs_exception("Duplicate master version ID across pages; retaining prior list.");
+                if (full_versions) page_release_order.push_back(canonical_id);
             }
         },
         [&](MasterRelease_ptr& staged, std::size_t page) {
@@ -3122,6 +3125,25 @@ MasterRelease_ptr Discogs::stageMasterVersionPages(
             parseMasterVersions(roots[page], staged.get(), query_mode, true);
         },
         check_abort);
+    if (full_versions) {
+        // Only the validated provider page set determines membership/order.
+        // Old preview rows not in that set must never survive a full load.
+        const auto ordered = discogger_master::select_full_versions<Release_ptr>(
+            result->sub_releases, page_release_order,
+            [](const Release_ptr& child) {
+                return discogger_search::canonical_release_id(child->id.c_str());
+            }, check_abort);
+        if (!ordered)
+            throw foo_discogs_exception("Invalid staged master version identity; retaining prior list.");
+        pfc::array_t<Release_ptr> prepared;
+        for (const auto& child : *ordered) {
+            check_abort();
+            prepared.append_single(child);
+        }
+        check_abort();
+        result->sub_releases.move_from(prepared);
+    }
+    return result;
 }
 
 void Discogs::parseArtist(Artist *artist, json_t *root) {

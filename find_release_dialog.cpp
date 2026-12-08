@@ -2402,10 +2402,12 @@ static void runner_qa_native_master_page_transaction() {
     json_t* missingArray = json_loads(
         R"({"versions":null})",
         JSON_DECODE_ANY, &error);
+    json_t* emptyVersions = json_loads(
+        R"({"versions":[]})", JSON_DECODE_ANY, &error);
     const std::vector<json_t*> fixtures{
-        first, second, invalid, duplicateAcross, duplicateWithin, missingArray};
+        first, second, invalid, duplicateAcross, duplicateWithin, missingArray, emptyVersions};
     if (!first || !second || !invalid || !duplicateAcross ||
-        !duplicateWithin || !missingArray) {
+        !duplicateWithin || !missingArray || !emptyVersions) {
         for (json_t* fixture : fixtures) if (fixture) json_decref(fixture);
         throw std::runtime_error("Native master page-transaction JSON fixture failed.");
     }
@@ -2426,6 +2428,46 @@ static void runner_qa_native_master_page_transaction() {
             staged->sub_releases[1]->id != "410997" ||
             staged->sub_releases[2]->id != "410998")
             throw std::runtime_error("Native master version stage mutated visible child or lost page two.");
+
+        // Full pagination is authoritative even when old preview order and
+        // membership disagree. Keep the prior graph intact until publication.
+        MasterRelease reordered("901996");
+        const auto old_later = std::make_shared<Release>("410998");
+        const auto stale_child = std::make_shared<Release>("410999");
+        stale_child->title = "Stale preview";
+        reordered.sub_releases.append_single(old_later);
+        reordered.sub_releases.append_single(stale_child);
+        reordered.sub_releases.append_single(visible_child);
+        const auto full = Discogs::stageMasterVersionPages(reordered, good, 0, []() {});
+        if (full->sub_releases.get_count() != 3 ||
+            full->sub_releases[0]->id != "410996" ||
+            full->sub_releases[1]->id != "410997" ||
+            full->sub_releases[2]->id != "410998" ||
+            full->sub_releases[0] == visible_child ||
+            full->sub_releases[2] == old_later ||
+            reordered.sub_releases.get_count() != 3 ||
+            reordered.sub_releases[0] != old_later ||
+            reordered.sub_releases[1] != stale_child ||
+            reordered.sub_releases[2] != visible_child ||
+            visible_child->title != "Visible before page one")
+            throw std::runtime_error("Native full version order/membership retained stale rows.");
+        const std::vector<json_t*> emptyPages{emptyVersions};
+        const auto empty = Discogs::stageMasterVersionPages(reordered, emptyPages, 0, []() {});
+        if (empty->sub_releases.get_count() || reordered.sub_releases.get_count()!=3)
+            throw std::runtime_error("Native authoritative empty version set retained old rows.");
+        // The extra post-parse cancellation fence must not touch the live graph.
+        for (int stop_at : {4, 7}) {
+            int calls = 0;
+            bool aborted = false;
+            try {
+                (void)Discogs::stageMasterVersionPages(reordered, good, 0, [&]() {
+                    if (++calls == stop_at) throw exception_aborted();
+                });
+            } catch (const exception_aborted&) { aborted = true; }
+            if (!aborted || reordered.sub_releases.get_count()!=3 ||
+                reordered.sub_releases[1]!=stale_child || stale_child->title!="Stale preview")
+                throw std::runtime_error("Native full version reconciliation leaked cancelled data.");
+        }
 
         // AT partial mode must update the matching preloaded child only,
         // excluding unrelated versions even when later pages contain them.

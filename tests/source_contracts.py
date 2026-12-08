@@ -240,7 +240,8 @@ assert "discogger_master::stage_master_pages<MasterRelease_ptr>(" in master_stag
 assert "std::make_shared<Release>(*child)" in master_stage
 assert "discogger_search::valid_release_id(child_id.c_str())" in master_stage
 assert "std::unordered_set<std::string> page_release_ids;" in master_stage
-assert "discogger_search::canonical_release_id(child_id.c_str())).second" in master_stage
+assert "const auto canonical_id = discogger_search::canonical_release_id(child_id.c_str());" in master_stage
+assert "page_release_ids.emplace(canonical_id).second" in master_stage
 assert "Duplicate master version ID across pages; retaining prior list." in master_stage
 assert "Native duplicate/incomplete master page leaked partial data." in dialog
 # JSONAttributeString currently accepts json_t*, not const json_t*.
@@ -3088,7 +3089,11 @@ assert identity_header.count("id = canonical_release_id(number);") == 2
 assert "seen.emplace(canonical_id)" in artist_ids
 assert "hits.push_back({canonical_id, std::string(title)})" in artist_ids
 assert "release_id = canonical_id.c_str();" in master_ids
-assert "discogger_search::canonical_release_id(child_id.c_str())).second" in master_ids
+master_identity_stage = master_ids.split("MasterRelease_ptr Discogs::stageMasterVersionPages(", 1)[1].split("void Discogs::parseArtist(", 1)[0]
+assert "const auto canonical_id = discogger_search::canonical_release_id(child_id.c_str());" in master_identity_stage
+assert "page_release_ids.emplace(canonical_id).second" in master_identity_stage
+assert master_identity_stage.index("discogger_search::canonical_release_id(child_id.c_str())") < master_identity_stage.index("page_release_ids.emplace(canonical_id).second")
+assert master_identity_stage.index("page_release_ids.emplace(canonical_id).second") < master_identity_stage.index("page_release_order.push_back(canonical_id)")
 assert "seen_masters.emplace(discogger_search::canonical_release_id(" in native_preview
 assert "seen_releases.emplace(discogger_search::canonical_release_id(" in native_preview
 assert "Native Discogs numeric identity dedup failed." in native_preview
@@ -4525,3 +4530,18 @@ assert "'tests/branch_state_original_test.py'" in (root/'scripts/run-msvc-unit-t
 assert 'branch_state_checks = run_branch_state_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('BRANCH_STATE=PASS checks=12')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: original recursive array state and native evidence wired.")
+
+# R22: preserve exact full-page membership, order and native evidence.
+full_versions_source=(root/'discogs.cpp').read_text(encoding='utf-8-sig').split('MasterRelease_ptr Discogs::stageMasterVersionPages(',1)[1].split('void Discogs::parseArtist(',1)[0]
+assert 'const bool full_versions = !(query_mode & SearchMode::AT);' in full_versions_source
+assert 'if (full_versions) page_release_order.push_back(canonical_id);' in full_versions_source
+assert 'discogger_master::select_full_versions<Release_ptr>(' in full_versions_source
+assert 'check_abort();\n        result->sub_releases.move_from(prepared);' in full_versions_source
+assert 'Native full version order/membership retained stale rows.' in (root/'find_release_dialog.cpp').read_text()
+assert 'Native authoritative empty version set retained old rows.' in (root/'find_release_dialog.cpp').read_text()
+assert 'Native full version reconciliation leaked cancelled data.' in (root/'find_release_dialog.cpp').read_text()
+for runner in ('.github/workflows/validation.yml','scripts/run-msvc-unit-tests.ps1'):
+    assert 'master_full_versions_test.cpp' in (root/runner).read_text()
+assert 'FULL_VERSION_MEMBERSHIP=PASS' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('FULL_VERSION_MEMBERSHIP=PASS')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: authoritative full version membership, original native evidence and test wiring.")
