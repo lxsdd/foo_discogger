@@ -10,6 +10,7 @@
 #include "find_release_dialog.h"
 #include "find_release_tree.h"
 #include "discogger_tree_snapshot.h"
+#include "discogger_tree_text.h"
 #include "discogger_version_publication.h"
 #include "discogger_version_insert.h"
 #include "discogger_win32_version_tree.h"
@@ -2448,6 +2449,38 @@ bool CFindReleaseTree::runner_qa_staged_master_publication() {
         if (!materialize_version_rows(row.master_ndx,owner,visible_children) || visible_children!=2 ||
             TreeView_GetChild(m_hwndTreeView,owner)!=handle || TreeView_GetCount(m_hwndTreeView)!=count)
             return false;
+        // Exercise the original native display callback, not a copied implementation.
+        // Windows supplies the buffer capacity in UTF-16 code units.
+        {
+            NMTVDISPINFO display{};
+            display.hdr.hwndFrom=m_hwndTreeView;
+            display.item.hItem=handle;
+            display.item.lParam=child_key;
+            display.item.mask=TVIF_TEXT;
+            BOOL handled=FALSE;
+            wchar_t text[4]={L'!',L'!',L'!',L'!'};
+            display.item.pszText=text;
+            display.item.cchTextMax=2;
+            OnReleaseTreeGetInfo(0,&display.hdr,handled);
+            if (!text[0] || text[0]==L'!' || text[1] || text[2]!=L'!' || text[3]!=L'!') return false;
+            display.item.cchTextMax=1;
+            text[0]=L'!';text[1]=L'!';
+            OnReleaseTreeGetInfo(0,&display.hdr,handled);
+            if (text[0] || text[1]!=L'!') return false;
+            display.item.cchTextMax=0;
+            text[0]=L'!';
+            OnReleaseTreeGetInfo(0,&display.hdr,handled);
+            if (text[0]!=L'!') return false;
+            display.item.cchTextMax=2;
+            display.item.pszText=nullptr;
+            OnReleaseTreeGetInfo(0,&display.hdr,handled);
+            display.item.pszText=LPSTR_TEXTCALLBACKW;
+            OnReleaseTreeGetInfo(0,&display.hdr,handled);
+            display.item.pszText=text;
+            display.item.lParam=tail_key;
+            OnReleaseTreeGetInfo(0,&display.hdr,handled);
+            if (text[0] || text[1]!=L'!') return false;
+        }
         // A stale positional cache identity must be rejected before insertion.
         cached->second.first.id=410098;
         const bool rejected_identity=!materialize_version_rows(row.master_ndx,owner,visible_children);
@@ -2681,10 +2714,13 @@ LRESULT CFindReleaseTree::OnReleaseTreeGetInfo(WORD /*wNotifyCode*/, LPNMHDR hdr
 	int lparam = pItem->lParam;
 	mounted_param myparam(lparam);
 
+    const bool text_buffer = (pItem->mask & TVIF_TEXT) && pItem->pszText &&
+        pItem->pszText != LPSTR_TEXTCALLBACKW && pItem->cchTextMax > 0;
+    if (!cache_ptr) return FALSE;
 	// Async refresh can evict rows before pending TEXT/IMAGE/CHILDREN callbacks.
 	const auto cit = cache_ptr->cache.find(lparam);
 	if (cit == cache_ptr->cache.end() || cit->second.first.col_data_list.empty()) {
-		if ((pItem->mask & TVIF_TEXT) && pItem->pszText && pItem->cchTextMax > 0)
+		if (text_buffer)
 			pItem->pszText[0] = 0;
 		if (pItem->mask & TVIF_IMAGE) {
 			pItem->iImage = 0;
@@ -2750,6 +2786,7 @@ LRESULT CFindReleaseTree::OnReleaseTreeGetInfo(WORD /*wNotifyCode*/, LPNMHDR hdr
 
 	if (pItem->mask & TVIF_TEXT)
 	{
+        if (text_buffer) {
 		// The cache row and its first display column were validated above.
     TCHAR outBuffer[MAX_PATH + 1] = {};
 		auto row_data = cit->second.first.col_data_list.begin();
@@ -2772,7 +2809,10 @@ LRESULT CFindReleaseTree::OnReleaseTreeGetInfo(WORD /*wNotifyCode*/, LPNMHDR hdr
     pfc::stringcvt::convert_utf8_to_wide(outBuffer, MAX_PATH,
 			nodetext.get_ptr(), nodetext.get_length());
 
-		_tcscpy_s(pItem->pszText, pItem->cchTextMax, const_cast<TCHAR*>(outBuffer));
+        discogger_tree::copy_display_text(pItem->pszText,
+            static_cast<size_t>(pItem->cchTextMax), outBuffer,
+            sizeof(outBuffer) / sizeof(outBuffer[0]));
+        }
 	}
 
 	if (pItem->mask & TVIF_IMAGE) {

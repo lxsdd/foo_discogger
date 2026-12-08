@@ -1780,6 +1780,13 @@ assert "hdr == nullptr || hdr->hwndFrom != m_hwndTreeView" in tree_frag
 assert "cit == cache_ptr->cache.end() || cit->second.first.col_data_list.empty()" in tree_frag
 assert tree_frag.index("cit == cache_ptr->cache.end()") < tree_frag.index("if (pItem->mask & TVIF_TEXT)")
 assert tree_frag.count("cache_ptr->cache.find(lparam)") == 1
+assert 'pItem->pszText != LPSTR_TEXTCALLBACKW && pItem->cchTextMax > 0' in tree_frag
+assert 'discogger_tree::copy_display_text(pItem->pszText,' in tree_frag
+assert '_tcscpy_s(pItem->pszText' not in tree_frag
+assert 'display.item.cchTextMax=1;' in tree_source
+assert 'display.item.pszText=LPSTR_TEXTCALLBACKW;' in tree_source
+assert 'tests/tree_text_test.cpp' in host_wf
+assert "'tree_text_test.cpp'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 assert tree_source.count("discogger_tree::count_cached_tracks(release)") == 2
 tree_hooks = tree_source[tree_source.index("pfc::string8 CFindReleaseTree::run_hook_columns("):
                          tree_source.index("void CFindReleaseTree::rebuild_treeview()")]
