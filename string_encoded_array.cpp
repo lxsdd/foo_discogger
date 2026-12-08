@@ -155,17 +155,15 @@ void string_encoded_array::append_item_val(const string_encoded_array v) {
 }
 
 void string_encoded_array::set_item(size_t i, string_encoded_array &v) {
-	PFC_ASSERT(has_array());
-	if (m_depth == ~0) {
-		m_depth = v.m_depth + 1;
-	}
-	else if (v.m_depth + 1 != m_depth) {
-		string_encoding_exception ex;
-		ex << "Set array item of depth " << v.m_depth << ", required " << m_depth - 1;
-		throw ex;
-	}
-	sub_array[i] = v;
-	dirty = true;
+    if (!has_array() || i >= get_width() || v.m_depth >= encoded_array_depth_limit ||
+            v.m_depth + 1 != m_depth) {
+        string_encoding_exception ex;
+        ex << "Invalid array item replacement.";
+        throw ex;
+    }
+    const string_encoded_array stable(v);
+    sub_array[i] = stable;
+    dirty = true;
 }
 
 void string_encoded_array::encode() {
@@ -531,15 +529,17 @@ void string_encoded_array::flatten() {
 }
 
 void string_encoded_array::force_array(size_t depth) {
-	if (m_depth == 0) {
-		sub_array.append_single(string_encoded_array(value));
-		m_depth = depth;
-		dirty = true;
-	}
-	else if (m_depth == ~size_t(0)) {
-		m_depth = depth;
-		dirty = true;
-	}
+    if (!depth || depth > encoded_array_depth_limit) {
+        string_encoding_exception ex;
+        ex << "Invalid forced array depth.";
+        throw ex;
+    }
+    if (m_depth == 0) {
+        expand_depth(depth);
+    } else if (m_depth == ~size_t(0)) {
+        m_depth = depth;
+        dirty = true;
+    }
 }
 
 bool string_encoded_array::_join(const string_encoded_array &delim) {

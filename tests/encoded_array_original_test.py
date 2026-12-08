@@ -29,7 +29,7 @@ comparisons = '\n'.join(method(name) for name in ('_multi_longer', '_multi_not',
 def void_method(name):
     start = s.index('void string_encoded_array::' + name + '(')
     return s[start:s.index('\n}\n', start)+2]
-shape_methods = '\n'.join(void_method(name) for name in ('flatten', 'increase_width', 'split', 'force_array', 'append_item_checked', 'append_item', 'append_item_val')) + '\n' + method('expand_depth')
+shape_methods = '\n'.join(void_method(name) for name in ('flatten', 'increase_width', 'split', 'force_array', 'append_item_checked', 'append_item', 'append_item_val', 'set_item')) + '\n' + method('expand_depth')
 h = (ROOT/'string_encoded_array.h').read_text(encoding='utf-8-sig')
 numeric_start = h.index('inline int get_numeric_value() const {')
 numeric_parser = h[numeric_start:h.index('\n\tinline double get_numeric_double_value()', numeric_start)].strip()
@@ -108,7 +108,7 @@ struct string_encoded_array {
     void flatten();void increase_width(size_t);void split(const pfc::string8&);bool expand_depth(size_t);
     void force_reset(){sub_array.force_reset();value.reset();m_depth=~size_t(0);dirty=false;}
     void force_array(size_t depth=1);void append_item_checked(const string_encoded_array&,bool);
-    void append_item(const string_encoded_array&);void append_item_val(const string_encoded_array);
+    void append_item(const string_encoded_array&);void append_item_val(const string_encoded_array);void set_item(size_t,string_encoded_array&);
     bool _pad(const string_encoded_array&,const string_encoded_array&);
     bool _pad_right(const string_encoded_array&,const string_encoded_array&);
     bool _replace_exp(const string_encoded_array&,const string_encoded_array&);
@@ -307,6 +307,31 @@ int main(int argc,char**){
     a.force_reset();a.force_array(2);append_denied=false;
     try{a.append_item_val(append_new);}catch(const string_encoding_exception&){append_denied=true;}
     check(append_denied&&a.get_depth()==2&&!a.get_width());
+    }
+    {
+    const auto force_wrap=[](const char* text,size_t depth){return std::string(depth,LIST_START)+text+std::string(depth,LIST_END);};
+    const auto force_denied=[](auto f){try{f();}catch(const string_encoding_exception&){return true;}return false;};
+    a.set_value("keep");a.force_array(2);check(a.get_depth()==2&&a.get_width()==1&&a.get_cvalue().text==force_wrap("keep",2));
+    a.set_value("keep");a.force_array();check(a.get_depth()==1&&a.get_cvalue().text==force_wrap("keep",1));
+    a.force_array(2);check(a.get_depth()==1&&!a.dirty&&a.get_cvalue().text==force_wrap("keep",1));
+    a.set_value("");a.force_array(3);check(a.get_depth()==3&&a.get_cvalue().text==force_wrap("",3));
+    for(size_t depth:{size_t(0),size_t(65)}){
+        a.set_value("keep");check(force_denied([&]{a.force_array(depth);})&&a.get_depth()==0&&!a.get_width()&&!a.dirty&&a.get_cvalue().text=="keep");
+        a.force_reset();check(force_denied([&]{a.force_array(depth);})&&a.get_depth()==~size_t(0)&&!a.get_width()&&!a.dirty);
+    }
+    a.force_reset();a.force_array(2);check(a.get_depth()==2&&!a.get_width()&&a.get_cvalue().text==enc({}));
+    a.set_value("x");a.force_array(64);check(a.get_depth()==64&&a.get_cvalue().text==force_wrap("x",64));
+    A force_replacement{pfc::string8("new")},nested_item{pfc::string8("n")},unset_item;nested_item.force_array();
+    a.set_value("keep");check(force_denied([&]{a.set_item(0,force_replacement);})&&a.get_depth()==0&&a.get_cvalue().text=="keep");
+    a.force_reset();check(force_denied([&]{a.set_item(0,force_replacement);})&&a.get_depth()==~size_t(0)&&!a.dirty);
+    a.set_value("old");a.force_array();a.get_cvalue();
+    check(force_denied([&]{a.set_item(1,force_replacement);})&&!a.dirty&&a.get_cvalue().text==force_wrap("old",1));
+    check(force_denied([&]{a.set_item(0,nested_item);})&&!a.dirty&&a.get_cvalue().text==force_wrap("old",1));
+    check(force_denied([&]{a.set_item(0,unset_item);})&&!a.dirty&&a.get_cvalue().text==force_wrap("old",1));
+    a.set_item(0,force_replacement);check(a.dirty&&a.get_cvalue().text==force_wrap("new",1));
+    a.set_value("left");a.force_array();a.append_item(force_replacement);a.set_item(0,a.sub_array[1]);check(a.get_width()==2&&a.get_cvalue().text==enc({"new","new"}));
+    a.set_value("x");a.force_array(64);a.get_cvalue();A deep_item{pfc::string8("y")};deep_item.force_array(64);
+    check(force_denied([&]{a.set_item(0,deep_item);})&&!a.dirty&&a.get_cvalue().text==force_wrap("x",64));
     }
     std::cout<<"ENCODED_ARRAY_ORIGINAL_PASS checks="<<checks<<'\n';
 }
