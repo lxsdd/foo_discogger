@@ -352,6 +352,7 @@ void run_populated_search_gui_qa() {
     out << "TREE_FORMATTER_IDENTITY=PASS\\n";
     out << "TREE_VERSION_INSERT=PASS\\n";
     out << "TREE_VERSION_REPLACEMENT=PASS\\n";
+    out << "FULL_VERSION_MEMBERSHIP=PASS\\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");
 }

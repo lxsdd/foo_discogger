@@ -41,6 +41,7 @@ $Sources = @(
     'result_alignment_test.cpp',
     'release_id_test.cpp',
     'master_page_transaction_test.cpp',
+    'master_full_versions_test.cpp',
     'collection_transaction_test.cpp',
     'release_tree_snapshot_test.cpp',
     'version_requests_test.cpp',
