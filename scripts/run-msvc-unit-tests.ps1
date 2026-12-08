@@ -137,6 +137,9 @@ $Commands.Add("python `"$FieldOriginalTest`" --compiler cl")
 $Commands.Add('if errorlevel 1 exit /b 108')
 $Commands.Add("python `"$FunctionOriginalTest`" --compiler cl")
 $Commands.Add('if errorlevel 1 exit /b 109')
+$ArithmeticOriginalTest = Join-Path $Repo 'tests/formatter_arithmetic_original_test.py'
+$Commands.Add("python `"$ArithmeticOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 110')
 $Commands.Add('exit /b 0')
 [IO.File]::WriteAllLines($Batch, $Commands, [Text.Encoding]::ASCII)
 Write-Host "Compiling portable Discogger unit tests with MSVC for $Architecture."

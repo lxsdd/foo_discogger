@@ -4464,3 +4464,20 @@ for test in ('formatter_field_original_test.py','formatter_function_original_tes
 assert 'formatter_bounds_checks = run_formatter_bounds_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('FORMATTER_BOUNDS=PASS checks=21')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: original titleformat bounded field and argument dispatch wiring.")
+
+# R17: original arithmetic must reject invalid domains before publication.
+arithmetic_source=(root/'string_encoded_array.cpp').read_text(encoding='utf-8-sig')
+numeric_header=(root/'string_encoded_array.h').read_text(encoding='utf-8-sig')
+assert 'if (!std::isfinite(d))' in arithmetic_source
+assert 'if (other_num == 0 || (me_num == (std::numeric_limits<int>::min)() && other_num == -1))' in arithmetic_source
+assert 'Invalid modulo divisor.' in arithmetic_source
+assert 'const double rounded = std::round(scaled) / multiplier;' in arithmetic_source
+assert 'unsigned long long int multiplier' not in arithmetic_source
+assert 'if (std::isfinite(parsed)) return parsed;' in numeric_header
+assert 'catch (const std::out_of_range&) {}' in numeric_header
+assert 'PRINTDOUBLE(value, result);\n\tsub_array.force_reset();' in arithmetic_source
+assert 'python3 tests/formatter_arithmetic_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
+assert "'tests/formatter_arithmetic_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'formatter_arithmetic_checks = run_formatter_arithmetic_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('FORMATTER_ARITHMETIC=PASS checks=21')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: original formatter arithmetic guards and native evidence wired.")

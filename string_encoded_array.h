@@ -1,6 +1,8 @@
 #pragma once
 
 #include <regex>
+#include <cmath>
+#include <stdexcept>
 #include "exception.h"
 #include "../../pfc/pfc.h"
 
@@ -186,7 +188,9 @@ public:
 				return 0;
 			}
 			else if (pfc::string_is_numeric(value)) {
-				return std::stoi(value.get_ptr());
+                try { return std::stoi(value.get_ptr()); }
+                catch (const std::invalid_argument&) {}
+                catch (const std::out_of_range&) {}
 			}
 		}
 		string_encoding_exception ex;
@@ -201,12 +205,14 @@ public:
 					return 0;
 				}
 				else {
-					return std::stod(value.get_ptr());
+                    const double parsed = std::stod(value.get_ptr());
+                    if (std::isfinite(parsed)) return parsed;
 				}
 			}
 		}
 		catch (const std::invalid_argument&) {
 		}
+        catch (const std::out_of_range&) {}
 		string_encoding_exception ex;
 		ex << "Invalid numeric parameter: " << value;
 		throw ex;

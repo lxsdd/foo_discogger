@@ -1,11 +1,17 @@
 #include "stdafx.h"
 #include "string_encoded_array.h"
 #include "utils.h"
+#include <limits>
 
 inline void PRINTDOUBLE(pfc::string8 &v, double d) {
-	std::ostringstream s;
-	s << d;
-	v << pfc::string8(s.str().c_str());
+    if (!std::isfinite(d)) {
+        string_encoding_exception ex;
+        ex << "Non-finite arithmetic result.";
+        throw ex;
+    }
+    std::ostringstream s;
+    s << d;
+    v = pfc::string8(s.str().c_str());
 }
 
 string_encoded_array::string_encoded_array() {
@@ -1028,7 +1034,6 @@ bool string_encoded_array::_multi_add(const string_encoded_array& other) {
 	}
 	double me_num = get_numeric_double_value();
 	double other_num = other.get_numeric_double_value();
-	value.reset();
 	PRINTDOUBLE(value, me_num + other_num);
 	return true;
 }
@@ -1040,7 +1045,6 @@ bool string_encoded_array::_multi_sub(const string_encoded_array& other) {
 	}
 	double me_num = get_numeric_double_value();
 	double other_num = other.get_numeric_double_value();
-	value.reset();
 	PRINTDOUBLE(value, me_num - other_num);
 	return true;
 }
@@ -1052,7 +1056,6 @@ bool string_encoded_array::_multi_mul(const string_encoded_array& other) {
 	}
 	double me_num = get_numeric_double_value();
 	double other_num = other.get_numeric_double_value();
-	value.reset();
 	PRINTDOUBLE(value, me_num * other_num);
 	return true;
 }
@@ -1064,8 +1067,14 @@ bool string_encoded_array::_multi_div(const string_encoded_array& other) {
 	}
 	int me_num = get_numeric_value();
 	int other_num = other.get_numeric_value();
-	value.reset();
-	value << (value, me_num / other_num);
+    if (other_num == 0 || (me_num == (std::numeric_limits<int>::min)() && other_num == -1)) {
+        string_encoding_exception ex;
+        ex << "Invalid integer division.";
+        throw ex;
+    }
+    pfc::string8 quotient;
+    quotient << (me_num / other_num);
+    value = quotient;
 	return true;
 }
 
@@ -1076,9 +1085,8 @@ bool string_encoded_array::_multi_divd(const string_encoded_array& other) {
 	}
 	double me_num = get_numeric_double_value();
 	double other_num = other.get_numeric_double_value();
-	value.reset();
 	if (me_num == 0) {
-		value << "0";
+		value = "0";
 	}
 	else if (other_num == 0) {
 		PRINTDOUBLE(value, me_num);
@@ -1096,8 +1104,12 @@ bool string_encoded_array::_multi_mod(const string_encoded_array& other) {
 	}
 	double me_num = get_numeric_double_value();
 	double other_num = other.get_numeric_double_value();
-	value.reset();
-	PRINTDOUBLE(value, fmod(me_num,other_num));
+    if (other_num == 0) {
+        string_encoding_exception ex;
+        ex << "Invalid modulo divisor.";
+        throw ex;
+    }
+    PRINTDOUBLE(value, std::fmod(me_num, other_num));
 	return true;
 }
 
@@ -1107,22 +1119,22 @@ bool string_encoded_array::_multi_round(const string_encoded_array& other) {
 		array_param_too_deep(2);
 	}
 	double me_num = get_numeric_double_value();
-	if (me_num == 0) {
-		return false;
-	}
-	int sigdigs = other.get_numeric_value();
-	unsigned long long int multiplier = (unsigned long long int) pow(10, sigdigs);
-	long double out_num = me_num * multiplier;
-	if (me_num > 0) {
-		out_num += 0.5;
-	}
-	else {
-		out_num -= 0.5;
-	}
-	out_num = floor(out_num);
-	out_num = out_num / multiplier;
-	value.reset();
-	PRINTDOUBLE(value, out_num);
+    const int sigdigs = other.get_numeric_value();
+    if (sigdigs < 0 || sigdigs > std::numeric_limits<double>::max_exponent10) {
+        string_encoding_exception ex;
+        ex << "Invalid rounding precision.";
+        throw ex;
+    }
+    if (me_num == 0) return false;
+    const double multiplier = std::pow(10.0, sigdigs);
+    const double scaled = me_num * multiplier;
+    if (!std::isfinite(scaled)) {
+        string_encoding_exception ex;
+        ex << "Rounding scale overflow.";
+        throw ex;
+    }
+    const double rounded = std::round(scaled) / multiplier;
+    PRINTDOUBLE(value, rounded == 0 ? 0.0 : rounded);
 	return true;
 }
 
@@ -1137,7 +1149,6 @@ bool string_encoded_array::_multi_min(const string_encoded_array& other) {
 		return false;
 	}
 	else {
-		value.reset();
 		PRINTDOUBLE(value, other_num);
 		return true;
 	}
@@ -1154,7 +1165,6 @@ bool string_encoded_array::_multi_max(const string_encoded_array& other) {
 		return false;
 	}
 	else {
-		value.reset();
 		PRINTDOUBLE(value, other_num);
 		return true;
 	}
@@ -1174,9 +1184,8 @@ bool string_encoded_array::_sum() {
 	if (!valid) {
 		return false;
 	}
-	sub_array.force_reset();
-	value = "";
 	PRINTDOUBLE(value, result);
+	sub_array.force_reset();
 	m_depth = 0;
 	return true;
 }

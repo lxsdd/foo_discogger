@@ -343,6 +343,77 @@ std::size_t run_formatter_bounds_qa() {
     return checks;
 }
 
+std::size_t run_formatter_arithmetic_qa() {
+    std::size_t checks=0;
+    const auto check=[&](bool ok) {
+        if (!ok) throw std::runtime_error("Native titleformat arithmetic regression failed");
+        ++checks;
+    };
+    Release_ptr release;
+    titleformat_hook_impl_multiformat hook(&release);
+    pfc::string8 value;
+    titleformat_text_out_impl_string out(value);
+    bool found=false;
+    class arguments : public titleformat_hook_function_params {
+    public:
+        std::vector<std::string> values;
+        t_size get_param_count() override { return values.size(); }
+        void get_param(t_size i,const char*& s,t_size& n) override {
+            const auto& item=values.at(i); s=item.data(); n=item.size();
+        }
+    } args;
+    const auto encoded=[](const char* a,const char* b) {
+        return std::string(1,static_cast<char>(LIST_START))+a+
+            static_cast<char>(LIST_SEP)+b+static_cast<char>(LIST_END);
+    };
+    const auto run=[&](const std::string& name,std::vector<std::string> items,const std::string& expected) {
+        args.values=std::move(items);value.reset();found=false;
+        check(hook.process_function(&out,name.data(),name.size(),&args,found) &&
+            found && value.equals(expected.c_str()));
+    };
+    const auto reject=[&](const std::string& name,std::vector<std::string> items,const char* diagnostic) {
+        args.values=std::move(items);value.reset();found=true;
+        bool failed=false;
+        try { hook.process_function(&out,name.data(),name.size(),&args,found); }
+        catch (const foo_discogs_exception& ex) {
+            failed=std::string(ex.what()).find(diagnostic)!=std::string::npos;
+        }
+        check(failed && !found && !value.get_length());
+    };
+    run("multi_div",{"7","2"},"3");
+    run("multi_mod",{"7","2"},"1");
+    run("multi_mod",{"-7","2"},"-1");
+    run("multi_round",{"-1.2","0"},"-1");
+    run("multi_round",{"-1.5","0"},"-2");
+    run("multi_round",{"1","20"},"1");
+    run("multi_divd",{"7","0"},"7");
+    run("sum",{encoded("1","2.5")},"3.5");
+    run("multi_add",{encoded("1","2"),"3"},encoded("4","5"));
+    reject("multi_div",{"7","0"},"Invalid integer division");
+    reject("multi_div",{"7","2147483648"},"Invalid integer parameter");
+    reject("multi_mod",{"7","0"},"Invalid modulo divisor");
+    reject("multi_round",{"1","309"},"Invalid rounding precision");
+    reject("multi_round",{"1e308","1"},"Rounding scale overflow");
+    reject("multi_mul",{"1e308","2"},"Non-finite arithmetic result");
+    reject("sum",{encoded("1e308","1e308")},"Non-finite arithmetic result");
+    reject("multi_add",{"1","nan"},"Invalid numeric parameter");
+    reject("multi_add",{"1","1e999"},"Invalid numeric parameter");
+    reject("multi_div",{encoded("8","6"),encoded("2","0")},"Invalid integer division");
+    string_encoded_array scalar("7");
+    bool division_rejected=false;
+    try { scalar.multi_div(string_encoded_array("0")); }
+    catch (const string_encoding_exception&) { division_rejected=true; }
+    check(division_rejected && scalar.get_cvalue().equals("7"));
+    const auto old_sum=encoded("1e308","1e308");
+    string_encoded_array sum_value{pfc::string8(old_sum.c_str())};
+    bool sum_rejected=false;
+    try { sum_value.sum(); }
+    catch (const string_encoding_exception&) { sum_rejected=true; }
+    check(sum_rejected && sum_value.has_array() && sum_value.get_width()==2 &&
+        sum_value.get_cvalue().equals(old_sum.c_str()));
+    return checks;
+}
+
 void run_populated_search_gui_qa() {
     const char* actions = std::getenv("GITHUB_ACTIONS");
     const char* runner = std::getenv("RUNNER_TEMP");
@@ -368,11 +439,14 @@ void run_populated_search_gui_qa() {
     std::size_t stream_checks = 0;
     std::size_t store_checks = 0;
     std::size_t formatter_bounds_checks = 0;
+    std::size_t formatter_arithmetic_checks = 0;
     try {
         store_checks = run_persistent_store_qa();
         if (store_checks != 11) throw std::runtime_error("Missing original persistent store checks");
         formatter_bounds_checks = run_formatter_bounds_qa();
         if (formatter_bounds_checks != 21) throw std::runtime_error("Missing original titleformat boundary checks");
+        formatter_arithmetic_checks = run_formatter_arithmetic_qa();
+        if (formatter_arithmetic_checks != 21) throw std::runtime_error("Missing original titleformat arithmetic checks");
         stream_checks = discogger_http_qa::run<MemoryBlock>(folder / "native-http-stream");
         if (stream_checks != 22) throw std::runtime_error("Missing original PFC HTTP stream/publication checks");
         gzip_checks = run_gzip_response_fixture(myUncompress);
@@ -408,6 +482,7 @@ void run_populated_search_gui_qa() {
     out << "TREE_COORDINATE=PASS cases=10\\n";
     out << "PERSISTENT_STORE=PASS checks=" << store_checks << " writes=1000\\n";
     out << "FORMATTER_BOUNDS=PASS checks=" << formatter_bounds_checks << "\\n";
+    out << "FORMATTER_ARITHMETIC=PASS checks=" << formatter_arithmetic_checks << "\\n";
     out << "TREE_FORMATTER_IDENTITY=PASS\\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");
