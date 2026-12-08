@@ -4396,6 +4396,13 @@ assert 'python3 tests/version_callbacks_test.py --source tasks.cpp' in (root / '
 assert 'version_requests_test.cpp' in (root / 'scripts/run-msvc-unit-tests.ps1').read_text(encoding='utf-8-sig')
 print('PASS: master request lease admission, native publication ownership and completion cleanup.')
 
+# Supplemental wiring; runtime acceptance comes from the original C++ class.
+assert 'std::map<std::string, std::string, std::less<>> store;' in (root / 'multiformat.h').read_text()
+assert 'python3 tests/persistent_store_original_test.py --mode metrics' in (root / '.github/workflows/validation.yml').read_text()
+assert "'tests/persistent_store_original_test.py'" in (root / 'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'store_checks = run_persistent_store_qa();' in (root / 'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('PERSISTENT_STORE=PASS checks=11 writes=1000')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
+print('PASS: original persistent store regressions wired to portable, MSVC and native host gates.')
 # Native edit ownership is independent of permission to accept version data.
 assert 'COMMAND_HANDLER(IDC_RELEASE_URL_TEXT, EN_CHANGE, OnReleaseEditChanged)' in search_dialog_h
 assert 'COMMAND_HANDLER(IDC_RELEASE_MINI_URL_TEXT, EN_CHANGE, OnReleaseEditChanged)' in search_dialog_h
@@ -4442,3 +4449,14 @@ assert "'tests/tree_formatter_original_test.py'" in (root / 'scripts/run-msvc-un
 assert 'TREE_FORMATTER_IDENTITY=PASS' in (root / 'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('TREE_FORMATTER_IDENTITY=PASS')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: isolated exact-object release-row formatting.")
+
+# R13 insertion subset: authoritative plan, retry on exact prefix only.
+assert 'discogger_tree::plan_authoritative_children<mounted_param>' in tree_source
+assert 'discogger_tree::ensure_version_children<mounted_param>' in tree_source
+assert 'if (!materialize_version_rows(myparam.master_ndx,pItemExpanding->hItem,visible_children))' in tree_source
+assert 'm_version_native_edit' in tree_source
+assert 'python3 tests/version_insert_original_test.py' in (root / '.github/workflows/validation.yml').read_text()
+assert "'tests/version_insert_original_test.py'" in (root / 'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'TREE_VERSION_INSERT=PASS' in (root / 'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('TREE_VERSION_INSERT=PASS')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: native edition insertion and retry evidence wired.")

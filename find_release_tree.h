@@ -257,6 +257,7 @@ private:
 	void init_tracker_i(Artist_ptr artist, pfc::string8 filter_master, pfc::string8 filter_release, bool expanded, bool fast);
 
 	void rebuild_treeview();
+    bool materialize_version_rows(size_t, HTREEITEM, size_t&);
 	void context_menu(size_t param_mr, POINT screen_pos);
 
 	LRESULT OnReleaseTreeGetInfo(WORD, LPNMHDR hdr, BOOL&);
@@ -291,6 +292,7 @@ private:
 
 	bool m_dispinfo_enabled;
     bool m_async_master_publication = false;
+    bool m_version_native_edit = false;
 
 	size_t m_post_selection_param;
 

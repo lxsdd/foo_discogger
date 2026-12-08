@@ -113,6 +113,19 @@ int main(){
     during=[&]{t.m_find_release_artist=replacement;stage->sub_releases[0]=rel("999","replacement");};
     check(t.run_hook_columns(row,child(0,0),stage).s=="child/500/M-A/padded"&&row.id==102);
     during={};t.m_find_release_artist=artist;
+    // Independent receiver regression: a nested formatter call must not
+    // replace the outer call's artist/master/release hook context.
+    const auto before_nested=calls;
+    bool nested=false;
+    during=[&]{
+        if(nested)return;
+        nested=true;
+        row_col_data inner;
+        check(t.run_hook_columns(inner,child(1,0)).s=="child/500/M-B/B1"&&inner.id==201);
+    };
+    check(t.run_hook_columns(row,root(0)).s=="master/500/M-A/-"&&row.id==100);
+    during={};
+    check(calls==before_nested+2);
     // Formatting failure propagates; no valid row can be published.
     during=[] {throw std::runtime_error("synthetic formatter failure");};
     bool caught=false;try{t.run_hook_columns(row,child(0,0),stage);}catch(const std::runtime_error&){caught=true;}

@@ -1,5 +1,9 @@
 #pragma once
 
+#include <map>
+#include <string>
+#include <functional>
+
 #include "string_encoded_array.h"
 #include "discogs.h"
 #include "exception.h"
@@ -12,21 +16,18 @@ using namespace Discogs;
 class persistent_store
 {
 private:
-	std::map<const char*, const char*, cmp_str> store;
+	std::map<std::string, std::string, std::less<>> store;
 
 public:
 	void put(const pfc::string8 &name, const pfc::string8 &value) {
-		char *n = new char[name.get_length() + 1];
-		char *v = new char[value.get_length() + 1];
-		strcpy(n, name.get_ptr());
-		strcpy(v, value.get_ptr());
-		store[n] = v;
+		// Own both strings, including replacement and exceptional paths.
+		store.insert_or_assign(std::string(name.get_ptr()), std::string(value.get_ptr()));
 	}
 
 	const char * get(const char *name) const {
 		auto it = store.find(name);
 		if (it != store.cend()) {
-			return it->second;
+			return it->second.c_str();
 		}
 		else {
 			foo_discogs_exception ex;
@@ -35,12 +36,6 @@ public:
 		}
 	}
 
-	~persistent_store() {
-		for (auto &it : store) {
-			delete it.first;
-			delete it.second;
-		}
-	}
 };
 
 

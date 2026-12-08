@@ -73,8 +73,14 @@ jobs:
         run: python3 tests/tree_autofill_original_test.py
       - name: Original packed tree coordinate roundtrip and alias rejection
         run: python3 tests/tree_coordinate_original_test.py
+      - name: Original persistent store ownership, allocation failure and overwrite resources
+        run: |
+          python3 tests/persistent_store_original_test.py
+          python3 tests/persistent_store_original_test.py --mode metrics
       - name: Original isolated tree formatter and staged edition identity
         run: python3 tests/tree_formatter_original_test.py
+      - name: Original packed-coordinate edition insertion and retry regressions
+        run: python3 tests/version_insert_original_test.py
       - name: Original OAuth ownership, concurrent signing and stale exchange regressions
         run: |
           python3 tests/fetch_oauth_original_test.py

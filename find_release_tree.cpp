@@ -10,6 +10,8 @@
 #include "find_release_dialog.h"
 #include "find_release_tree.h"
 #include "discogger_tree_snapshot.h"
+#include "discogger_version_insert.h"
+#include "discogger_win32_version_tree.h"
 #include "discogger_release_id.h"
 const size_t WINE_CHILDREN = 99999;
 
@@ -1336,6 +1338,7 @@ int CFindReleaseTree::get_param_id_master(mounted_param myparam) {
 // ON RELEASE SELECTED
 
 void CFindReleaseTree::on_release_selected(int src_lparam) {
+    if (m_version_native_edit) return;
 
 	const std::shared_ptr<vec_t> vec_items = m_rt_cache.get_vec();
 
@@ -1695,6 +1698,74 @@ void release_tree_cache::expand_releases(const pfc::string8& filter, t_size mast
 	return;
 }
 
+bool CFindReleaseTree::materialize_version_rows(size_t master_index,HTREEITEM owner,size_t& count) {
+    PFC_ASSERT(core_api::is_main_thread());
+    if (m_version_native_edit || !m_dlg || !g_discogs || g_discogs->find_release_dialog!=m_dlg ||
+        !m_idtracer_p || !owner || !m_find_release_artist) return false;
+    const auto artist=m_find_release_artist;
+    if (master_index>=artist->master_releases.get_count()) return false;
+    const auto master=artist->master_releases[master_index];
+    if (!master) return false;
+    const mounted_param coord(master_index,~size_t(0),true,false);
+    if (!coord.is_master()) return false;
+    const int parent_key=static_cast<int>(coord.lparam());
+    unsigned long parent_id=0;
+    if (!discogger_search::parse_positive_discogs_id(master->id.get_ptr(),parent_id)) return false;
+    auto* const dialog=m_dlg;
+    const HWND dialog_window=dialog->m_hWnd,tree=m_hwndTreeView;
+    const auto cache=m_rt_cache.get_bulk();
+    const auto rows=m_rt_cache.get_vec();
+    const int generation=m_rt_cache.get_Version();
+    const auto search=dialog->current_search_request(),filter=dialog->current_filter_request();
+    const auto mode=dialog->GetSearchMode();
+    const size_t child_count=master->sub_releases.get_count();
+    const auto current=[&] {
+        return g_discogs && g_discogs->find_release_dialog==dialog && ::IsWindow(dialog_window) &&
+            m_dlg==dialog && m_hwndTreeView==tree && ::IsWindow(tree) && m_find_release_artist==artist &&
+            m_rt_cache.get_bulk()==cache && m_rt_cache.get_vec()==rows && m_rt_cache.get_Version()==generation &&
+            dialog->is_current_search_request(search) && dialog->is_current_filter_request(filter) &&
+            dialog->GetSearchMode()==mode && master_index<artist->master_releases.get_count() &&
+            artist->master_releases[master_index]==master && master->sub_releases.get_count()==child_count;
+    };
+    if (!cache || !rows || !current()) return false;
+    const auto parent=cache->cache.find(parent_key);
+    if (parent==cache->cache.end() || parent->second.first.id!=static_cast<int>(parent_id) ||
+        parent->second.first.col_data_list.empty()) return false;
+    vec_iterator_t visible;
+    find_vec_by_lparam(*rows,parent_key,visible);
+    if (visible==rows->end() || visible->second!=owner || visible->first!=parent) return false;
+    const uint32_t filter_mask=INDEXTOSTATEIMAGEMASK(static_cast<uint32_t>(NodeFlag::filterok));
+    std::vector<int> keys;
+    if (!discogger_tree::plan_authoritative_children<mounted_param>(cache->cache,master_index,child_count,
+        [&](size_t i) {
+            unsigned long id=0; const auto& child=master->sub_releases[i];
+            return child && discogger_search::parse_positive_discogs_id(child->id.get_ptr(),id)?static_cast<int>(id):-1;
+        },[&](int,const cache_t::mapped_type& r){return r.second.ver==generation && (r.second.flag&filter_mask)==filter_mask;},keys))
+        return false;
+    discogger_tree::win32_version_tree native(tree);
+    struct native_scope{bool& flag;~native_scope(){flag=false;}} scope{m_version_native_edit};
+    m_version_native_edit=true;
+    const auto result=discogger_tree::ensure_version_children<mounted_param>(native,owner,master_index,keys,current,
+        [&](HTREEITEM parent_handle,int key)->HTREEITEM {
+            if (!current()) return nullptr;
+            const auto row=cache->cache.find(key);
+            if (row==cache->cache.end() || row->second.first.id<=0) return nullptr;
+            const mounted_param child_row(key);
+            unsigned long id=0;
+            const auto& child=master->sub_releases[child_row.release_ndx];
+            if (!child || !discogger_search::parse_positive_discogs_id(child->id.get_ptr(),id) ||
+                static_cast<int>(id)!=row->second.first.id) return nullptr;
+            return native.append(parent_handle,key,m_idtracer_p->release_id==id,TRACER_IMG_NDX);
+        });
+    if (!current()) return false;
+    const bool complete=result.status==discogger_tree::insert_status::complete;
+    cache->SetCacheFlag(static_cast<t_size>(parent_key),NodeFlag::tree_created,complete);
+    if (!complete) return false;
+    cache->SetCacheFlag(static_cast<t_size>(parent_key),NodeFlag::added,true);
+    count=result.confirmed;
+    return true;
+}
+
 // from dlg callback (expand_master_release_process_callback)
 // or from local on_release_selected
 void CFindReleaseTree::on_expand_master_release_done(const MasterRelease_ptr& master_release, int list_index, threaded_process_status& p_status, abort_callback& p_abort, const MasterRelease_ptr& staged_master, bool allow_autofill) {
@@ -2032,6 +2103,27 @@ bool CFindReleaseTree::runner_qa_staged_master_publication() {
         pfc::string8 displayed;
         if (!m_rt_cache.get_cached_find_release_node(child_key, displayed, formatted) ||
             formatted.id != 410099 || !displayed.get_length()) return false;
+        // Real TreeView: a verified existing child must not be inserted again.
+        const auto owner=rows->at(index).second;
+        auto cache=m_rt_cache.get_bulk();
+        auto cached=cache->cache.find(child_key);
+        if (!owner || cached==cache->cache.end()) return false;
+        cache->SetCacheFlag(static_cast<t_size>(child_key),NodeFlag::filterok,true);
+        size_t visible_children=0;
+        if (!materialize_version_rows(row.master_ndx,owner,visible_children) || visible_children!=1)
+            return false;
+        const auto handle=TreeView_GetChild(m_hwndTreeView,owner);
+        const auto count=TreeView_GetCount(m_hwndTreeView);
+        if (!handle || TreeView_GetNextSibling(m_hwndTreeView,handle)) return false;
+        if (!materialize_version_rows(row.master_ndx,owner,visible_children) || visible_children!=1 ||
+            TreeView_GetChild(m_hwndTreeView,owner)!=handle || TreeView_GetCount(m_hwndTreeView)!=count)
+            return false;
+        // A stale positional cache identity must be rejected before insertion.
+        cached->second.first.id=410098;
+        const bool rejected_identity=!materialize_version_rows(row.master_ndx,owner,visible_children);
+        cached->second.first.id=410099;
+        if (!rejected_identity || TreeView_GetCount(m_hwndTreeView)!=count ||
+            TreeView_GetChild(m_hwndTreeView,owner)!=handle) return false;
         // Negative: an older concurrent completion cannot replace the result.
         MasterRelease_ptr older = std::make_shared<MasterRelease>(master->id.get_ptr());
         older->sub_releases.append_single(std::make_shared<Release>("410100"));
@@ -2074,7 +2166,7 @@ bool CFindReleaseTree::set_node_expanded(t_size master_id, int& state, bool buil
 // expanding...
 
 LRESULT CFindReleaseTree::OnReleaseTreeExpanding(int, LPNMHDR hdr, BOOL&) {
-    if (!hdr || hdr->hwndFrom != m_hwndTreeView) return TRUE;
+    if (m_version_native_edit || !hdr || hdr->hwndFrom != m_hwndTreeView) return TRUE;
 	const std::shared_ptr<vec_t> vec_items = m_rt_cache.get_vec();
 	std::shared_ptr<filter_cache> cache_ptr = m_rt_cache.get_bulk();
     if (!vec_items || !cache_ptr) return TRUE;
@@ -2120,73 +2212,13 @@ LRESULT CFindReleaseTree::OnReleaseTreeExpanding(int, LPNMHDR hdr, BOOL&) {
 
 		if (children_done) {
 
-			if (!tree_children_done_ver) {
+			if (!tree_children_done_ver || myparam.is_master()) {
 				if (myparam.is_master()) {
-					t_size try_release_ndx = 0;
-					std::vector<TVINSERTSTRUCT> vchildren = {};
-
-					int walk_param = mounted_param(myparam.master_ndx, try_release_ndx, true, true).lparam();
-					auto walk_children = cache_ptr->cache.find(walk_param);
-					int newindex = 0;
-					while (walk_children != cache_ptr->cache.end()) {
-
-						bool ival = false;
-						cache_ptr->GetCacheFlag(walk_children, NodeFlag::spawn, &ival);
-						bool bfilter = false;
-						bool bfilter_ver = cache_ptr->GetCacheFlag(walk_children, NodeFlag::filterok, &bfilter);
-
-						//..
-
-						if (vec_items->size() == 0 || (vec_items->size() && bfilter_ver)) {
-
-							vchildren.resize(newindex + 1);
-							int lparam = walk_children->first;
-							mounted_param mp(lparam);
-
-							TV_INSERTSTRUCT* tvis = (TV_INSERTSTRUCT*)&vchildren.at(newindex);
-							tvis->hParent = (HTREEITEM)pItemExpanding->hItem;
-							tvis->hInsertAfter = TVI_LAST;
-							TV_ITEM tvi;
-							memset(&tvi, 0, sizeof(tvi));
-
-							tvis->item.pszText = LPSTR_TEXTCALLBACK;
-							tvis->item.iSelectedImage = I_IMAGECALLBACK;
-							tvis->item.cChildren = 0;
-							tvis->item.lParam = walk_children->first;
-
-							int walk_id = walk_children->second.first.id;
-
-							if (walk_id == m_idtracer_p->release_id) {
-								tvis->item.mask = TVIF_TEXT | TVIF_IMAGE | TVIF_SELECTEDIMAGE | TVIF_CHILDREN | TVIF_PARAM | TVIF_STATE;
-								tvis->item.iImage = TRACER_IMG_NDX;
-								tvis->item.iSelectedImage = TRACER_IMG_NDX;
-								tvis->item.state = TVIS_BOLD;
-								tvis->item.stateMask = TVIS_BOLD;
-							}
-							else {
-								tvis->item.mask = TVIF_TEXT | TVIF_IMAGE | TVIF_SELECTEDIMAGE | TVIF_CHILDREN | TVIF_PARAM | TVIF_STATE; //TVIF_IMAGE | TVIF_TEXT | TVIF_SELECTEDIMAGE;
-								tvis->item.iImage = -1;
-								tvis->item.iSelectedImage = -1;
-							}
-
-							newindex++;
-						}
-						walk_param = mounted_param(myparam.master_ndx, ++try_release_ndx, true, true).lparam();
-						walk_children = cache_ptr->cache.find(walk_param);
-					}
-
-					for (const auto& tvchild : vchildren) {
-						HTREEITEM node = TreeView_InsertItem(m_hwndTreeView, &tvchild);
-					}
-
-					int ival = 1; //node added, set flag tree_created 
-					cache_ptr->SetCacheFlag(pItemExpanding->lParam, NodeFlag::tree_created, ival);
-
-					int ivalex = 1; //and expanded
-					cache_ptr->SetCacheFlag(pItemExpanding->lParam, NodeFlag::expanded, ivalex);
-
-					//children #
-					pItemExpanding->cChildren = vchildren.size();
+                    size_t visible_children=0;
+                    if (!materialize_version_rows(myparam.master_ndx,pItemExpanding->hItem,visible_children))
+                        return TRUE;
+                    cache_ptr->SetCacheFlag(static_cast<t_size>(pItemExpanding->lParam),NodeFlag::expanded,true);
+                    pItemExpanding->cChildren=static_cast<int>(visible_children);
 				}
 				else {
 
@@ -2406,7 +2438,7 @@ std::pair<t_size, t_size> release_tree_cache::get_level_two_cache_track_count(LP
 
 LRESULT CFindReleaseTree::OnReleaseTreeSelChanged(int, LPNMHDR hdr, BOOL& bHandled) {
 
-    if (!m_dispinfo_enabled || m_async_master_publication || !hdr || hdr->hwndFrom != m_hwndTreeView)
+    if (!m_dispinfo_enabled || m_async_master_publication || m_version_native_edit || !hdr || hdr->hwndFrom != m_hwndTreeView)
         return FALSE;
     const std::shared_ptr<filter_cache> cache_ptr = m_rt_cache.get_bulk();
     if (!cache_ptr) return FALSE;
@@ -2480,6 +2512,7 @@ size_t CFindReleaseTree::get_autofill_release_id(mounted_param myparam, size_t s
 }
 
 size_t CFindReleaseTree::test_getselected(TVITEM& out) {
+    if (m_version_native_edit) return ~size_t{0};
     if (HTREEITEM selected = TreeView_GetSelection(m_hwndTreeView)) {
         TVITEM item = {};
         item.mask = TVIF_PARAM;
@@ -2494,6 +2527,7 @@ size_t CFindReleaseTree::test_getselected(TVITEM& out) {
 }
 
 size_t CFindReleaseTree::test_getatcursor(CPoint screen_pos, TVITEM& out, bool require_item_body) {
+    if (m_version_native_edit) return ~size_t{0};
     TVHITTESTINFO hit_info = {};
     hit_info.pt = screen_pos;
     if (!::ScreenToClient(m_hwndTreeView, &hit_info.pt))
@@ -2583,6 +2617,7 @@ LRESULT CFindReleaseTree::OnReleaseTreeDoubleClickRelease(int, LPNMHDR hdr, BOOL
 // context menu
 
 LRESULT CFindReleaseTree::OnContextMenu(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled) {
+    if (m_version_native_edit) return FALSE;
 	bHandled = FALSE; 
 
 	HWND hwndCtrl = (HWND)wParam;
