@@ -3508,6 +3508,9 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
     if (!m_dctree.runner_qa_autofill_identity())
         throw std::runtime_error("Native autofill accepted stale or malformed provider identity.");
     log_msg("DISCOGGER_NATIVE_AUTOFILL_IDENTITY_QA=PASS cases=12");
+    if (!m_dctree.runner_qa_tracker_identity())
+        throw std::runtime_error("Native tagged master/release tracker identity failed.");
+    log_msg("DISCOGGER_NATIVE_TRACKER_IDENTITY_QA=PASS");
     if (!m_dctree.runner_qa_coordinate_identity())
         throw std::runtime_error("Native tree coordinate aliased another row identity.");
     log_msg("DISCOGGER_NATIVE_TREE_COORDINATE_QA=PASS cases=10");

@@ -4637,3 +4637,19 @@ assert "'tests/master_scope_original_test.py'" in (root/'scripts/run-msvc-unit-t
 assert 'MASTER_VERSION_SCOPE=PASS' in (root/'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('MASTER_VERSION_SCOPE=PASS')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: frozen master version request scope and native evidence.")
+
+
+# R32: initial tag tracking must not adopt a contradictory master or stale position.
+tracker_scan = tree_source.split('void CFindReleaseTree::init_tracker_i(',1)[1].split('void CFindReleaseTree::init_titles(',1)[0]
+assert 'tracer.master_i = tracer.master_pos = tracer.release_pos = none;' in tracker_scan
+assert 'master_count != artist->master_releases.get_count()' in tracker_scan
+assert '(!explicit_master || static_cast<size_t>(provider_master) == tracer.master_id)' in tracker_scan
+assert 'if (explicit_master || !release || !coord.is_nmrelease()' in tracker_scan
+assert 'atoi(' not in tracker_scan and 'tracer.master_tag =' not in tracker_scan
+assert 'runner_qa_tracker_identity()' in tree_source
+assert 'Native tagged master/release tracker identity failed.' in (root/'find_release_dialog.cpp').read_text()
+assert 'TRACKER_IDENTITY=PASS' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('TRACKER_IDENTITY=PASS')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+assert 'python3 tests/tree_tracker_original_test.py' in host_wf
+assert "'tests/tree_tracker_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+print("PASS: strict initial tagged master/release tracker and native evidence.")

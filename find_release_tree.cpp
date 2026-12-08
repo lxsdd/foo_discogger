@@ -609,80 +609,83 @@ std::pair<rppair_t, rppair_t> CFindReleaseTree::update_releases(const pfc::strin
 	return res;
 }
 
-void CFindReleaseTree::init_tracker_i(Artist_ptr artist, pfc::string8 filter_master, pfc::string8 filter_release, bool expanded, bool fast) {
+void CFindReleaseTree::init_tracker_i(Artist_ptr artist, pfc::string8 filter_master, pfc::string8 filter_release, bool /*expanded*/, bool fast) {
+    if (!m_idtracer_p) return;
+    auto& tracer = *m_idtracer_p;
+    const bool requested = tracer.has_amr() || tracer.release_tag;
+    const size_t none = pfc_infinite;
+    tracer.master_i = tracer.master_pos = tracer.release_pos = none;
+    tracer.release_i = mounted_param();
+    if (!artist || !requested) return;
 
-	t_size ires = 0;
-	bool filtered = filter_master.get_length() > 0;
-	bool matches_master = true;
-	bool matches_release = true;
-	m_idtracer_p->master_i = pfc_infinite;
-	m_idtracer_p->release_i = pfc_infinite;
-	if (!artist) {
-		return;
-	}
-	int pos = -1;
-	if (m_idtracer_p->has_amr() || m_idtracer_p->release_tag) {
-		int master_ndx = 0; int release_ndx = 0; bool master_done = false; bool release_done = false;
-		for (size_t walk = 0; walk < artist->search_order_master.get_size(); walk++) {
-			if (master_done && release_done && fast) break;
-			bool bmaster = artist->search_order_master[walk];
-			if (bmaster) {
-				MasterRelease_ptr mr_p = artist->master_releases[master_ndx];
-				if (filtered)
-					matches_master = !stricmp_utf8(mr_p->title, filter_master);
+    const auto valid_id = [](size_t id) { return id > 0 && id <= static_cast<size_t>(INT_MAX); };
+    const auto matches_id = [&](const pfc::string8& raw, size_t expected) {
+        unsigned long parsed = 0;
+        return valid_id(expected) && discogger_search::parse_positive_discogs_id(raw.get_ptr(), parsed) &&
+            static_cast<size_t>(parsed) == expected;
+    };
+    const auto matches_title = [](const pfc::string8& title, const pfc::string8& filter) {
+        return !filter.get_length() || !stricmp_utf8(title, filter);
+    };
+    // Validate the search order before deriving any positional identity.
+    size_t master_count = 0, release_count = 0;
+    for (size_t walk = 0; walk < artist->search_order_master.get_count(); ++walk) {
+        if (artist->search_order_master[walk]) ++master_count;
+        else ++release_count;
+    }
+    if (master_count != artist->master_releases.get_count() ||
+        release_count != artist->releases.get_count()) return;
 
-				if (matches_master && atoi(artist->master_releases[master_ndx]->id) == m_idtracer_p->master_id) {
-					pos++;
-					m_idtracer_p->master_i = master_ndx;
-					m_idtracer_p->master_pos = pos;
-
-					master_done = true;
-				}
-				for (size_t j = 0; j < artist->master_releases[master_ndx]->sub_releases.size(); j++) {
-					Release_ptr r_p = artist->master_releases[master_ndx]->sub_releases[j];
-					if (filtered) {
-						matches_release = !stricmp_utf8(r_p->title, filter_release);
-					}
-
-					if (matches_release && atoi(artist->master_releases[master_ndx]->sub_releases[j]->id) == m_idtracer_p->release_id) {
-						bool bmaster_fault = m_idtracer_p->master_i != master_ndx;
-						if (bmaster_fault) {
-								pfc::string8 logmsg = "Error: Master/Release mismatch";
-								log_msg(logmsg);
-						}
-						m_idtracer_p->release_i = mounted_param(master_ndx, j, true, true);
-						m_idtracer_p->release_pos = pos + j;
-						if (!m_idtracer_p->master_tag || bmaster_fault) {
-							m_idtracer_p->master_i = master_ndx;
-							m_idtracer_p->master_pos = pos;
-							m_idtracer_p->master_tag = true;
-						}
-						release_done = true;
-						break;
-					}
-				}
-			}
-			else {
-				Release_ptr r_p = artist->releases[release_ndx];
-				if (filtered)
-					matches_release = !stricmp_utf8(r_p->title, filter_release);
-
-				if (matches_release && atoi(artist->releases[release_ndx]->id) == m_idtracer_p->release_id) {
-					pos++;
-					m_idtracer_p->release_i = mounted_param(pfc_infinite, release_ndx, false, true);
-					m_idtracer_p->release_pos = pos;
-					m_idtracer_p->master_i = pfc_infinite;
-					m_idtracer_p->master_pos = -1;
-
-					release_done = true; master_done = true;
-				}
-			}
-			if (bmaster)
-				master_ndx++;
-			else
-				release_ndx++;
-		}
-	}
+    const bool explicit_master = tracer.has_master();
+    if (explicit_master && !valid_id(tracer.master_id)) return;
+    size_t master_ndx = 0, release_ndx = 0, pos = 0;
+    for (size_t walk = 0; walk < artist->search_order_master.get_count(); ++walk) {
+        if (artist->search_order_master[walk]) {
+            const size_t mi = master_ndx++;
+            const auto& master = artist->master_releases[mi];
+            const size_t parent_pos = pos++;
+            if (!master) continue;
+            const mounted_param parent(mi, none, true, false);
+            unsigned long provider_master = 0;
+            const bool master_ok = parent.is_master() &&
+                discogger_search::parse_positive_discogs_id(master->id.get_ptr(), provider_master) &&
+                (!explicit_master || static_cast<size_t>(provider_master) == tracer.master_id) &&
+                matches_title(master->title, filter_master);
+            if (master_ok && explicit_master && tracer.master_i == none) {
+                tracer.master_i = mi;
+                tracer.master_pos = parent_pos;
+            }
+            for (size_t j = 0; j < master->sub_releases.get_count(); ++j) {
+                const size_t child_pos = pos++;
+                const auto& child = master->sub_releases[j];
+                const mounted_param coord(mi, j, true, true);
+                if (!master_ok || !child || !coord.is_release() ||
+                    tracer.release_i.valid_coordinates() ||
+                    !matches_id(child->id, tracer.release_id) ||
+                    !matches_title(child->title, filter_release)) continue;
+                // A tagged master must never be replaced by a different parent.
+                // With only a release tag, infer coordinates but not tag provenance.
+                tracer.master_i = mi;
+                tracer.master_pos = parent_pos;
+                tracer.release_i = coord;
+                tracer.release_pos = child_pos;
+                if (fast) return;
+            }
+        } else {
+            const size_t ri = release_ndx++;
+            const size_t release_pos = pos++;
+            const auto& release = artist->releases[ri];
+            const mounted_param coord(none, ri, false, true);
+            // A standalone row cannot corroborate an explicit master/release pair.
+            if (explicit_master || !release || !coord.is_nmrelease() ||
+                tracer.release_i.valid_coordinates() ||
+                !matches_id(release->id, tracer.release_id) ||
+                !matches_title(release->title, filter_release)) continue;
+            tracer.release_i = coord;
+            tracer.release_pos = release_pos;
+            if (fast) return;
+        }
+    }
 }
 
 void CFindReleaseTree::init_titles(Artist_ptr artist, pfc::string8 & filter_hint) {
@@ -2125,6 +2128,59 @@ bool CFindReleaseTree::runner_qa_coordinate_identity() {
     if (!restored.is_release() || restored.master_ndx != 32767 || restored.release_ndx != 65535) return false;
     if (!invalid(mounted_param(static_cast<LPARAM>(0x270f270f)))) return false;
     return true;
+}
+
+bool CFindReleaseTree::runner_qa_tracker_identity() {
+    PFC_ASSERT(core_api::is_main_thread());
+    id_tracer tracer;
+    CFindReleaseTree probe(m_dlg,&tracer);
+    auto artist=std::make_shared<Artist>("410601");
+    auto a=std::make_shared<MasterRelease>("410602");
+    auto b=std::make_shared<MasterRelease>("410603");
+    auto ar=std::make_shared<Release>("410604");
+    auto br=std::make_shared<Release>("410605");
+    auto standalone=std::make_shared<Release>("410606");
+    a->title="A"; b->title="B"; ar->title="Edition A"; br->title="Edition B";
+    a->sub_releases.append_single(ar);
+    b->sub_releases.append_single(br);
+    artist->master_releases.append_single(a);
+    artist->master_releases.append_single(b);
+    artist->releases.append_single(standalone);
+    artist->search_order_master.append_single(false);
+    artist->search_order_master.append_single(true);
+    artist->search_order_master.append_single(true);
+    tracer.release_tag=true;
+    tracer.master_tag=true;
+    tracer.master_id=410603;
+    tracer.release_id=410605;
+    const auto scan=[&](const char* master="",const char* release=""){
+        probe.init_tracker_i(artist,master,release,false,true);
+    };
+    const auto none=static_cast<size_t>(pfc_infinite);
+    const auto denied=[&]{return !tracer.release_i.valid_coordinates()&&tracer.release_pos==none;};
+    scan();
+    if (tracer.master_i!=1 || tracer.master_pos!=3 || !tracer.release_i.is_release() ||
+        tracer.release_i.master_ndx!=1 || tracer.release_pos!=4) return false;
+    tracer.release_id=410604; scan();
+    if (tracer.master_i!=1 || !denied()) return false;
+    tracer.release_id=410606; scan();
+    if (tracer.master_i!=1 || !denied()) return false;
+    tracer.release_id=410605; scan("B","");
+    if (!tracer.release_i.is_release()) return false;
+    scan("","wrong");
+    if (tracer.master_i!=1 || !denied()) return false;
+    tracer.master_id=none; tracer.master_tag=false; scan();
+    if (tracer.master_i!=1 || !tracer.release_i.is_release() || tracer.master_tag) return false;
+    tracer.release_id=410606; scan();
+    if (tracer.master_i!=none || !tracer.release_i.is_nmrelease()) return false;
+    tracer.release_id=410605; br->id="410605junk"; scan();
+    if (tracer.master_i!=none || !denied()) return false;
+    br->id="000410605"; scan();
+    if (!tracer.release_i.is_release()) return false;
+    artist->search_order_master.append_single(true); scan();
+    if (tracer.master_i!=none || !denied()) return false;
+    probe.init_tracker_i(nullptr,"","",false,true);
+    return tracer.master_i==none && tracer.master_pos==none && denied();
 }
 
 bool CFindReleaseTree::runner_qa_autofill_identity() {

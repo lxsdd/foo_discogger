@@ -661,6 +661,7 @@ void run_populated_search_gui_qa() {
     out << "HTTP_STREAM=PASS checks=" << stream_checks << "\\n";
     out << "MATCHING_TOPOLOGY=PASS cases=4\\n";
     out << "AUTOFILL_IDENTITY=PASS cases=12\\n";
+    out << "TRACKER_IDENTITY=PASS\n";
     out << "TREE_COORDINATE=PASS cases=10\\n";
     out << "PERSISTENT_STORE=PASS checks=" << store_checks << " writes=1000\\n";
     out << "TREE_FORMATTER_IDENTITY=PASS\\n";
