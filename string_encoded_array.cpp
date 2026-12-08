@@ -536,7 +536,7 @@ void string_encoded_array::force_array(size_t depth) {
 		m_depth = depth;
 		dirty = true;
 	}
-	else if (m_depth == ~0) {
+	else if (m_depth == ~size_t(0)) {
 		m_depth = depth;
 		dirty = true;
 	}
