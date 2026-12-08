@@ -526,6 +526,42 @@ std::size_t run_encoded_array_qa() {
         } catch(const string_encoding_exception&) { denied=true; }
         check(denied && value.get_cvalue().equals("x"));
     }
+    {
+        const auto split_encoded=[](std::initializer_list<const char*> items) {
+            std::string out(1,static_cast<char>(LIST_START));
+            bool first=true;
+            for(const auto item:items) {
+                if(!first) out+=static_cast<char>(LIST_SEP);
+                first=false;out+=item;
+            }
+            return out+static_cast<char>(LIST_END);
+        };
+        const auto split_case=[&](const char* input,const char* delimiter,std::initializer_list<const char*> expected_items) {
+            value.set_value(input);value.split(pfc::string8(delimiter));
+            check(value.get_depth()==1 && value.get_width()==expected_items.size() &&
+                value.get_cvalue().equals(split_encoded(expected_items).c_str()));
+        };
+        split_case("Single",";",{"Single"});
+        split_case("a;b",";",{"a","b"});
+        split_case("",";",{});
+        split_case(";a;;b;",";",{"","a","","b"});
+        split_case(";",";",{""});
+        split_case("a::b::","::",{"a","b"});
+        split_case("a\xC2\xB7" "b","\xC2\xB7",{"a","b"});
+        value.set_value("single");bool split_denied=false;
+        try { value.split(pfc::string8("")); } catch(const string_encoding_exception&) { split_denied=true; }
+        check(split_denied && value.get_depth()==0 && value.get_cvalue().equals("single"));
+        value.set_value("");split_denied=false;
+        try { value.split(pfc::string8("")); } catch(const string_encoding_exception&) { split_denied=true; }
+        check(split_denied && value.get_depth()==0 && value.get_cvalue().is_empty());
+        value.set_value(split_encoded({"a","b"}).c_str());split_denied=false;
+        try { value.split(pfc::string8(";")); } catch(const string_encoding_exception&) { split_denied=true; }
+        check(split_denied && value.get_width()==2 && value.get_cvalue().equals(split_encoded({"a","b"}).c_str()));
+        value.set_value(static_cast<char>(LIST_START));split_denied=false;
+        try { value.split(pfc::string8(";")); } catch(const string_encoding_exception&) { split_denied=true; }
+        check(split_denied && value.get_depth()==0 && value.get_cvalue().equals("\x01"));
+    }
+
     return checks;
 }
 
@@ -737,7 +773,7 @@ void run_populated_search_gui_qa() {
         formatter_arithmetic_checks = run_formatter_arithmetic_qa();
         if (formatter_arithmetic_checks != 21) throw std::runtime_error("Missing original titleformat arithmetic checks");
         encoded_array_checks = run_encoded_array_qa();
-        if (encoded_array_checks != 31) throw std::runtime_error("Missing original encoded array checks");
+        if (encoded_array_checks != 42) throw std::runtime_error("Missing original encoded array checks");
         join_delimiter_checks = run_join_delimiter_qa();
         if (join_delimiter_checks != 15) throw std::runtime_error("Missing original join delimiter checks");
         branch_state_checks = run_branch_state_qa();

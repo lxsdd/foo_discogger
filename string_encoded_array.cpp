@@ -3,6 +3,7 @@
 #include "utils.h"
 #include <limits>
 #include <algorithm>
+#include <string_view>
 
 inline void PRINTDOUBLE(pfc::string8 &v, double d) {
     if (!std::isfinite(d)) {
@@ -233,18 +234,32 @@ bool string_encoded_array::expand_depth(size_t depth) {
 }
 
 void string_encoded_array::split(const pfc::string8 &delim) {
-	pfc::array_t<pfc::string8> tokens;
-	tokenize(value, delim, tokens, false);
-	for (size_t i = 0; i < tokens.get_size(); i++) {
-		if (i == 0) {
-			set_value(tokens[i]);
-		}
-		else {
-			append_item(tokens[i]);
-		}
-	}
-	dirty = true;
-	m_depth = 1;
+    if (has_array() || !delim.get_length()) {
+        string_encoding_exception ex;
+        ex << "Split requires a scalar and a nonempty delimiter.";
+        throw ex;
+    }
+    const std::string_view input(value.get_ptr(), value.get_length());
+    const std::string_view separator(delim.get_ptr(), delim.get_length());
+    if (input.find_first_of("\x01\x02\x03") != std::string_view::npos) {
+        string_encoding_exception ex;
+        ex << "Split input contains encoded array delimiters.";
+        throw ex;
+    }
+    pfc::array_t<pfc::string8> tokens;
+    size_t start = 0;
+    while (start < input.size()) {
+        const size_t end = input.find(separator, start);
+        if (end == std::string_view::npos) {
+            tokens.append_single(pfc::string8(input.data() + start, input.size() - start));
+            break;
+        }
+        tokens.append_single(pfc::string8(input.data() + start, end - start));
+        start = end + separator.size();
+    }
+    // Match historical leading/interior blank handling and omit a trailing blank.
+    // Publish the whole array even when there is exactly one token or none.
+    set_value(tokens);
 }
 
 void string_encoded_array::increase_width(size_t length) {
