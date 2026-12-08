@@ -306,7 +306,11 @@ std::size_t run_formatter_bounds_qa() {
     value.reset(); found=false;
     check(hook.process_field(&out,"CUSTOM",6,found) && found && value.equals("value"));
     value.reset(); found=false;
-    check(hook.process_field(&out,"<<CUSTOM>>",10,found) && found && value.get_length()!=0);
+    check(hook.process_field(&out,"<<CUSTOM>>",10,found) && found && value.equals("\x01\x01value\x03\x03"));
+    const std::string deep_field=std::string(64,'<')+"CUSTOM"+std::string(64,'>');
+    const std::string deep_expected=std::string(64,static_cast<char>(LIST_START))+"value"+std::string(64,static_cast<char>(LIST_END));
+    value.reset(); found=false;
+    check(hook.process_field(&out,deep_field.data(),deep_field.size(),found) && found && value.equals(deep_expected.c_str()));
     const auto reject=[&](const char* name,size_t length) {
         value.reset(); found=true;
         check(!hook.process_field(&out,name,length,found) && !found && !value.get_length());
@@ -314,6 +318,8 @@ std::size_t run_formatter_bounds_qa() {
     for (const std::string name:{"","<","<>","<<>>","<RELEASE_ID","RELEASE_ID>","RELEASE_","RELEASE","R"})
         reject(name.data(),name.size());
     reject(nullptr,0);
+    const std::string excessive_field=std::string(65,'<')+"RELEASE_ID"+std::string(65,'>');
+    reject(excessive_field.data(),excessive_field.size());
     const std::string embedded("CUSTOM\0TAIL",11);
     reject(embedded.data(),embedded.size());
     release.reset();
@@ -562,6 +568,32 @@ std::size_t run_encoded_array_qa() {
         check(split_denied && value.get_depth()==0 && value.get_cvalue().equals("\x01"));
     }
 
+    {
+        const auto wrap_depth=[](const char* text,size_t levels) {
+            return std::string(levels,static_cast<char>(LIST_START))+text+std::string(levels,static_cast<char>(LIST_END));
+        };
+        value.set_value("Title");
+        check(value.expand_depth(1) && value.get_depth()==1 && value.get_width()==1 && value.get_cvalue().equals(wrap_depth("Title",1).c_str()));
+        check(!value.expand_depth(1));
+        check(value.expand_depth(2) && value.get_depth()==2 && value.get_cvalue().equals(wrap_depth("Title",2).c_str()));
+        value.set_value("");
+        check(value.expand_depth(2) && value.get_cvalue().equals(wrap_depth("",2).c_str()));
+        value.set_value(pair("a","b").c_str());
+        check(value.expand_depth(2) && value.get_cvalue().equals(pair(wrap_depth("a",1),wrap_depth("b",1)).c_str()));
+        value.set_value(pair("left",wrap_depth("right",1)).c_str());
+        check(value.expand_depth(2) && value.get_cvalue().equals(pair(wrap_depth("left",1),wrap_depth("right",1)).c_str()));
+        value.set_value("kept");bool depth_denied=false;
+        try { value.expand_depth(65); } catch(const string_encoding_exception&) { depth_denied=true; }
+        check(depth_denied && value.get_depth()==0 && value.get_cvalue().equals("kept"));
+        check(value.expand_depth(64) && value.get_depth()==64 && value.get_cvalue().equals(wrap_depth("kept",64).c_str()));
+        const pfc::string8 deep_before=value.get_cvalue();depth_denied=false;
+        try { value.expand_depth(1); } catch(const string_encoding_exception&) { depth_denied=true; }
+        check(depth_denied && value.get_depth()==64 && value.get_cvalue().equals(deep_before.c_str()));
+        check(!value.expand_depth(0) && value.get_cvalue().equals(deep_before.c_str()));
+        pfc::array_t<pfc::string8> no_children;value.set_value(no_children);
+        check(value.expand_depth(2) && value.get_cvalue().equals(wrap_depth("",2).c_str()));
+    }
+
     return checks;
 }
 
@@ -769,11 +801,11 @@ void run_populated_search_gui_qa() {
         store_checks = run_persistent_store_qa();
         if (store_checks != 11) throw std::runtime_error("Missing original persistent store checks");
         formatter_bounds_checks = run_formatter_bounds_qa();
-        if (formatter_bounds_checks != 21) throw std::runtime_error("Missing original titleformat boundary checks");
+        if (formatter_bounds_checks != 23) throw std::runtime_error("Missing original titleformat boundary checks");
         formatter_arithmetic_checks = run_formatter_arithmetic_qa();
         if (formatter_arithmetic_checks != 21) throw std::runtime_error("Missing original titleformat arithmetic checks");
         encoded_array_checks = run_encoded_array_qa();
-        if (encoded_array_checks != 42) throw std::runtime_error("Missing original encoded array checks");
+        if (encoded_array_checks != 53) throw std::runtime_error("Missing original encoded array checks");
         join_delimiter_checks = run_join_delimiter_qa();
         if (join_delimiter_checks != 15) throw std::runtime_error("Missing original join delimiter checks");
         branch_state_checks = run_branch_state_qa();

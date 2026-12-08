@@ -4487,7 +4487,7 @@ for test in ('formatter_field_original_test.py','formatter_function_original_tes
     assert 'python3 tests/'+test in (root/'.github/workflows/validation.yml').read_text()
     assert "'tests/"+test+"'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 assert 'formatter_bounds_checks = run_formatter_bounds_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
-assert "$evidence.Contains('FORMATTER_BOUNDS=PASS checks=21')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+assert "$evidence.Contains('FORMATTER_BOUNDS=PASS checks=23')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: original titleformat bounded field and argument dispatch wiring.")
 
 # R17: original arithmetic must reject invalid domains before publication.
@@ -4519,7 +4519,7 @@ assert 'dirty = false;' in encoded_setters
 assert 'python3 tests/encoded_array_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
 assert "'tests/encoded_array_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 assert 'encoded_array_checks = run_encoded_array_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
-assert "$evidence.Contains('ENCODED_ARRAY=PASS checks=42')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+assert "$evidence.Contains('ENCODED_ARRAY=PASS checks=53')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: original encoded array replacement and native evidence wired.")
 
 # R20: original delimiter regression and native evidence are additive.

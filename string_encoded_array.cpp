@@ -210,27 +210,43 @@ bool string_encoded_array::limit_depth(size_t depth) {
 }
 
 bool string_encoded_array::expand_depth(size_t depth) {
-	if (depth != 0) {
-		bool changed = false;
-		if (get_width() == 0) {
-			string_encoded_array x("");
-			sub_array.append_single(x);
-			changed = true;
-			m_depth = 1;
-		}
-		if (m_depth) {
-			for (size_t i = 0; i < sub_array.get_size(); i++) {
-				bool _changed = sub_array[i].expand_depth(depth - 1);
-				changed |= _changed;
-			}
-			if (changed) {
-				dirty = true;
-			}
-		}
-		m_depth = depth;
-		return changed;
-	}
-	return false;
+    if (!depth) return false;
+    if (depth > encoded_array_depth_limit || (has_array() && m_depth > depth)) {
+        string_encoding_exception ex;
+        ex << "Invalid field expansion depth.";
+        throw ex;
+    }
+    // Field expansion preserves scalar contents and pads absent branches.
+    // Work on a private copy so a failed allocation/validation cannot leave
+    // a partly expanded field or incorrect depth in the caller's value.
+    string_encoded_array staged(*this);
+    const auto expand = [&](const auto& self, string_encoded_array& node, size_t target) -> bool {
+        if (!target) {
+            if (node.has_array()) {
+                string_encoding_exception ex;
+                ex << "Field expansion cannot reduce array depth.";
+                throw ex;
+            }
+            return false;
+        }
+        bool changed = node.m_depth != target;
+        if (!node.has_array() || !node.get_width()) {
+            const pfc::string8 seed = node.has_array() ? pfc::string8("") : node.value;
+            node.sub_array.force_reset();
+            node.sub_array.append_single(string_encoded_array(seed));
+            changed = true;
+        }
+        for (size_t i = 0; i < node.get_width(); ++i) {
+            changed |= self(self, node.sub_array[i], target - 1);
+            changed |= node.sub_array[i].dirty && !node.dirty;
+        }
+        node.m_depth = target;
+        node.dirty |= changed;
+        return changed;
+    };
+    if (!expand(expand, staged, depth)) return false;
+    *this = staged;
+    return true;
 }
 
 void string_encoded_array::split(const pfc::string8 &delim) {
