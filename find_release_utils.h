@@ -4,6 +4,7 @@
 #include <map>
 
 #include "foo_discogs.h"
+#include "discogger_release_id.h"
 
 #ifndef MOUNTEDPARAM_H
 #define MOUNTEDPARAM_H
@@ -276,54 +277,54 @@ public:
 	}
 
 	bool init_tracker_tags(metadb_handle_list items) {
-
-		pfc::string8 walk_artist_id, master_id, release_id;
-
-		size_t last_artist_id = ~0;
-		size_t tmp_artist_id = ~0;
-
-		file_info_impl finfo;
-
-		for (auto i = 0; i < items.get_count(); i++) {
-
-			size_t walk_sz_artist_id = ~0;
-
-			items[i]->format_title(nullptr, walk_artist_id, g_discogs->dc_artist_id_script, nullptr);
-
-			std::vector<pfc::string8> vtrack_artists;
-			walk_artist_id.replace_char(',', ';');
-			split(walk_artist_id, ";", 0, vtrack_artists);
-			if (vtrack_artists.size() > 1) {
-				for (auto w : vtrack_artists) {
-					//multiple artists per track
-					register_artist(trim(w), tmp_artist_id, vmulti_artist_ids);
-				}
-			} else if (walk_artist_id.get_length() && is_number(walk_artist_id.c_str())) {
-
-				register_artist(walk_artist_id, tmp_artist_id, vmulti_artist_ids);
-			}
-		}
-
-		metadb_handle_ptr item = items[0];
-		item->get_info(finfo);
-		if (tmp_artist_id != ~0) {
-			artist_id = tmp_artist_id;
-			artist_tag = true;
-		}
-		if (g_discogs->file_info_get_tag(item, finfo, TAG_MASTER_RELEASE_ID, master_id)) {
-			if (is_number(master_id.c_str())) {
-				this->master_id = is_number(master_id.c_str()) ? atoi(master_id) : ~0;
-				master_tag = true;
-			}
-		}
-		if (g_discogs->file_info_get_tag(item, finfo, TAG_RELEASE_ID, release_id)) {
-			if (is_number(release_id.c_str())) {
-				this->release_id = is_number(release_id.c_str()) ? atoi(release_id) : ~0;
-				release_tag = true;
-			}
-		}
-		return has_amr();
-	}
+        // Clear all selection-derived state, not the caller's enabled/override state.
+        artist_id = master_id = release_id = pfc_infinite;
+        artist_i = master_i = artist_pos = master_pos = release_pos = pfc_infinite;
+        release_i = mounted_param();
+        artist_tag = master_tag = release_tag = false;
+        vmulti_artist_ids.clear();
+        size_t tmp_artist_id = pfc_infinite;
+        discogger_search::local_release_summary masters, releases;
+        for (size_t i = 0; i < items.get_count(); ++i) {
+            const auto& item = items[i];
+            file_info_impl info;
+            if (!item || !item->get_info(info)) {
+                masters.observe_unavailable();
+                releases.observe_unavailable();
+                continue;
+            }
+            const auto observe = [&](discogger_search::local_release_summary& summary, const char* field) {
+                const size_t count = info.meta_get_count_by_name(field);
+                summary.observe(count, count ? info.meta_get(field, 0) : nullptr);
+            };
+            observe(masters, TAG_MASTER_RELEASE_ID);
+            observe(releases, TAG_RELEASE_ID);
+            pfc::string8 walk_artist_id;
+            item->format_title(nullptr, walk_artist_id, g_discogs->dc_artist_id_script, nullptr);
+            std::vector<pfc::string8> artists;
+            walk_artist_id.replace_char(',', ';');
+            split(walk_artist_id, ";", 0, artists);
+            if (artists.size() > 1) {
+                for (auto value : artists) register_artist(trim(value), tmp_artist_id, vmulti_artist_ids);
+            } else {
+                register_artist(walk_artist_id, tmp_artist_id, vmulti_artist_ids);
+            }
+        }
+        if (tmp_artist_id != pfc_infinite) {
+            artist_id = tmp_artist_id;
+            artist_tag = true;
+        }
+        unsigned long parsed = 0;
+        if (masters.unanimous_id(parsed)) {
+            master_id = static_cast<size_t>(parsed);
+            master_tag = true;
+        }
+        if (releases.unanimous_id(parsed)) {
+            release_id = static_cast<size_t>(parsed);
+            release_tag = true;
+        }
+        return has_amr();
+    }
 };
 
 #endif //IDTRACER_H

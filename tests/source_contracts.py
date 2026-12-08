@@ -4667,3 +4667,14 @@ assert 'Native matching reorder accepted an invalid permutation or lost row iden
 assert 'tests/row_reorder_test.cpp' in host_wf
 assert "'row_reorder_test.cpp'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 print("PASS: native matching row permutation validation and native review evidence.")
+
+
+# R35: initial tracker requires a unanimous identity across all selected files.
+tracker_selection=(root/'find_release_utils.h').read_text(encoding='utf-8-sig').split('bool init_tracker_tags(',1)[1].split('\n};',1)[0]
+assert 'items[0]' not in tracker_selection
+assert 'masters.unanimous_id(parsed)' in tracker_selection and 'releases.unanimous_id(parsed)' in tracker_selection
+assert 'info.meta_get_count_by_name(field)' in tracker_selection and 'releases.observe_unavailable();' in tracker_selection
+assert 'runner_qa_tracker_selection_consensus(m_items);' in (root/'find_release_dialog.cpp').read_text(encoding='utf-8-sig')
+assert 'python3 tests/tracker_selection_original_test.py' in host_wf
+assert "'tests/tracker_selection_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+print("PASS: initial tracker selection consensus and native metadata QA wiring.")

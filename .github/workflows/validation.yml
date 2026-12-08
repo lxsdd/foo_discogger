@@ -79,6 +79,8 @@ jobs:
         run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie tests/row_reorder_test.cpp -o /tmp/discogger-row-reorder && /tmp/discogger-row-reorder
       - name: Original tagged master and release tracker identity
         run: python3 tests/tree_tracker_original_test.py
+      - name: Original initial tracker selection consensus
+        run: python3 tests/tracker_selection_original_test.py
       - name: Original packed tree coordinate roundtrip and alias rejection
         run: python3 tests/tree_coordinate_original_test.py
       - name: Original persistent store ownership, allocation failure and overwrite resources
