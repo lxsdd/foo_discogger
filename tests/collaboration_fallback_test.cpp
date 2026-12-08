@@ -625,7 +625,9 @@ int main() {
     assert(!explicit_track_version_conflict("Different Song (Radio Edit)", "Song (Extended Mix)"));
     assert(!explicit_track_version_conflict("Song (Live)", "Song (Extended Mix)"));
     assert(!explicit_track_version_conflict("Song Remix", "Song Remaster"));
-    assert(!explicit_track_version_conflict("EP (Radio Edit)", "EP (Extended Mix)"));
+    // Exact short base spelling is now sufficient for negative track evidence.
+    assert(explicit_track_version_conflict("EP (Radio Edit)", "EP (Extended Mix)"));
+    assert(!explicit_track_version_conflict("E.P (Radio Edit)", "E P (Extended Mix)"));
     // Nested remixer disambiguations and bracketed artist delimiters.
     assert(without_terminal_mix_suffix("Song (John (UK) Remix)") == "Song");
     assert(without_terminal_mix_suffix("Song [John (UK) Remix] [Remastered]") == "Song");

@@ -27,6 +27,7 @@ $Sources = @(
     'crc32_test.cpp',
     'mapping_snapshot_test.cpp',
     'collaboration_fallback_test.cpp',
+    'short_mix_test.cpp',
     'search_visibility_test.cpp',
     'artist_search_pages_test.cpp',
     'artist_projection_test.cpp',

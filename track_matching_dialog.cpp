@@ -1008,6 +1008,23 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         check(180, 120, 120, 180, 0, 0, MATCH_SUCCESS, true, true, true,
               "Sunset", "Sunset", nullptr, nullptr, nullptr, nullptr, false,
               review_reason::none, "Sunrise", "Sunrise");
+        // Short explicit titles use exact base identity, not the discovery minimum.
+        check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, true,
+              "Go (Radio Edit)", "Go (Extended Mix)", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::version);
+        check(180, 120, 120, 180, 0, 0, MATCH_FAIL, true, true, true,
+              "X (Radio Edit)", "x [Extended Mix]", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::version);
+        check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, false,
+              "Go (Radio Edit)", "Go (Extended Mix)", nullptr, nullptr, "1", "2", true,
+              review_reason::version);
+        check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, false,
+              "Go (Radio Edit)", "Go (Extended Mix)", nullptr, nullptr, nullptr, nullptr, false,
+              review_reason::version);
+        check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
+              "Go (Extended Mix)", "go [extended mix]");
+        check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
+              "A! (Radio Edit)", "A (Extended Mix)");
         // Same duration (including reversed mappings), but different explicit mix.
         check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, true,
               "Song (Radio Edit)", "Song (Extended Mix)");

@@ -4678,3 +4678,14 @@ assert 'runner_qa_tracker_selection_consensus(m_items);' in (root/'find_release_
 assert 'python3 tests/tracker_selection_original_test.py' in host_wf
 assert "'tests/tracker_selection_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 print("PASS: initial tracker selection consensus and native metadata QA wiring.")
+
+
+# R36: short track titles need exact base spelling for negative version evidence.
+short_mix_frag=plan.split('inline bool explicit_track_version_conflict(',1)[1].split('inline bool release_title_fields_match(',1)[0]
+assert 'folded.size() >= 3 || ascii_lower(file_base) == ascii_lower(release_base)' in short_mix_frag
+assert 'if (needle.size() < 3) return false;' in plan.split('inline bool release_title_fields_match(',1)[1]
+assert '"Go (Radio Edit)", "Go (Extended Mix)"' in domain_qa
+assert '"X (Radio Edit)", "x [Extended Mix]"' in domain_qa
+assert 'tests/short_mix_test.cpp' in host_wf
+assert "'short_mix_test.cpp'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+print("PASS: strict short-track version conflict and unchanged discovery threshold.")
