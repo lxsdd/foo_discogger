@@ -97,4 +97,53 @@ int main() {
     assert(!stage_ranked_artist_search_hit(hits, seen, "New", "New",
         "900000", "New", "New"));
     assert(hits.size() == max_artist_search_hits);
+    // One prepared query for the entire worst-case five-page scan. The
+    // independent expected rank and row order do not use the ranking helper.
+    const auto prepared = prepare_artist_search_query("  Café  ", "Café");
+    assert(prepared.exact == "café" && prepared.base == "café" && prepared.folded == "cafe");
+    std::vector<artist_search_hit> scan;
+    std::unordered_set<std::string> scan_seen;
+    const char* const scan_titles[] = {"Café", "Café (2)", "Cafe", "The Cafe Experience", "Cafeteria"};
+    const char* const scan_stripped[] = {"Café", "Café", "Cafe", "The Cafe Experience", "Cafeteria"};
+    for (std::size_t i = 0; i < max_artist_search_hits; ++i) {
+        const auto rank = i % artist_search_rank_count;
+        assert(stage_ranked_artist_search_hit(scan, scan_seen, prepared,
+            std::to_string(i + 1), scan_titles[rank], scan_stripped[rank]) == (rank == 0));
+        assert(scan.back().rank == rank);
+    }
+    assert(scan.size() == max_artist_search_hits && scan_seen.size() == scan.size());
+    const std::size_t per_rank = max_artist_search_hits / artist_search_rank_count;
+    std::size_t visited = 0;
+    const auto check_order = [&](const artist_search_hit& hit) {
+        const std::size_t rank = visited / per_rank;
+        const std::size_t original = (visited % per_rank) * artist_search_rank_count + rank;
+        assert(&hit == &scan[original]); // original row, not a bucket copy
+        assert(hit.rank == rank && hit.id == std::to_string(original + 1));
+        ++visited;
+    };
+    assert(visit_ranked_artist_search_hits(scan, scan.size(), check_order));
+    assert(visited == scan.size());
+    visited = 0;
+    assert(visit_ranked_artist_search_hits(scan, 137, check_order));
+    assert(visited == 137); // exact rows followed by the first 37 aliases
+    visited = 0;
+    assert(visit_ranked_artist_search_hits(scan, 0, check_order));
+    assert(visited == 0);
+    // Invalid trailing rank must fail before even a capped first callback.
+    scan.back().rank = artist_search_rank_count;
+    assert(!visit_ranked_artist_search_hits(scan, 1, check_order));
+    assert(visited == 0);
+    scan.back().rank = artist_search_rank_count - 1;
+    assert(visit_ranked_artist_search_hits(scan, 1, check_order));
+    assert(visited == 1);
+    // An abort/exception during visitation propagates; nothing is published.
+    bool visit_failed = false;
+    try {
+        visit_ranked_artist_search_hits(scan, scan.size(), [](const artist_search_hit&) {
+            throw 42;
+        });
+    } catch (int error) { visit_failed = error == 42; }
+    assert(visit_failed);
+    assert(scan.size() == max_artist_search_hits && scan.front().id == "1");
+
 }

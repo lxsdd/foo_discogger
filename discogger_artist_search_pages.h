@@ -41,18 +41,29 @@ inline bool stage_artist_search_hit(std::vector<artist_search_hit>& hits,
 // Only byte-exact (ASCII case-insensitive) names enter the native exact
 // bucket. Stripped Discogs aliases, folded Latin accents and whole-word
 // partials remain review-only: Artist (2) is not Artist (3).
+struct artist_search_query {
+    std::string exact;
+    std::string base;
+    std::string folded;
+};
+
+// Prepare once for the complete bounded provider scan, including later pages.
+inline artist_search_query prepare_artist_search_query(
+    std::string_view query, std::string_view stripped_query) {
+    return {ascii_lower(trim_copy(query)), ascii_lower(trim_copy(stripped_query)),
+            fold_title_words(query)};
+}
+
 inline std::size_t rank_artist_search_hit(
-    std::string_view query, std::string_view stripped_query,
+    const artist_search_query& prepared,
     std::string_view title, std::string_view stripped_title) {
-    const auto exact_query = ascii_lower(trim_copy(query));
     const auto exact_title = ascii_lower(trim_copy(title));
-    if (!exact_query.empty() && exact_title == exact_query) return 0;
+    if (!prepared.exact.empty() && exact_title == prepared.exact) return 0;
 
-    const auto base_query = ascii_lower(trim_copy(stripped_query));
     const auto base_title = ascii_lower(trim_copy(stripped_title));
-    if (!base_query.empty() && base_title == base_query) return 1;
+    if (!prepared.base.empty() && base_title == prepared.base) return 1;
 
-    const auto folded_query = fold_title_words(query);
+    const auto& folded_query = prepared.folded;
     const auto folded_title = fold_title_words(title);
     if (folded_query.size() < 3) return 4;
     if (folded_title == folded_query) return 2;
@@ -70,18 +81,25 @@ inline std::size_t rank_artist_search_hit(
     return 4;
 }
 
+inline std::size_t rank_artist_search_hit(
+    std::string_view query, std::string_view stripped_query,
+    std::string_view title, std::string_view stripped_title) {
+    return rank_artist_search_hit(prepare_artist_search_query(query, stripped_query),
+                                  title, stripped_title);
+}
+
 // Duplicate provider IDs can carry better titles on later pages. Keep the
 // first position, improve only the staged rank/title, never cached Artists.
 inline bool stage_ranked_artist_search_hit(
     std::vector<artist_search_hit>& hits,
     std::unordered_set<std::string>& seen,
-    std::string_view query, std::string_view stripped_query,
+    const artist_search_query& prepared,
     std::string_view id, std::string_view title,
     std::string_view stripped_title) {
     const std::string canonical_id = canonical_release_id(id);
     if (canonical_id.empty() || trim_copy(title).empty()) return false;
     const std::size_t rank = rank_artist_search_hit(
-        query, stripped_query, title, stripped_title);
+        prepared, title, stripped_title);
     if (seen.find(canonical_id) != seen.end()) {
         for (auto& existing : hits) {
             if (existing.id != canonical_id) continue;
@@ -96,6 +114,37 @@ inline bool stage_ranked_artist_search_hit(
     if (!stage_artist_search_hit(hits, seen, id, title)) return false;
     hits.back().rank = rank;
     return rank == 0;
+}
+
+inline bool stage_ranked_artist_search_hit(
+    std::vector<artist_search_hit>& hits,
+    std::unordered_set<std::string>& seen,
+    std::string_view query, std::string_view stripped_query,
+    std::string_view id, std::string_view title,
+    std::string_view stripped_title) {
+    return stage_ranked_artist_search_hit(hits, seen,
+        prepare_artist_search_query(query, stripped_query), id, title, stripped_title);
+}
+
+// Only five ranks and at most 500 hits: scan the immutable staged rows in
+// rank order instead of allocating and copying a second set of buckets.
+// Validate every rank before visiting even a single row. The display cap
+// and provider order within a rank are identical to the former bucket walk.
+template <typename Visit>
+inline bool visit_ranked_artist_search_hits(
+    const std::vector<artist_search_hit>& hits, std::size_t limit, Visit&& visit) {
+    for (const auto& hit : hits)
+        if (hit.rank >= artist_search_rank_count) return false;
+    if (!limit) return true;
+    std::size_t emitted = 0;
+    for (std::size_t rank = 0; rank < artist_search_rank_count; ++rank) {
+        for (const auto& hit : hits) {
+            if (hit.rank != rank) continue;
+            visit(hit);
+            if (++emitted == limit) return true;
+        }
+    }
+    return true;
 }
 
 inline bool continue_artist_search(std::size_t page, std::size_t pages,

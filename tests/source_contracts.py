@@ -3080,16 +3080,20 @@ assert "discogger_cache::valid_online_page(" in artist_block
 assert "discogger_cache::valid_online_payload_count(" in artist_block
 assert "discogger_search::stage_ranked_artist_search_hit(" in artist_block
 assert "discogger_search::continue_artist_search(" in artist_block
-assert "ranked[hit.rank].push_back(hit);" in artist_block
+assert "discogger_search::prepare_artist_search_query(" in artist_block
+assert "candidates, seen_ids, prepared_query," in artist_block
+assert "discogger_search::visit_ranked_artist_search_hits(candidates, MAX_ARTISTS," in artist_block
+assert "ranked[hit.rank].push_back(hit);" not in artist_block
+assert artist_block.index("discogger_search::prepare_artist_search_query(") < artist_block.index("for (size_t page = 1;")
 assert "lowercase(title) == lowercase_query" not in artist_block
 assert "discogger_search::trim_copy(query.c_str()).empty()" in artist_block
 assert "exact_matches = std::move(empty_exact);" in artist_block
-assert "if (rank == 0) staged_exact.append_single" in artist_block
+assert "if (hit.rank == 0) staged_exact.append_single" in artist_block
 assert "rank <= 1" not in artist_block
 assert "std::make_shared<Artist>(hit.id.c_str())" in artist_block
 assert "get_artist(hit.id.c_str())" not in artist_block
 assert artist_block.index("p_abort.check();\n    exact_matches =") > artist_block.index(
-    "discogger_search::artist_search_rank_count> ranked;")
+    "discogger_search::visit_ranked_artist_search_hits(candidates, MAX_ARTISTS,")
 assert "max_artist_search_hits = max_artist_search_pages * 100" in (
     root / "discogger_artist_search_pages.h").read_text(encoding="utf-8-sig")
 for name in (".github/workflows/validation.yml", "scripts/run-msvc-unit-tests.ps1"):

@@ -230,6 +230,8 @@ void DiscogsInterface::search_artist(const pfc::string8 &query, pfc::array_t<Art
     pfc::string8 params;
     params << "type=artist&q=" << urlEscape(query) << "&per_page=100";
     const pfc::string8 stripped_query = strip_artist_name(query);
+    const auto prepared_query = discogger_search::prepare_artist_search_query(
+        query.c_str(), stripped_query.c_str());
     std::vector<discogger_search::artist_search_hit> candidates;
     std::unordered_set<std::string> seen_ids;
     size_t first_pages = 0, first_per_page = 0, first_items = 0;
@@ -269,7 +271,7 @@ void DiscogsInterface::search_artist(const pfc::string8 &query, pfc::array_t<Art
             const pfc::string8 title = JSONAttributeString(row, "title");
             const pfc::string8 stripped_title = strip_artist_name(title);
             if (discogger_search::stage_ranked_artist_search_hit(
-                    candidates, seen_ids, query.c_str(), stripped_query.c_str(),
+                    candidates, seen_ids, prepared_query,
                     id.c_str(), title.c_str(), stripped_title.c_str()))
                 exact_name_found = true;
         }
@@ -283,27 +285,17 @@ void DiscogsInterface::search_artist(const pfc::string8 &query, pfc::array_t<Art
 
     // Rank the entire bounded scan before applying the existing MAX_ARTISTS
     // display cap. An exact name on a later page beats page-one noise.
-    std::array<std::vector<discogger_search::artist_search_hit>,
-        discogger_search::artist_search_rank_count> ranked;
-    for (const auto& hit : candidates) {
-        if (hit.rank >= ranked.size())
-            throw foo_discogs_exception("Invalid staged artist rank; retaining prior results.");
-        ranked[hit.rank].push_back(hit);
-    }
     pfc::array_t<Artist_ptr> staged_exact, staged_other;
-    size_t emitted = 0;
-    for (size_t rank = 0; rank < ranked.size(); ++rank) {
-        for (const auto& hit : ranked[rank]) {
-            if (emitted >= MAX_ARTISTS) break;
-            p_abort.check();
-            // Search-only projections never mutate canonical artist caches.
-            Artist_ptr artist = std::make_shared<Artist>(hit.id.c_str());
-            artist->name = hit.title.c_str();
-            if (rank == 0) staged_exact.append_single(std::move(artist));
-            else staged_other.append_single(std::move(artist));
-            ++emitted;
-        }
-    }
+    if (!discogger_search::visit_ranked_artist_search_hits(candidates, MAX_ARTISTS,
+            [&](const discogger_search::artist_search_hit& hit) {
+                p_abort.check();
+                // Search-only projections never mutate canonical artist caches.
+                Artist_ptr artist = std::make_shared<Artist>(hit.id.c_str());
+                artist->name = hit.title.c_str();
+                if (hit.rank == 0) staged_exact.append_single(std::move(artist));
+                else staged_other.append_single(std::move(artist));
+            }))
+        throw foo_discogs_exception("Invalid staged artist rank; retaining prior results.");
     p_abort.check();
     exact_matches = std::move(staged_exact);
     other_matches = std::move(staged_other);
