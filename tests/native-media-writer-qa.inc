@@ -750,7 +750,7 @@ void run_populated_search_gui_qa() {
         cache_checks = isolated.runner_test_cache_lookup();
         if (cache_checks != 11) throw std::runtime_error("Missing original cache lookup checks");
         eviction_checks = isolated.runner_test_cache_eviction();
-        if (eviction_checks != 16) throw std::runtime_error("Missing original cache eviction checks");
+        if (eviction_checks != 28) throw std::runtime_error("Missing original cache eviction checks");
         counts = g_discogs->find_release_dialog->runner_qa_populated_search_rows();
     } catch (const std::exception& e) {
         const auto diagnostic = folder / "qa-populated-gui-error.txt";

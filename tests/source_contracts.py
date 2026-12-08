@@ -4227,7 +4227,7 @@ for name,lookup in [('get_release_from_cache','try_get'),('get_master_release_fr
 assert 'MEMORY_CACHE_LOOKUP=PASS checks=11 reads=3000' in (root/'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
 assert 'isolated.runner_test_cache_lookup()' in (root/'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
 assert 'isolated.runner_test_cache_eviction()' in (root/'tests/native-media-writer-qa.inc').read_text(encoding='utf-8-sig')
-assert 'MEMORY_CACHE_EVICTION=PASS checks=16' in (root/'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
+assert 'MEMORY_CACHE_EVICTION=PASS checks=28' in (root/'scripts/host-discogger-gui.ps1').read_text(encoding='utf-8-sig')
 print('PASS: atomic original object-cache lookup/copy and actual native API/reset stress are wired.')
 
 # Supplemental wiring fence; behavior is exercised by portable and real native fixtures.
@@ -4716,3 +4716,13 @@ assert '"X (Radio Edit)", "x [Extended Mix]"' in domain_qa
 assert 'tests/short_mix_test.cpp' in host_wf
 assert "'short_mix_test.cpp'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 print("PASS: strict short-track version conflict and unchanged discovery threshold.")
+
+# R51: explicit cache invalidation includes known canonical 404 entries.
+negative_evict = (root/'discogs_interface.cpp').read_text(encoding='utf-8-sig').split('std::size_t DiscogsInterface::evict_artist_memory_cache(',1)[1].split('bool DiscogsInterface::delete_artist_cache(',1)[0]
+assert 'deleted_keys.emplace_back(std::to_string(id).c_str());' in negative_evict
+assert negative_evict.index('deleted_keys.reserve(releases.size());') < negative_evict.index('cache_releases->remove_discogs_ids(releases)')
+assert 'cache_deleted_releases->remove(key)' in negative_evict
+assert 'removed_releases + removed_masters + removed_deleted' in negative_evict
+assert 'python3 tests/negative_cache_eviction_original_test.py' in host_wf
+assert "'tests/negative_cache_eviction_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+print("PASS: known release negative cache invalidation and original regression wiring.")
