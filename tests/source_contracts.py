@@ -4481,3 +4481,18 @@ assert "'tests/formatter_arithmetic_original_test.py'" in (root/'scripts/run-msv
 assert 'formatter_arithmetic_checks = run_formatter_arithmetic_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('FORMATTER_ARITHMETIC=PASS checks=21')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: original formatter arithmetic guards and native evidence wired.")
+
+# R19: validate and prepare privately before replacing encoded array state.
+encoded_source=(root/'string_encoded_array.cpp').read_text(encoding='utf-8-sig')
+encoded_setters=encoded_source.split('static constexpr size_t encoded_array_depth_limit = 64;',1)[1].split('void string_encoded_array::append_item(',1)[0]
+assert 'if (!str) reject("Null encoded array input.");' in encoded_setters
+assert 'const pfc::string8 decoded(str);' in encoded_setters
+assert 'if (depth == encoded_array_depth_limit)' in encoded_setters
+assert encoded_setters.count('sub_array.move_from(parsed);') == 2
+assert 'value = decoded;\n    sub_array.move_from(parsed);' in encoded_setters
+assert 'dirty = false;' in encoded_setters
+assert 'python3 tests/encoded_array_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
+assert "'tests/encoded_array_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+assert 'encoded_array_checks = run_encoded_array_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('ENCODED_ARRAY=PASS checks=15')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: original encoded array replacement and native evidence wired.")

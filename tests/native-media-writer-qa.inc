@@ -414,6 +414,68 @@ std::size_t run_formatter_arithmetic_qa() {
     return checks;
 }
 
+std::size_t run_encoded_array_qa() {
+    std::size_t checks=0;
+    const auto check=[&](bool ok) {
+        if (!ok) throw std::runtime_error("Native encoded array regression failed");
+        ++checks;
+    };
+    const auto pair=[](const std::string& a,const std::string& b) {
+        return std::string(1,static_cast<char>(LIST_START))+a+
+            static_cast<char>(LIST_SEP)+b+static_cast<char>(LIST_END);
+    };
+    const auto nested=[](size_t depth) {
+        return std::string(depth,static_cast<char>(LIST_START))+"x"+
+            std::string(depth,static_cast<char>(LIST_END));
+    };
+    const auto inner=pair("b","c");
+    const auto sample=std::string(1,static_cast<char>(LIST_START))+"a"+
+        static_cast<char>(LIST_SEP)+inner+static_cast<char>(LIST_SEP)+"d"+
+        static_cast<char>(LIST_END);
+    string_encoded_array value{pfc::string8(sample.c_str())};
+    check(value.get_depth()==2 && value.get_width()==3 && value.get_cvalue().equals(sample.c_str()));
+    check(value.get_citem(1).get_depth()==1 && value.get_citem(1).get_width()==2);
+    value.set_value('z');
+    check(!value.has_array() && value.get_depth()==0 && value.get_width()==0 && value.get_cvalue().equals("z"));
+    value.set_value(sample.c_str());
+    const auto reject=[&](const char* input) {
+        bool denied=false;
+        try { value.set_value(input); }
+        catch (const string_encoding_exception&) { denied=true; }
+        check(denied && value.get_depth()==2 && value.get_width()==3 &&
+            value.get_cvalue().equals(sample.c_str()));
+    };
+    reject("\x01");
+    reject("\x03");
+    reject("\x02");
+    reject(nested(65).c_str());
+    reject(nullptr);
+    value.set_value(nested(64).c_str());
+    check(value.get_depth()==64 && value.get_cvalue().equals(nested(64).c_str()));
+    value.set_value(sample.c_str());
+    value.set_value(value.get_cvalue());
+    check(value.get_width()==3 && value.get_cvalue().equals(sample.c_str()));
+    value.set_value(value.get_citem(1).get_pure_cvalue());
+    check(value.get_width()==2 && value.get_depth()==1 && value.get_cvalue().equals(inner.c_str()));
+    value.set_value("prefix-suffix");
+    value.set_value(value.get_cvalue().get_ptr()+7);
+    check(value.get_cvalue().equals("suffix") && !value.get_width());
+    pfc::array_t<pfc::string8> values;
+    values.append_single(pfc::string8("a"));
+    values.append_single(pfc::string8(inner.c_str()));
+    value.set_value(values);
+    const auto expected=pair("a",inner);
+    check(value.get_depth()==2 && value.get_width()==2 && value.get_cvalue().equals(expected.c_str()));
+    values.append_single(pfc::string8("\x01"));
+    bool denied=false;
+    try { value.set_value(values); }
+    catch (const string_encoding_exception&) { denied=true; }
+    check(denied && value.get_width()==2 && value.get_depth()==2 && value.get_cvalue().equals(expected.c_str()));
+    value.set_value("\x01\x03");
+    check(value.get_depth()==1 && value.get_width()==1 && value.get_citem(0).get_pure_cvalue().is_empty());
+    return checks;
+}
+
 void run_populated_search_gui_qa() {
     const char* actions = std::getenv("GITHUB_ACTIONS");
     const char* runner = std::getenv("RUNNER_TEMP");
@@ -440,6 +502,7 @@ void run_populated_search_gui_qa() {
     std::size_t store_checks = 0;
     std::size_t formatter_bounds_checks = 0;
     std::size_t formatter_arithmetic_checks = 0;
+    std::size_t encoded_array_checks = 0;
     try {
         store_checks = run_persistent_store_qa();
         if (store_checks != 11) throw std::runtime_error("Missing original persistent store checks");
@@ -447,6 +510,8 @@ void run_populated_search_gui_qa() {
         if (formatter_bounds_checks != 21) throw std::runtime_error("Missing original titleformat boundary checks");
         formatter_arithmetic_checks = run_formatter_arithmetic_qa();
         if (formatter_arithmetic_checks != 21) throw std::runtime_error("Missing original titleformat arithmetic checks");
+        encoded_array_checks = run_encoded_array_qa();
+        if (encoded_array_checks != 15) throw std::runtime_error("Missing original encoded array checks");
         stream_checks = discogger_http_qa::run<MemoryBlock>(folder / "native-http-stream");
         if (stream_checks != 22) throw std::runtime_error("Missing original PFC HTTP stream/publication checks");
         gzip_checks = run_gzip_response_fixture(myUncompress);
@@ -483,6 +548,7 @@ void run_populated_search_gui_qa() {
     out << "PERSISTENT_STORE=PASS checks=" << store_checks << " writes=1000\\n";
     out << "FORMATTER_BOUNDS=PASS checks=" << formatter_bounds_checks << "\\n";
     out << "FORMATTER_ARITHMETIC=PASS checks=" << formatter_arithmetic_checks << "\\n";
+    out << "ENCODED_ARRAY=PASS checks=" << encoded_array_checks << "\\n";
     out << "TREE_FORMATTER_IDENTITY=PASS\\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");

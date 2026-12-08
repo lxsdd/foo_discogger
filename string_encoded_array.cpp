@@ -2,6 +2,7 @@
 #include "string_encoded_array.h"
 #include "utils.h"
 #include <limits>
+#include <algorithm>
 
 inline void PRINTDOUBLE(pfc::string8 &v, double d) {
     if (!std::isfinite(d)) {
@@ -33,76 +34,83 @@ void string_encoded_array::set_value(const pfc::string8 &str) {
 	set_value((const char*)str);
 }
 
+// Bound recursion for untrusted encoded metadata; valid Discogs arrays are shallow.
+static constexpr size_t encoded_array_depth_limit = 64;
+
 void string_encoded_array::set_value(const char c) {
-	value.reset();
-	value.add_char(c);
-	m_depth = 0;
+    pfc::string8 decoded;
+    decoded.add_char(c);
+    value = decoded;
+    sub_array.force_reset();
+    m_depth = 0;
+    dirty = false;
 }
 
 void string_encoded_array::set_value(const char *str) {
-	value = str;
-	sub_array.force_reset();
-	const size_t length = strlen(str);
-	if (str[0] == LIST_START && str[length - 1] == LIST_END) {
-		pfc::string8 item = "";
-		int depth = 1;
-		int max_depth = 1;
-		for (size_t pos = 1; pos < length - 1; pos++) {
-			if (str[pos] == LIST_START) {
-				if (depth == 0) {
-					string_encoding_exception ex;
-					ex << "Tried decoding corrupt string: embedded start";
-					throw ex;
-				}
-				depth++;
-				max_depth = max(max_depth, depth);
-			}
-			else if (str[pos] == LIST_END) {
-				depth--;
-				if (depth < 0) {
-					string_encoding_exception ex;
-					ex << "Tried decoding corrupt string: depth < 0";
-					throw ex;
-				}
-			}
-			else if (str[pos] == LIST_SEP && depth == 1) {
-				sub_array.append_single(string_encoded_array(item));
-				item.reset();
-				continue;
-			}
-			item.add_byte(str[pos]);
-		}
-		if (depth != 1) {
-			string_encoding_exception ex;
-			ex << "Tried decoding corrupt string: depth > 0";
-			throw ex;
-		}
-		sub_array.append_single(string_encoded_array(item));
-		m_depth = max_depth;
-	}
-	else {
-		for (size_t i = 0; i < length; i++) {
-			if (str[i] == LIST_START || str[i] == LIST_END || str[i] == LIST_SEP) {
-				string_encoding_exception ex;
-				ex << "Corrupted array string: missing start byte";
-				throw ex;
-			}
-		}
-		m_depth = 0;
-	}
+    const auto reject = [](const char* reason) {
+        string_encoding_exception ex;
+        ex << reason;
+        throw ex;
+    };
+    if (!str) reject("Null encoded array input.");
+    // Copy before touching current state: input may refer to this value or
+    // to a child of this array. Decode all children privately before commit.
+    const pfc::string8 decoded(str);
+    const char* input = decoded.get_ptr();
+    const size_t length = decoded.get_length();
+    pfc::array_t<string_encoded_array> parsed;
+    size_t max_depth = 0;
+    if (length >= 2 && input[0] == LIST_START && input[length - 1] == LIST_END) {
+        pfc::string8 item;
+        size_t depth = 1;
+        max_depth = 1;
+        for (size_t pos = 1; pos < length - 1; ++pos) {
+            if (input[pos] == LIST_START) {
+                if (depth == encoded_array_depth_limit) reject("Encoded array nesting limit exceeded.");
+                ++depth;
+                max_depth = (std::max)(max_depth, depth);
+            } else if (input[pos] == LIST_END) {
+                if (depth == 1) reject("Corrupt encoded array: premature end.");
+                --depth;
+            } else if (input[pos] == LIST_SEP && depth == 1) {
+                parsed.append_single(string_encoded_array(item));
+                item.reset();
+                continue;
+            }
+            item.add_byte(input[pos]);
+        }
+        if (depth != 1) reject("Corrupt encoded array: unclosed nested list.");
+        // Preserve the historical empty encoding as one empty scalar child.
+        parsed.append_single(string_encoded_array(item));
+    } else {
+        for (size_t i = 0; i < length; ++i)
+            if (input[i] == LIST_START || input[i] == LIST_END || input[i] == LIST_SEP)
+                reject("Corrupted array string: missing start byte");
+    }
+    value = decoded;
+    sub_array.move_from(parsed);
+    m_depth = max_depth;
+    dirty = false;
 }
 
 void string_encoded_array::set_value(const pfc::array_t<pfc::string8> &arr) {
-	dirty = true;
-	const size_t count = arr.get_size();
-	sub_array.set_size(count);
-	size_t max_depth = 0;
-	for (size_t i = 0; i < count; i++) {
-		string_encoded_array add(arr[i]);
-		sub_array[i] = add;
-		max_depth = max(max_depth, add.get_depth());
-	}
-	m_depth = max_depth + 1;
+    const size_t count = arr.get_size();
+    pfc::array_t<string_encoded_array> parsed;
+    parsed.set_size(count);
+    size_t max_depth = 0;
+    for (size_t i = 0; i < count; ++i) {
+        string_encoded_array add(arr[i]);
+        if (add.get_depth() >= encoded_array_depth_limit) {
+            string_encoding_exception ex;
+            ex << "Encoded array nesting limit exceeded.";
+            throw ex;
+        }
+        parsed[i] = add;
+        max_depth = (std::max)(max_depth, add.get_depth());
+    }
+    sub_array.move_from(parsed);
+    m_depth = max_depth + 1;
+    dirty = true;
 }
 
 void string_encoded_array::append_item(const string_encoded_array &v) {
@@ -157,23 +165,20 @@ void string_encoded_array::set_item(size_t i, string_encoded_array &v) {
 }
 
 void string_encoded_array::encode() {
-	if (!dirty) {
-		return;
-	}
-	if (has_array()) {
-		value.reset();
-		value.add_byte(LIST_START);
-		const size_t count = sub_array.get_size();
-		for (size_t i = 0; i < count; i++) {
-			sub_array[i].encode();
-			value.add_string(sub_array[i].get_cvalue());
-			if (i != count - 1) {
-				value.add_byte(LIST_SEP);
-			}
-		}
-		value.add_byte(LIST_END);
-		dirty = false;
-	}
+    if (!dirty) return;
+    if (has_array()) {
+        pfc::string8 encoded;
+        encoded.add_byte(LIST_START);
+        const size_t count = sub_array.get_size();
+        for (size_t i = 0; i < count; ++i) {
+            sub_array[i].encode();
+            encoded.add_string(sub_array[i].get_cvalue());
+            if (i != count - 1) encoded.add_byte(LIST_SEP);
+        }
+        encoded.add_byte(LIST_END);
+        value = encoded;
+    }
+    dirty = false;
 }
 
 bool string_encoded_array::limit_depth(size_t depth) {

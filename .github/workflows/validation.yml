@@ -83,6 +83,8 @@ jobs:
           python3 tests/formatter_function_original_test.py
       - name: Original numeric formatter arithmetic and overflow regressions
         run: python3 tests/formatter_arithmetic_original_test.py
+      - name: Original encoded array replacement and nesting regressions
+        run: python3 tests/encoded_array_original_test.py
       - name: Original OAuth ownership, concurrent signing and stale exchange regressions
         run: |
           python3 tests/fetch_oauth_original_test.py
