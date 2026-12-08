@@ -164,7 +164,7 @@ int main(int argc,char** argv){try{
     check(x.branch_execute(&A::_extend,rec_copy_source,1)&&x.serialize()=="[old,new,inject-copy]");
     std::cout<<"BRANCH_STATE_ORIGINAL_PASS checks="<<checks<<'\n';return 0;
 }catch(const std::exception& e){std::cerr<<"BRANCH_CASE_FAILED "<<e.what()<<'\n';return 1;}}
-'''.replace('BRANCH\nEXTEND',branch+extend).replace('APPEND_HELPERS',append_helpers)
+'''.replace('BRANCH\nEXTEND\nAPPEND_HELPERS',append_helpers+branch+extend)
 with tempfile.TemporaryDirectory(prefix='discogger-branch-') as tmp:
     cpp=Path(tmp)/'test.cpp';exe=Path(tmp)/('test.exe' if a.compiler=='cl' else 'test');cpp.write_text(fixture,encoding='utf-8')
     if a.compiler=='cl':cmd=['cl','/nologo','/std:c++17','/EHsc','/utf-8','/W4','/WX',str(cpp),'/Fe:'+str(exe),'/Fo:'+str(Path(tmp)/'test.obj')]
