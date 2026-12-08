@@ -173,6 +173,9 @@ $Commands.Add('if errorlevel 1 exit /b 119')
 $ArtworkVisibleOriginalTest = Join-Path $Repo 'tests/artwork_visible_original_test.py'
 $Commands.Add("python `"$ArtworkVisibleOriginalTest`" --compiler cl")
 $Commands.Add('if errorlevel 1 exit /b 118')
+$NegativeCacheEvictionOriginalTest = Join-Path $Repo 'tests/negative_cache_eviction_original_test.py'
+$Commands.Add("python `"$NegativeCacheEvictionOriginalTest`" --compiler cl")
+$Commands.Add('if errorlevel 1 exit /b 120')
 $Commands.Add('exit /b 0')
 [IO.File]::WriteAllLines($Batch, $Commands, [Text.Encoding]::ASCII)
 Write-Host "Compiling portable Discogger unit tests with MSVC for $Architecture."

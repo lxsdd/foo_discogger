@@ -73,6 +73,8 @@ jobs:
         run: python3 tests/title_veto_original_test.py
       - name: Original release cache lifetime and fail-closed flags with checked iterators
         run: python3 tests/release_cache_original_test.py
+      - name: Original release and negative cache invalidation
+        run: python3 tests/negative_cache_eviction_original_test.py
       - name: Original tree autofill stale identity and malformed ID regression
         run: python3 tests/tree_autofill_original_test.py
       - name: Original reordered and cropped artwork identity

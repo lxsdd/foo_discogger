@@ -1568,10 +1568,19 @@ std::size_t DiscogsInterface::evict_artist_memory_cache(const pfc::string8& arti
         for (const auto& release : artist->releases)
             if (release) remember(releases, release->id);
     }
+    // The negative cache uses canonical decimal release IDs, not packed
+    // role keys. Prepare those keys before invalidating any cache entries.
+    std::vector<pfc::string8> deleted_keys;
+    deleted_keys.reserve(releases.size());
+    for (const auto id : releases)
+        deleted_keys.emplace_back(std::to_string(id).c_str());
     const auto removed_releases = cache_releases->remove_discogs_ids(releases);
     const auto removed_masters = cache_master_releases->remove_discogs_ids(masters);
+    size_t removed_deleted = 0;
+    for (const auto& key : deleted_keys)
+        if (cache_deleted_releases->remove(key)) ++removed_deleted;
     if (artist && artist_id.get_length()) cache_artists->remove(artist_id);
-    return removed_releases + removed_masters;
+    return removed_releases + removed_masters + removed_deleted;
 }
 
 bool DiscogsInterface::delete_artist_cache(const pfc::string8& artist_id, const pfc::string8& release_id) {
@@ -1766,6 +1775,40 @@ std::size_t DiscogsInterface::runner_test_cache_eviction() {
     check(evict_artist_memory_cache(ar->id, "", ar) == 0);
     check(evict_artist_memory_cache("", "830006", Artist_ptr{}) == 3);
     check(!get_release_from_cache_comp(encode_mr(0, 830006)) && child->id.equals("830004"));
+    // Explicit invalidation also permits a fresh lookup of an earlier 404.
+    // Keep unrelated releases and equal-valued master IDs independent.
+    seed();
+    const auto old_cached = get_release_from_cache_comp(encode_mr(0, 830004));
+    add_deleted_release_id("830004");
+    add_deleted_release_id("830006");
+    add_deleted_release_id("830002");
+    bool cached_404 = false;
+    try { (void)get_release(encode_mr(0, 830004), true, false); }
+    catch (const http_404_exception&) { cached_404 = true; }
+    check(cached_404);
+    check(evict_artist_memory_cache(ar->id, "830004x", ar) == 0 &&
+          cache_deleted_releases->exists("830004"));
+    check(evict_artist_memory_cache(ar->id, "67938868", ar) == 0 &&
+          cache_deleted_releases->exists("830004"));
+    check(evict_artist_memory_cache(ar->id, "000830004", ar) == 4 &&
+          !cache_deleted_releases->exists("830004"));
+    check(cache_deleted_releases->exists("830006") &&
+          cache_deleted_releases->exists("830002") &&
+          get_master_release_from_cache_comp(encode_mr(0, 830004)) != nullptr);
+    const auto reloaded = get_release(encode_mr(0, 830004), true, false);
+    check(reloaded && reloaded != old_cached && reloaded->id.equals("830004"));
+    add_deleted_release_id("830007");
+    check(delete_artist_cache("", "830007") && !cache_deleted_releases->exists("830007"));
+    check(!delete_artist_cache("", "830007"));
+    seed();
+    for (const char* id : {"830003", "830004", "830005"}) add_deleted_release_id(id);
+    check(evict_artist_memory_cache(ar->id, "", ar) == 15);
+    check(!cache_deleted_releases->exists("830003") &&
+          !cache_deleted_releases->exists("830004") &&
+          !cache_deleted_releases->exists("830005"));
+    check(cache_deleted_releases->exists("830006") &&
+          cache_deleted_releases->exists("830002") && child->id.equals("830004"));
+    check(evict_artist_memory_cache(ar->id, "", ar) == 0);
     return checks;
 }
 #endif
