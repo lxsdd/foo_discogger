@@ -929,25 +929,35 @@ bool string_encoded_array::_multi_not() {
 }
 
 bool string_encoded_array::_extend(const string_encoded_array &other) {
-	if (other.m_depth != m_depth) {
-		array_param_too_deep(2);
-	}
-	const size_t count = get_width();
-	const size_t new_count = other.get_width();
-	if (!new_count) return false;
-	sub_array.set_size(count + new_count);
-	for (size_t i = 0; i < new_count; i++) {
-		sub_array[count + i] = other.get_citem(i);
-	}
-	return true;
+    if (other.m_depth != m_depth) {
+        array_param_too_deep(2);
+    }
+    const size_t count = get_width();
+    const size_t new_count = other.get_width();
+    if (!new_count) return false;
+    if (!has_array() || !other.has_array() || m_depth > encoded_array_depth_limit ||
+            new_count > ~size_t(0) - count) {
+        string_encoding_exception ex;
+        ex << "Invalid array extension.";
+        throw ex;
+    }
+    // Copy both inputs before publishing; the source may identify this array.
+    pfc::array_t<string_encoded_array> staged;
+    staged.set_size(count + new_count);
+    for (size_t i = 0; i < count; ++i) staged[i] = sub_array[i];
+    for (size_t i = 0; i < new_count; ++i) staged[count + i] = other.get_citem(i);
+    sub_array.move_from(staged);
+    dirty = true;
+    return true;
 }
 
 bool string_encoded_array::_append(const string_encoded_array &other) {
-	if (other.m_depth != m_depth - 1) {
-		array_param_too_deep(2);
-	}
-	sub_array.append_single(other);
-	return true;
+    if (!has_array() || m_depth > encoded_array_depth_limit ||
+            other.m_depth != m_depth - 1) {
+        array_param_too_deep(2);
+    }
+    append_item(other);
+    return true;
 }
 
 bool string_encoded_array::_contains(const string_encoded_array &other) {

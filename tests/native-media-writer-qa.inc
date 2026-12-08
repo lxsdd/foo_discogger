@@ -654,6 +654,42 @@ std::size_t run_encoded_array_qa() {
         check(force_denied([&]{value.set_item(0,deep_item);})&&value.get_cvalue().equals(force_wrap("x",64).c_str()));
     }
 
+    {
+        const auto rec_pack=[](std::initializer_list<std::string> items){
+            std::string result(1,static_cast<char>(LIST_START));
+            bool first=true;
+            for(const auto& item:items){if(!first)result+=static_cast<char>(LIST_SEP);first=false;result+=item;}
+            return result+static_cast<char>(LIST_END);
+        };
+        const auto rec_denied=[](auto f){try{f();}catch(const string_encoding_exception&){return true;}return false;};
+        string_encoded_array rec_unset,rec_more("more"),rec_empty,rec_nested{pfc::string8(rec_pack({"n"}).c_str())};
+        rec_empty.force_array();
+        value.set_value("keep");
+        check(rec_denied([&]{value.shallow_append(rec_unset);})&&value.get_depth()==0&&!value.get_width()&&value.get_cvalue().equals("keep"));
+        value.shallow_extend(rec_more);check(value.get_depth()==0&&!value.get_width()&&value.get_cvalue().equals("keep"));
+        value.force_array();value.shallow_append(rec_more);check(value.get_cvalue().equals(rec_pack({"keep","more"}).c_str()));
+        check(rec_denied([&]{value.shallow_append(rec_nested);})&&value.get_cvalue().equals(rec_pack({"keep","more"}).c_str()));
+        check(rec_denied([&]{value.shallow_extend(rec_more);})&&value.get_cvalue().equals(rec_pack({"keep","more"}).c_str()));
+        value.shallow_extend(rec_empty);check(value.get_cvalue().equals(rec_pack({"keep","more"}).c_str()));
+        value.shallow_extend(value);check(value.get_cvalue().equals(rec_pack({"keep","more","keep","more"}).c_str()));
+        value.shallow_append(value.get_citem(0));check(value.get_cvalue().equals(rec_pack({"keep","more","keep","more","keep"}).c_str()));
+        value.set_value(rec_pack({rec_pack({"x"}),"y"}).c_str());value.shallow_extend(value);
+        check(value.get_depth()==2&&value.get_cvalue().equals(rec_pack({rec_pack({"x"}),"y",rec_pack({"x"}),"y"}).c_str()));
+        value.set_value(rec_pack({rec_pack({"a","b"}),rec_pack({"c","d"})}).c_str());
+        string_encoded_array rec_rows{pfc::string8(rec_pack({"x","y"}).c_str())};value.append(rec_rows);
+        check(value.get_depth()==2&&value.get_cvalue().equals(rec_pack({rec_pack({"a","b","x"}),rec_pack({"c","d","y"})}).c_str()));
+        string_encoded_array rec_extra{pfc::string8(rec_pack({rec_pack({"u"}),rec_pack({"v"})}).c_str())};value.extend(rec_extra);
+        const auto rec_expected=rec_pack({rec_pack({"a","b","x","u"}),rec_pack({"c","d","y","v"})});
+        check(value.get_depth()==2&&value.get_cvalue().equals(rec_expected.c_str()));
+        string_encoded_array rec_wrong{pfc::string8(rec_pack({"x","y","z"}).c_str())};
+        check(rec_denied([&]{value.append(rec_wrong);})&&value.get_cvalue().equals(rec_expected.c_str()));
+        value.force_reset();value.force_array(64);
+        string_encoded_array rec_deep("x");rec_deep.force_array(63);value.shallow_append(rec_deep);
+        const auto rec_max=std::string(64,static_cast<char>(LIST_START))+"x"+std::string(64,static_cast<char>(LIST_END));
+        check(value.get_depth()==64&&value.get_width()==1&&value.get_cvalue().equals(rec_max.c_str()));
+    }
+
+
     return checks;
 }
 
@@ -865,7 +901,7 @@ void run_populated_search_gui_qa() {
         formatter_arithmetic_checks = run_formatter_arithmetic_qa();
         if (formatter_arithmetic_checks != 21) throw std::runtime_error("Missing original titleformat arithmetic checks");
         encoded_array_checks = run_encoded_array_qa();
-        if (encoded_array_checks != 85) throw std::runtime_error("Missing original encoded array checks");
+        if (encoded_array_checks != 98) throw std::runtime_error("Missing original encoded array checks");
         join_delimiter_checks = run_join_delimiter_qa();
         if (join_delimiter_checks != 15) throw std::runtime_error("Missing original join delimiter checks");
         branch_state_checks = run_branch_state_qa();
