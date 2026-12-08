@@ -75,6 +75,8 @@ jobs:
         run: python3 tests/release_cache_original_test.py
       - name: Original tree autofill stale identity and malformed ID regression
         run: python3 tests/tree_autofill_original_test.py
+      - name: Original reordered and cropped artwork identity
+        run: python3 tests/artwork_visible_original_test.py
       - name: Transactional matching row permutations
         run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie tests/row_reorder_test.cpp -o /tmp/discogger-row-reorder && /tmp/discogger-row-reorder
       - name: Original tagged master and release tracker identity

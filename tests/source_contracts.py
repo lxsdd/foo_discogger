@@ -4647,6 +4647,23 @@ assert "$evidence.Contains('MASTER_VERSION_SCOPE=PASS')" in (root/'scripts/host-
 print("PASS: frozen master version request scope and native evidence.")
 
 
+# R34: current artwork visible row identity, not stale backing-order mask.
+art_visible=(root/'track_matching_dialog_presenter.cpp').read_text(encoding='utf-8-sig')
+art_delete=art_visible.split('size_t coord_presenters::ListUserCmdDELETE(',1)[1].split('size_t coord_presenters::ListUserCmdMOVE(',1)[0]
+assert 'mask.resize(m_lvimages.size());' in art_visible
+assert 'get_vimages_src_type_at_pos(i) == art_src::alb' in art_visible
+assert 'cmdmask.size() != pres->GetDataLvSize()' in art_delete
+assert 'GetTrackArtAtLvPos(i, image)' in art_delete and 'GetSourceTypeAtPos(i)' in art_delete
+assert 'valid_artwork_partition(index, album_count, album)' in art_delete
+assert 'are_albums.get(' not in art_delete
+assert 'runner_qa_visible_artwork()' in art_visible
+assert 'Native reordered/cropped artwork identity failed.' in matching_qa
+assert 'Native stale removal mask changed visible rows.' in matching_qa
+assert 'python3 tests/artwork_visible_original_test.py' in host_wf
+assert "'tests/artwork_visible_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
+print("PASS: artwork visible identity and current removal mask regression wiring.")
+
+
 # R32: initial tag tracking must not adopt a contradictory master or stale position.
 tracker_scan = tree_source.split('void CFindReleaseTree::init_tracker_i(',1)[1].split('void CFindReleaseTree::init_titles(',1)[0]
 assert 'tracer.master_i = tracer.master_pos = tracer.release_pos = none;' in tracker_scan

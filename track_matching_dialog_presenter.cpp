@@ -208,92 +208,62 @@ bool coord_presenters::ColumnRowToggle() {
 }
 
 size_t coord_presenters::ListUserCmd(HWND hwnd, lsmode mode, int cmd,
-	bit_array_bittable cmdmask, bit_array_bittable are_albums, pfc::array_t<size_t> order, bool cmdmod) {
-
-	size_t nextfocus = ~0;
-
-	presenter* pres = nullptr;
-	auto bin = form_mode[mode];
-
-	if (bin->first.GetListView() == hwnd)
-		pres = &bin->first;
-	else if (bin->second.GetListView() == hwnd)
-		pres = &bin->second;
-	else return nextfocus;
-
-	switch (cmd) {
-
-		case ID_REMOVE: {
-
-			//context menu or keyboard
-
-			nextfocus = ListUserCmdDELETE(hwnd, mode, cmd, cmdmask, are_albums, cmdmod);
-			break;
-		}
-	}
-	return nextfocus;
+    bit_array_bittable cmdmask, bit_array_bittable are_albums, pfc::array_t<size_t> order, bool cmdmod) {
+    if (cmd != ID_REMOVE) return pfc_infinite;
+    return ListUserCmdDELETE(hwnd, mode, cmd, cmdmask, are_albums, cmdmod);
 }
 
-size_t coord_presenters::ListUserCmdDELETE(HWND hwnd, lsmode mode, int cmd, bit_array_bittable cmdmask, bit_array_bittable are_albums, bool cmdmod) {
-	t_size nextfocus = pfc_infinite;
-
-	presenter* pres = nullptr;
-	auto bin = form_mode[mode];
-
-	if (bin->first.GetListView() == hwnd)
-		pres = &bin->first;
-	else if (bin->second.GetListView() == hwnd)
-		pres = &bin->second;
-	else return nextfocus;
-
-	if (mode == lsmode::art) {
-		if (hwnd == bin->first.GetListView()) {
-			if (!are_albums.size()) {
-				((discogs_artwork_presenter*)pres)->GetAreAlbumMask(are_albums);
-			}
-		}
-	}
-
-	bool bcrop = cmdmod;
-	const size_t count = pres->GetDataLvSize();
-	const size_t cAlbumArt = m_tag_writer->GetArtCount(art_src::alb);
-
-	t_size del = 0;
-	size_t n = cmdmask.find(true, 0, count);
-
-	for (size_t i = n; i < count; i++) {
-		if (cmdmask.get(i)) {
-
-			size_t ndx_deleted = pres->DeleteLvRow(i - del);
-
-			if (mode == lsmode::art) {
-				if (pres == &bin->first) {
-					multi_uartwork* multi_uart = m_discogs_art_presenter.GetUartwork();
-
-					af att_save, att_emb;
-					if (are_albums.get(i)) {
-						att_save = af::alb_sd;
-						att_emb = af::alb_emb;
-					}
-					else {
-						att_save = af::art_sd;
-						att_emb = af::art_emb;
-					}
-					ndx_deleted = are_albums.get(i) ? ndx_deleted : ndx_deleted - cAlbumArt;
-					multi_uart->setflag(att_save, ndx_deleted, false);
-					multi_uart->setflag(att_emb, ndx_deleted, false);
-				}
-			}
-			if (ndx_deleted != pfc_infinite) nextfocus = i;
-			del++;
-		}
-		else
-		{
-			if (bcrop && nextfocus == pfc_infinite)
-				nextfocus = i;
-		}
-	}
-	return nextfocus;
+size_t coord_presenters::ListUserCmdDELETE(HWND hwnd, lsmode mode, int cmd,
+    bit_array_bittable cmdmask, bit_array_bittable /*are_albums*/, bool cmdmod) {
+    if (cmd != ID_REMOVE || !hwnd || !::IsWindow(hwnd) || mode != GetCtrIDMode(::GetDlgCtrlID(hwnd)))
+        return pfc_infinite;
+    const auto found = form_mode.find(mode);
+    if (found == form_mode.end()) return pfc_infinite;
+    const auto bin = found->second;
+    presenter* pres = nullptr;
+    if (bin->first.GetListView() == hwnd) pres = &bin->first;
+    else if (bin->second.GetListView() == hwnd) pres = &bin->second;
+    if (!pres || cmdmask.size() != pres->GetDataLvSize()) return pfc_infinite;
+    const size_t count = pres->GetDataLvSize();
+    const bool remote_art = mode == lsmode::art && pres == &bin->first;
+    const size_t album_count = remote_art && m_tag_writer ? m_tag_writer->GetArtCount(art_src::alb) : 0;
+    const size_t art_count = remote_art && m_tag_writer ? m_tag_writer->GetArtCount() : 0;
+    // Plan from current visible identities, never the caller's possibly stale
+    // album mask (which used to be in backing-row order after a reorder).
+    std::vector<std::pair<size_t,bool>> art_targets;
+    if (remote_art) {
+        if (!m_tag_writer || album_count > art_count) return pfc_infinite;
+        for (size_t i = 0; i < count; ++i) {
+            if (!cmdmask.get(i)) continue;
+            getimages_it image;
+            const size_t index = GetTrackArtAtLvPos(i, image);
+            const auto source = GetSourceTypeAtPos(i);
+            const bool album = source == art_src::alb;
+            if (source == art_src::unknown || index >= art_count ||
+                !discogger_matching::valid_artwork_partition(index, album_count, album))
+                return pfc_infinite;
+            art_targets.emplace_back(index, album);
+        }
+    }
+    size_t nextfocus = pfc_infinite, removed = 0, target = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (cmdmask.get(i)) {
+            const size_t deleted = pres->DeleteLvRow(i-removed);
+            if (deleted == pfc_infinite) return pfc_infinite;
+            if (remote_art) {
+                const auto& planned = art_targets[target++];
+                if (deleted != planned.first) return pfc_infinite;
+                const bool album = planned.second;
+                const size_t offset = album ? deleted : deleted-album_count;
+                auto* flags = m_discogs_art_presenter.GetUartwork();
+                flags->setflag(album ? af::alb_sd : af::art_sd, offset, false);
+                flags->setflag(album ? af::alb_emb : af::art_emb, offset, false);
+            }
+            nextfocus = i;
+            ++removed;
+        } else if (cmdmod && nextfocus == pfc_infinite) nextfocus = i;
+    }
+    return nextfocus;
 }
 
 size_t coord_presenters::ListUserCmdMOVE(HWND hwnd, lsmode mode, int cmd, bit_array_bittable cmdmask, bit_array_bittable are_albums, pfc::array_t<size_t> order, bool cmdmod) {
@@ -1477,13 +1447,33 @@ void discogs_artwork_presenter::Populate() {
 }
 
 void discogs_artwork_presenter::GetAreAlbumMask(bit_array_bittable &mask) {
-	mask.resize(m_vimages.size());
-	for (getimages_t::iterator wit = m_vimages.begin(); wit < m_vimages.end(); wit++ ) {
-		bool balbum = wit->first.first == (int)art_src::alb;
-		mask.set(std::distance(m_vimages.begin(), wit), balbum);
-	}
-	return;
+    mask.resize(m_lvimages.size());
+    for (size_t i = 0; i < m_lvimages.size(); ++i)
+        mask.set(i, get_vimages_src_type_at_pos(i) == art_src::alb);
 }
+
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+bool discogs_artwork_presenter::runner_qa_visible_artwork() {
+    discogs_artwork_presenter probe;
+    probe.m_vimages.reserve(3);
+    for (const auto source : {art_src::alb, art_src::alb, art_src::art})
+        probe.m_vimages.emplace_back(ndx_image_t(static_cast<int>(source), Discogs::Image_ptr()), image_info_t());
+    for (size_t i = 0; i < 3; ++i)
+        probe.m_lvimages.emplace_back(std::make_pair(i, probe.m_vimages.begin()+i));
+    bit_array_bittable mask;
+    probe.GetAreAlbumMask(mask);
+    if (mask.size()!=3 || !mask.get(0) || !mask.get(1) || mask.get(2)) return false;
+    if (!probe.SwapMapItem(0,2)) return false;
+    probe.GetAreAlbumMask(mask);
+    if (mask.size()!=3 || mask.get(0) || !mask.get(1) || !mask.get(2) ||
+        probe.get_ndx_at_pos(0)!=2 || probe.GetSrcTypeAtPos(0)!=art_src::art) return false;
+    if (probe.DeleteLvRow(1)!=1) return false;
+    probe.GetAreAlbumMask(mask);
+    return mask.size()==2 && !mask.get(0) && mask.get(1) &&
+        probe.get_ndx_at_pos(1)==0 && probe.GetSrcTypeAtPos(2)==art_src::unknown &&
+        probe.get_ndx_at_pos(2)==pfc_infinite && probe.DeleteLvRow(2)==pfc_infinite;
+}
+#endif
 
 void discogs_artwork_presenter::PopulateConfArtWork() {
 
@@ -1604,30 +1594,19 @@ bool discogs_artwork_presenter::AddArtwork(size_t img_ndx, art_src artSrc, Memor
 }
 
 art_src discogs_artwork_presenter::get_vimages_src_type_at_pos(size_t list_position) {
-
-	if (list_position >= m_vimages.size()) {
-		return art_src::unknown;
-	}
-	else {
-		std::variant vv_it = m_lvimages[list_position];
-		std::pair<size_t, getimages_it> rowpair = std::get<2>(vv_it);
-
-		getimages_it src_img = rowpair.second;
-		ndx_image_t ndx_image = src_img->first;
-		return (ndx_image.first ? (art_src)ndx_image.first : art_src::unknown);
-	}
+    if (list_position >= m_lvimages.size()) return art_src::unknown;
+    const auto* row = std::get_if<2>(&m_lvimages[list_position]);
+    if (!row || row->first >= m_vimages.size() || row->second == m_vimages.end())
+        return art_src::unknown;
+    const auto source = row->second->first.first;
+    if (source == static_cast<int>(art_src::alb)) return art_src::alb;
+    if (source == static_cast<int>(art_src::art)) return art_src::art;
+    return art_src::unknown;
 }
 
 size_t discogs_artwork_presenter::get_ndx_at_pos(size_t list_position) {
-	if (list_position >= m_vimages.size()) {
-		return pfc_infinite;
-	}
-	else {
-		std::variant vv_it = m_lvimages[list_position];
-		std::pair<size_t, getimages_it> rowpair = std::get<2>(vv_it);
-
-		return rowpair.first;
-	}
+    if (get_vimages_src_type_at_pos(list_position) == art_src::unknown) return pfc_infinite;
+    return std::get<2>(m_lvimages[list_position]).first;
 }
 
 void discogs_artwork_presenter::display_columns() {
