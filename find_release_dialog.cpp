@@ -2469,6 +2469,43 @@ static void runner_qa_native_master_page_transaction() {
                 throw std::runtime_error("Native full version reconciliation leaked cancelled data.");
         }
 
+        // Empty AT master has no prior matching identities to restrict a
+        // subsequent explicit expansion. All pages remain full-scope.
+        MasterRelease no_preview("901996");
+        for (int mode : {static_cast<int>(SearchMode::AT),
+                         SearchMode::AT | SearchMode::VA}) {
+            for (const auto& pages : {good, std::vector<json_t*>{emptyVersions, first, second}}) {
+                const auto all = Discogs::stageMasterVersionPages(no_preview, pages, mode, []() {});
+                if (all->sub_releases.get_count()!=3 ||
+                    all->sub_releases[0]->id!="410996" || all->sub_releases[1]->id!="410997" ||
+                    all->sub_releases[2]->id!="410998" || no_preview.sub_releases.get_count() ||
+                    no_preview.loaded_releases)
+                    throw std::runtime_error("Native empty AT master scope lost versions.");
+            }
+            const auto one = Discogs::stageMasterVersionPages(no_preview, {first}, mode, []() {});
+            if (one->sub_releases.get_count()!=2 || one->sub_releases[1]->id!="410997")
+                throw std::runtime_error("Native empty AT master scope lost versions.");
+            const auto zero = Discogs::stageMasterVersionPages(no_preview, emptyPages, mode, []() {});
+            if (zero->sub_releases.get_count() || no_preview.sub_releases.get_count())
+                throw std::runtime_error("Native AT master scope failed closed empty result.");
+            for (auto bad : {invalid, duplicateAcross}) {
+                bool caught=false;
+                try { (void)Discogs::stageMasterVersionPages(no_preview, {first,bad}, mode, []() {}); }
+                catch(const foo_discogs_exception&) { caught=true; }
+                if (!caught || no_preview.sub_releases.get_count() || no_preview.loaded_releases)
+                    throw std::runtime_error("Native AT master scope failed closed validation.");
+            }
+            int calls=0;
+            bool aborted=false;
+            try {
+                (void)Discogs::stageMasterVersionPages(no_preview, good, mode, [&]() {
+                    if (++calls==4) throw exception_aborted();
+                });
+            } catch(const exception_aborted&) { aborted=true; }
+            if (!aborted || no_preview.sub_releases.get_count() || no_preview.loaded_releases)
+                throw std::runtime_error("Native AT master scope failed closed cancellation.");
+        }
+
         // AT partial mode must update the matching preloaded child only,
         // excluding unrelated versions even when later pages contain them.
         MasterRelease_ptr partial = Discogs::stageMasterVersionPages(

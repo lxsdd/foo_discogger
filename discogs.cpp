@@ -3089,7 +3089,11 @@ MasterRelease_ptr Discogs::stageMasterVersionPages(
     // entire transaction rather than silently hiding a missing version.
     std::unordered_set<std::string> page_release_ids;
     std::vector<std::string> page_release_order;
-    const bool full_versions = !(query_mode & SearchMode::AT);
+    // Freeze the request scope before parsing any page. With no existing
+    // AT preview identities there is nothing to restrict the result to.
+    const bool full_versions = !(query_mode & SearchMode::AT) ||
+        current.sub_releases.get_count() == 0;
+    const int parse_mode = full_versions ? (query_mode & ~SearchMode::AT) : query_mode;
     auto result = discogger_master::stage_master_pages<MasterRelease_ptr>(
         roots.size(),
         [&]() {
@@ -3122,7 +3126,7 @@ MasterRelease_ptr Discogs::stageMasterVersionPages(
         [&](MasterRelease_ptr& staged, std::size_t page) {
             // Isolated mode never retrieves/mutates canonical cached Release
             // objects. Partial AT children are deep-copied by the snapshot.
-            parseMasterVersions(roots[page], staged.get(), query_mode, true);
+            parseMasterVersions(roots[page], staged.get(), parse_mode, true);
         },
         check_abort);
     if (full_versions) {

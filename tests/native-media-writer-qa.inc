@@ -673,6 +673,7 @@ void run_populated_search_gui_qa() {
     out << "TREE_VERSION_INSERT=PASS\n";
     out << "TREE_VERSION_REPLACEMENT=PASS\n";
     out << "VERSION_EXPAND_ADMISSION=PASS\n";
+    out << "MASTER_VERSION_SCOPE=PASS\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");
 }
