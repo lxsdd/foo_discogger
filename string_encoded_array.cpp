@@ -255,15 +255,16 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(), s
 	if (m_depth > depth) {
 		const size_t count = get_width();
 		bool _changed = false;
+		size_t result_depth = 1;
 		for (size_t i = 0; i < count; i++) {
 			bool changed = sub_array[i].branch_execute(func, depth);
 			// Retain earlier unencoded changes even if the current operation is a no-op.
 			dirty |= sub_array[i].dirty || changed;
-			if (changed) {
-				m_depth = sub_array[i].m_depth + 1;
-			}
+			// The array depth is the maximum over every child, not the last changed child.
+			result_depth = (std::max)(result_depth, sub_array[i].m_depth + 1);
 			_changed |= changed;
 		}
+		if (_changed) m_depth = result_depth;
 		dirty |= _changed;
 		return _changed;
 	}
@@ -297,6 +298,7 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 		}
 		const string_encoded_array *p1 = &other1;
 		bool _changed = false;
+		size_t result_depth = 1;
 		for (size_t i = 0; i < count; i++) {
 			if (array1 && other1.m_depth > other_depth) {
 				p1 = &other1.get_citem(i);
@@ -304,11 +306,11 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 			bool changed = sub_array[i].branch_execute(func, *p1, depth, other_depth);
 			// Retain earlier unencoded changes even if the current operation is a no-op.
 			dirty |= sub_array[i].dirty || changed;
-			if (changed) {
-				m_depth = sub_array[i].m_depth + 1;
-			}
+			// The array depth is the maximum over every child, not the last changed child.
+			result_depth = (std::max)(result_depth, sub_array[i].m_depth + 1);
 			_changed |= changed;
 		}
+		if (_changed) m_depth = result_depth;
 		dirty |= _changed;
 		return _changed;
 	}
@@ -351,6 +353,7 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 		const string_encoded_array *p1 = &other1;
 		const string_encoded_array *p2 = &other2;
 		bool _changed = false;
+		size_t result_depth = 1;
 		for (size_t i = 0; i < count; i++) {
 			if (array1 && other1.m_depth > other_depth) {
 				p1 = &other1.get_citem(i);
@@ -361,11 +364,11 @@ bool string_encoded_array::branch_execute(bool(string_encoded_array::*func)(cons
 			bool changed = sub_array[i].branch_execute(func, *p1, *p2, depth);
 			// Retain earlier unencoded changes even if the current operation is a no-op.
 			dirty |= sub_array[i].dirty || changed;
-			if (changed) {
-				m_depth = sub_array[i].m_depth + 1;
-			}
+			// The array depth is the maximum over every child, not the last changed child.
+			result_depth = (std::max)(result_depth, sub_array[i].m_depth + 1);
 			_changed |= changed;
 		}
+		if (_changed) m_depth = result_depth;
 		dirty |= _changed;
 		return _changed;
 	}
@@ -1022,7 +1025,7 @@ bool string_encoded_array::_multi_longer(const string_encoded_array& other) {
 	if (other.m_depth) {
 		array_param_too_deep(2);
 	}
-	if (value.get_length() < other.value.get_length()) {
+	if (value.get_length() > other.value.get_length()) {
 		value = "1";
 	}
 	else {
