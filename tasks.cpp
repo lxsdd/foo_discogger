@@ -71,102 +71,111 @@ void foo_discogs_threaded_process_callback::on_done(HWND p_wnd, bool p_was_abort
 }
 
 generate_tags_task::generate_tags_task(CPreviewTagsDialog *preview_dialog, TagWriter_ptr tag_writer) :
-		m_tag_writer(tag_writer), m_preview_dialog(preview_dialog), m_show_preview_dialog(false), m_alt_mappings(nullptr) {
-	//..
-}
+    m_preview_dialog(preview_dialog),
+    m_owner_window(preview_dialog ? preview_dialog->m_hWnd : nullptr),
+    m_owner_ticket(preview_dialog ? preview_dialog->preview_owner_ticket() : discogger_ui::preview_owner_ticket{}),
+    m_show_preview_dialog(false), m_tag_writer(std::move(tag_writer)) {}
 
 generate_tags_task::generate_tags_task(CTrackMatchingDialog *track_matching_dialog, TagWriter_ptr tag_writer, bool show_preview_dialog) :
-		m_tag_writer(tag_writer), m_track_matching_dialog(track_matching_dialog), m_show_preview_dialog(show_preview_dialog), m_alt_mappings(nullptr) {
+    m_track_matching_dialog(track_matching_dialog),
+    m_owner_window(track_matching_dialog ? track_matching_dialog->m_hWnd : nullptr),
+    m_owner_ticket(track_matching_dialog ? track_matching_dialog->preview_owner_ticket() : discogger_ui::preview_owner_ticket{}),
+    m_show_preview_dialog(show_preview_dialog), m_tag_writer(std::move(tag_writer)) {}
 
-	//..
-}
 generate_tags_task::generate_tags_task(CTagCreditDialog* credits_dialog, TagWriter_ptr tag_writer, tag_mapping_list_type* alt_mappings) :
-		m_tag_writer(tag_writer), m_alt_mappings(alt_mappings), m_credits_dialog(credits_dialog), m_show_preview_dialog(false) {
-
+    m_credits_dialog(credits_dialog), m_owner_window(core_api::get_main_window()),
+    m_show_preview_dialog(false), m_tag_writer(std::move(tag_writer)) {
+    // The optional legacy input must not borrow a dialog-owned list in IO.
+    if (alt_mappings) {
+        m_alt_mappings = std::make_unique<tag_mapping_list_type>();
+        for (size_t i = 0; i < alt_mappings->get_count(); ++i)
+            m_alt_mappings->add_item(alt_mappings->get_item_ref(i));
+    }
 }
 
-generate_tags_task::~generate_tags_task() {
-	//..
-}
+generate_tags_task::~generate_tags_task() { release_generation(); }
 
-// No stale, destroyed, or replaced dialog may receive an old generation
-// callback or authorize a tag write for its prior file selection.
+// All HWND and dialog access occurs on the UI thread. A weak instance token
+// rejects closure and reuse even if the native HWND and C++ address recur.
 bool generate_tags_task::origin_is_current() const {
+    PFC_ASSERT(core_api::is_main_thread());
     if (!m_owner_window || !g_discogs || !::IsWindow(m_owner_window))
         return false;
     if (m_preview_dialog)
-        return g_discogs->preview_tags_dialog == m_preview_dialog &&
+        return !m_owner_ticket.expired() && g_discogs->preview_tags_dialog == m_preview_dialog &&
                g_discogs->preview_tags_dialog->m_hWnd == m_owner_window;
     if (m_track_matching_dialog)
-        return g_discogs->track_matching_dialog == m_track_matching_dialog &&
+        return !m_owner_ticket.expired() && g_discogs->track_matching_dialog == m_track_matching_dialog &&
                g_discogs->track_matching_dialog->m_hWnd == m_owner_window;
-    // Legacy credit-dialog worker only exposes an opaque dialog pointer here.
-    // Require that the original credit instance is still current; do not
-    // dereference an incomplete or potentially freed CTagCreditDialog.
+    // The opaque legacy credit route has no concrete native owner type here.
+    // It may not publish through a different track matching dialog.
     if (m_credits_dialog)
         return g_discogs->tag_credit_dialog == m_credits_dialog &&
                m_owner_window == core_api::get_main_window();
     return false;
 }
 
-void generate_tags_task::start() {
-    // Start() is invoked from the originating dialog's UI thread.
+bool generate_tags_task::acquire_generation() {
+    PFC_ASSERT(core_api::is_main_thread());
+    if (!g_discogs || m_generation_active || m_terminal_started) return false;
+    std::lock_guard<std::mutex> guard(g_discogs->locked_tag_generation_rw_mutex);
+    if (g_discogs->locked_tag_generation) return false;
+    g_discogs->locked_tag_generation = true;
+    m_generation_active = true;
+    return true;
+}
+
+void generate_tags_task::release_generation() noexcept {
+    // A task which never acquired, or already released, cannot clear another
+    // generation's gate. No dialog access in the destructor fallback.
+    if (!m_generation_active) return;
     if (g_discogs) {
-        if (m_preview_dialog && g_discogs->preview_tags_dialog == m_preview_dialog)
-            m_owner_window = m_preview_dialog->m_hWnd;
-        else if (m_track_matching_dialog &&
-                 g_discogs->track_matching_dialog == m_track_matching_dialog)
-            m_owner_window = m_track_matching_dialog->m_hWnd;
-        else if (m_credits_dialog && g_discogs->tag_credit_dialog == m_credits_dialog)
-            m_owner_window = core_api::get_main_window();
+        std::lock_guard<std::mutex> guard(g_discogs->locked_tag_generation_rw_mutex);
+        g_discogs->locked_tag_generation = false;
     }
+    m_generation_active = false;
+}
+
+void generate_tags_task::start() {
+    PFC_ASSERT(core_api::is_main_thread());
     if (!origin_is_current()) {
         log_msg("Tag generation refused: originating dialog is not live.");
         return;
     }
-	threaded_process::g_run_modeless(
-		this,
-		threaded_process::flag_show_abort |
-		threaded_process::flag_show_delayed |
-		threaded_process::flag_show_progress |
-		threaded_process::flag_show_item,
-		core_api::get_main_window(),
-		"Generating tags..."
-	);
+    // Reserve before disabling UI: busy requests never disable a dialog.
+    if (!acquire_generation()) {
+        log_msg("tag generation is busy, try again later.");
+        return;
+    }
+    try {
+        if (m_track_matching_dialog) m_track_matching_dialog->enable(false);
+        else if (m_preview_dialog) m_preview_dialog->enable(false, true);
+        if (!origin_is_current()) { on_error(nullptr); return; }
+        threaded_process::g_run_modeless(
+            this,
+            threaded_process::flag_show_abort |
+            threaded_process::flag_show_delayed |
+            threaded_process::flag_show_progress |
+            threaded_process::flag_show_item,
+            core_api::get_main_window(), "Generating tags...");
+    } catch (...) {
+        try { on_error(nullptr); } catch (...) { release_generation(); }
+        throw;
+    }
 }
 
 void generate_tags_task::safe_run(threaded_process_status& p_status, abort_callback& p_abort) {
-
-    // Dialogs can close after the modeless task is launched.
-    if (!origin_is_current()) {
-        m_quick_abort = true; // No generation mutex has been acquired.
-        return;
-    }
-	{
-		std::lock_guard<std::mutex> guard(g_discogs->locked_tag_generation_rw_mutex);
-		if (g_discogs->locked_tag_generation) {
-			m_quick_abort = true;
-			log_msg("tag generation is busy, try again later.");
-			return;
-		}
-		else {
-			g_discogs->locked_tag_generation = true;
-		}
-	}
-
-    if (m_track_matching_dialog && origin_is_current())
-        g_discogs->track_matching_dialog->enable(false);
-    else if (m_preview_dialog && origin_is_current())
-        g_discogs->preview_tags_dialog->enable(false, true);
-
-	m_tag_writer->generate_tags(m_alt_mappings, p_status, p_abort);
+    // The worker retains only its writer and owned optional mapping input.
+    // Closure affects UI publication, not access to a destroyed dialog.
+    p_abort.check();
+    m_tag_writer->generate_tags(m_alt_mappings.get(), p_status, p_abort);
 }
 
 void generate_tags_task::on_success(HWND p_wnd) {
 
-	if (m_quick_abort) {
-		return;
-	}
+    PFC_ASSERT(core_api::is_main_thread());
+    if (!m_generation_active || m_terminal_started) return;
+    m_terminal_started = true;
     // A completed task must not silently fall through from a closed preview
     // into the legacy "write tags" branch targeting another matching dialog.
     if (!origin_is_current()) {
@@ -177,6 +186,7 @@ void generate_tags_task::on_success(HWND p_wnd) {
 	if (m_preview_dialog && m_preview_dialog->IsWindow()) {
 
 		m_preview_dialog->Enabled(true);
+        if (!origin_is_current()) { on_error(p_wnd); return; }
 
 		const size_t debug = TAGS.get_count();
 		size_t new_res_count = m_tag_writer->tag_results.get_count();
@@ -185,6 +195,7 @@ void generate_tags_task::on_success(HWND p_wnd) {
 		// pass tag writer tag mask -----------------------------------------------------------
 
 		m_preview_dialog->cb_refresh_ui_tag_results(m_tag_writer->tag_results_mask);
+        if (!origin_is_current()) { on_error(p_wnd); return; }
 
 		m_tag_writer->ResetMask();
 
@@ -219,15 +230,7 @@ void generate_tags_task::on_success(HWND p_wnd) {
 
 		}
 
-		{
-			std::lock_guard<std::mutex> guard(g_discogs->locked_tag_generation_rw_mutex);
-			if (g_discogs->locked_tag_generation) {
-				g_discogs->locked_tag_generation = false;
-			}
-			else {
-				//.. should not be here
-			}
-		}
+
 	}
 
 	else if (m_show_preview_dialog) {
@@ -235,31 +238,24 @@ void generate_tags_task::on_success(HWND p_wnd) {
 		// create/show preview and hide track matching dialog
 		if (m_track_matching_dialog && m_track_matching_dialog->IsWindow()) {
 			m_track_matching_dialog->enable(true);
+            if (!origin_is_current()) { on_error(p_wnd); return; }
 
 			fb2k::newDialog <CPreviewTagsDialog>(core_api::get_main_window(), m_tag_writer);
 
-			m_track_matching_dialog->hide();
+			if (origin_is_current()) m_track_matching_dialog->hide();
 
 		}
 
-		{
-			std::lock_guard<std::mutex> guard(g_discogs->locked_tag_generation_rw_mutex);
-			if (g_discogs->locked_tag_generation) {
-				g_discogs->locked_tag_generation = false;
-			}
-			else {
-				//.. should not be here
-			}
-		}
+
 
 	}
 	else {
 
 		//destroy track matching dialog and launch write tags process
 
-		if (g_discogs->track_matching_dialog && g_discogs->track_matching_dialog->IsWindow()) {
+        if (m_track_matching_dialog && origin_is_current()) {
 
-			g_discogs->track_matching_dialog->destroy_all();
+			m_track_matching_dialog->destroy_all();
 
 			try {
 				service_ptr_t<write_tags_task> task = new service_impl_t<write_tags_task>(m_tag_writer);
@@ -271,53 +267,35 @@ void generate_tags_task::on_success(HWND p_wnd) {
 			}
 		}
 
-		{
-			std::lock_guard<std::mutex> guard(g_discogs->locked_tag_generation_rw_mutex);
-			if (g_discogs->locked_tag_generation) {
-				g_discogs->locked_tag_generation = false;
-			}
-			else {
-				//.. should not be here
-			}
-		}
+
 
 	}
+    release_generation();
 }
 
 void generate_tags_task::on_abort(HWND p_wnd) {
-
-	if (m_quick_abort) {
-		return;
-	}
-
-	m_tag_writer->ResetMask();
-
-	on_error(p_wnd);
+    on_error(p_wnd);
 }
 
-void generate_tags_task::on_error(HWND p_wnd) {
-
-	std::lock_guard<std::mutex> guard(g_discogs->locked_tag_generation_rw_mutex);
-	if (g_discogs->locked_tag_generation) {
-		g_discogs->locked_tag_generation = false;
-	}
-	else {
-		//.. should not be here
-	}
-
-	m_tag_writer->ResetMask();
-	//orphan $prompt modal dialog closed?
-	//todo: global mutexes form global dialogs
-	if (origin_is_current() && m_preview_dialog) {
-
-		m_preview_dialog->enable(true, true);
-	}
-	else {
-		if (origin_is_current() && m_track_matching_dialog) {
-			m_track_matching_dialog->enable(true);
-			m_track_matching_dialog->show();
-		}
-	}
+void generate_tags_task::on_error(HWND) {
+    PFC_ASSERT(core_api::is_main_thread());
+    if (!m_generation_active || m_recovering) return;
+    m_terminal_started = true;
+    m_recovering = true;
+    // Never hold the actual mutex across native window/message dispatch.
+    try {
+        m_tag_writer->ResetMask();
+        if (origin_is_current() && m_preview_dialog) {
+            m_preview_dialog->enable(true, true);
+        } else if (origin_is_current() && m_track_matching_dialog) {
+            m_track_matching_dialog->enable(true);
+            if (origin_is_current()) m_track_matching_dialog->show();
+        }
+    } catch (...) {
+        release_generation();
+        throw;
+    }
+    release_generation();
 }
 
 // Only called on the UI thread, while the physical-write lease excludes

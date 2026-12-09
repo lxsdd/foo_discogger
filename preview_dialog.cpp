@@ -232,6 +232,7 @@ inline bool get_diff_release_name(TagWriter_ptr tag_writer, pfc::string8& rel_de
 }
 
 CPreviewTagsDialog::~CPreviewTagsDialog() {
+    m_preview_owner.close();
 
 	awt_update_mod_flag(/*fromFlag*/false);
 
@@ -918,6 +919,7 @@ void CPreviewTagsDialog::pushcfg() {
 }
 
 LRESULT CPreviewTagsDialog::OnDestroy(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
+    m_preview_owner.close();
 	pushcfg();
 
 	if (g_discogs->tag_mappings_dialog &&
