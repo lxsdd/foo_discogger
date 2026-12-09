@@ -4306,6 +4306,16 @@ print("PASS: original OAuth ownership, allocation, concurrent signing and stale 
 title_guard = matching.split('bool TagWriter::conflicting_track_title_hints(', 1)[1].split('int TagWriter::route_discogs_track_order(', 1)[0]
 assert 'get_total_track_count()' not in title_guard
 assert 'if (!disc) return true;' in title_guard
+assert 'info.meta_get_count_by_name("ARTIST") != 1' in title_guard
+assert 'other.id == target.id' in title_guard and 'complete && alternatives == 1' in title_guard
+assert 'track->has_explicit_track_artists' in title_guard
+credit_parser = (root / 'discogs.cpp').read_text(encoding='utf-8-sig')
+assert 'track->has_explicit_track_artists = true;' in credit_parser
+assert credit_parser.count('->has_explicit_track_artists = false;') == 2
+assert 'rt->has_explicit_track_artists = has_explicit_track_artists;' in (root / 'discogs.h').read_text(encoding='utf-8-sig')
+assert 'Native composite track retained single-credit provenance' in (root / 'track_matching_dialog.cpp').read_text(encoding='utf-8-sig')
+assert 'credit_case("Beta", "Alpha", MATCH_FAIL, 1);' in (root / 'track_matching_dialog.cpp').read_text(encoding='utf-8-sig')
+assert 'credit_case("Beta", "Alpha", MATCH_FAIL, 2);' in (root / 'track_matching_dialog.cpp').read_text(encoding='utf-8-sig')
 assert 'tests/title_veto_original_test.py' in workflow
 assert 'tests/title_veto_original_test.py' in native_units
 assert '--compiler cl' in native_units

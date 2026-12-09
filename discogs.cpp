@@ -1856,6 +1856,8 @@ bool parseAllTrackPositions(pfc::array_t<ReleaseTrack_ptr>& intermediate_tracks,
 					// merge subrack precond 2
 					if (disc->tracks.get_count()) {
 
+                        // A merged title no longer represents one explicit track credit.
+                        disc->tracks[disc->tracks.get_count() - 1]->has_explicit_track_artists = false;
                         // A malformed member must not disappear behind a valid
                         // index duration when subtracks are merged for review.
                         int member_seconds = 0;
@@ -1898,6 +1900,7 @@ bool parseAllTrackPositions(pfc::array_t<ReleaseTrack_ptr>& intermediate_tracks,
                 if (!track->try_duration_seconds(member_seconds)) member_seconds = -1;
                 discogger_matching::accumulate_duration(
                     disc->tracks[disc->tracks.get_size() - 1]->discogs_hidden_duration_seconds, member_seconds);
+                disc->tracks[disc->tracks.get_size() - 1]->has_explicit_track_artists = false;
 
 				//ignore silence, otherwise move to track's hiddens
 				if (!track->title.equals("(silence)")) {
@@ -2013,6 +2016,7 @@ void Discogs::parseReleaseTrack(json_t* element, pfc::array_t<ReleaseTrack_ptr>&
 	json_t* artists = json_object_get(element, "artists");
 	if (artists) {
 		parseReleaseArtists(artists, track->artists);
+        track->has_explicit_track_artists = true;
 	}
 	else if (has_artists) {
 		for (size_t i = 0; i < has_artists->artists.get_count(); i++) {

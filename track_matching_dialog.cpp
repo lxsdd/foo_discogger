@@ -752,7 +752,9 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
                            discogger_match_policy::review_reason expected_reason = discogger_match_policy::review_reason::none,
                            const char* other_local = nullptr, const char* other_remote = nullptr,
                            const char* additional_title = nullptr,
-                           const char* first_country = nullptr, const char* second_country = nullptr) {
+                           const char* first_country = nullptr, const char* second_country = nullptr,
+                           const char* first_artist = nullptr, const char* second_artist = nullptr,
+                           const char* additional_artist = nullptr) {
         CONF.match_tracks_using_duration = duration;
         CONF.match_tracks_using_number = numbering;
         CONF.assume_tracks_sorted = assumption;
@@ -775,6 +777,10 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
             const char* local = i == 0 ? local_version : other_local;
             if (local) info.meta_set("TITLE", local);
             if (i == 0 && additional_title) info.meta_add("TITLE", additional_title);
+            info.meta_remove_field("ARTIST");
+            const char* artist = i == 0 ? first_artist : second_artist;
+            if (artist) info.meta_set("ARTIST", artist);
+            if (i == 0 && additional_artist) info.meta_add("ARTIST", additional_artist);
             info.meta_remove_field("DISCOGS_COUNTRY");
             const char* country = i == 0 ? first_country : second_country;
             if (country) info.meta_set("DISCOGS_COUNTRY", country);
@@ -1008,6 +1014,46 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         check(180, 120, 120, 180, 0, 0, MATCH_SUCCESS, true, true, true,
               "Sunset", "Sunset", nullptr, nullptr, nullptr, nullptr, false,
               review_reason::none, "Sunrise", "Sunrise");
+        // Compilation: an exact duplicate title alone is neutral, but two
+        // distinct single explicit track credits can contradict the assignment.
+        auto artist_a = std::make_shared<Artist>("42001");
+        auto artist_b = std::make_shared<Artist>("42002");
+        auto credit_a = std::make_shared<ReleaseArtist>("42001", artist_a);
+        auto credit_b = std::make_shared<ReleaseArtist>("42002", artist_b);
+        credit_a->name = "Alpha"; credit_b->name = "Beta";
+        disc->tracks[0]->artists.append_single(credit_a);
+        disc->tracks[1]->artists.append_single(credit_b);
+        disc->tracks[0]->has_explicit_track_artists = disc->tracks[1]->has_explicit_track_artists = true;
+        const auto credit_case = [&](const char* first, const char* second, int expected,
+                                     int mode = 0, const char* extra = nullptr) {
+            check(120, 180, 120, 180, 0, 0, expected, false, true, mode == 0,
+                  "Shared Title", "Shared Title", nullptr, nullptr,
+                  mode == 1 ? "1" : nullptr, mode == 1 ? "2" : nullptr, mode == 1,
+                  expected == MATCH_FAIL ? review_reason::title : review_reason::none,
+                  "Shared Title", "Shared Title", nullptr, nullptr, nullptr, first, second, extra);
+        };
+        credit_case("Alpha", "Beta", MATCH_SUCCESS);
+        credit_case("Beta", "Alpha", MATCH_FAIL);
+        credit_case("Beta", "Alpha", MATCH_FAIL, 1);
+        credit_case("Beta", "Alpha", MATCH_FAIL, 2);
+        credit_case(" alpha ", "BETA", MATCH_SUCCESS, 1);
+        credit_case("Alpha", "Beta", MATCH_ASSUME, 2);
+        credit_case("Beta", nullptr, MATCH_SUCCESS, 0, "Alpha");
+        credit_case("Unknown", "Other", MATCH_SUCCESS);
+        credit_b->anv = "Alias";
+        credit_case("Beta", "Alpha", MATCH_SUCCESS);
+        credit_b->anv = "";
+        credit_b->id = "042001";
+        credit_case("Beta", "Alpha", MATCH_SUCCESS);
+        credit_b->id = "42002";
+        disc->tracks[1]->has_explicit_track_artists = false;
+        credit_case("Beta", "Alpha", MATCH_SUCCESS);
+        disc->tracks[1]->has_explicit_track_artists = true;
+        credit_case("Beta", "Alpha", MATCH_FAIL);
+        credit_case("Alpha", "Beta", MATCH_SUCCESS);
+        disc->tracks[0]->artists.set_size(0);
+        disc->tracks[1]->artists.set_size(0);
+        disc->tracks[0]->has_explicit_track_artists = disc->tracks[1]->has_explicit_track_artists = false;
         // Short explicit titles use exact base identity, not the discovery minimum.
         check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, true,
               "Go (Radio Edit)", "Go (Extended Mix)", nullptr, nullptr, nullptr, nullptr, false,
@@ -1504,6 +1550,39 @@ static void runner_qa_tracklist_transaction(metadb_handle_list_cref files) {
             JSONParser input{pfc::string8(raw.c_str())};
             parseAllReleaseTracks(input.root, true, release->formats, release.get(), release.get(), release.get());
         };
+        // Real JSON parser distinguishes inherited album credits from explicit
+        // track credits, and erases provenance for composite rows.
+        {
+            auto credit_release = std::make_shared<Release>("411005");
+            credit_release->formats = release->formats;
+            credit_release->discogs_total_discs = 1;
+            auto inherited_artist = std::make_shared<Artist>("42003");
+            auto inherited_credit = std::make_shared<ReleaseArtist>("42003", inherited_artist);
+            inherited_credit->name = "Album Artist";
+            credit_release->artists.append_single(inherited_credit);
+            const auto parse_credit = [&](const char* json) {
+                JSONParser input{pfc::string8(json)};
+                parseAllReleaseTracks(input.root, true, credit_release->formats,
+                    credit_release.get(), credit_release.get(), credit_release.get());
+            };
+            parse_credit(R"([{"type_":"track","position":"1","title":"Shared Title","duration":"2:00","artists":[{"id":42001,"name":"Alpha"}]},{"type_":"track","position":"2","title":"Shared Title","duration":"3:00"},{"type_":"track","position":"3","title":"Shared Title","duration":"4:00","artists":[{"id":42002,"name":"Beta"}]}])");
+            if (credit_release->discs.get_count() != 1 || credit_release->get_total_track_count() != 3)
+                throw std::runtime_error("Native track credit parser topology failed");
+            const auto& credit_tracks = credit_release->discs[0]->tracks;
+            if (!credit_tracks[0]->has_explicit_track_artists ||
+                credit_tracks[1]->has_explicit_track_artists ||
+                !credit_tracks[2]->has_explicit_track_artists ||
+                credit_tracks[1]->artists.get_count() != 1 ||
+                credit_tracks[1]->artists[0] != inherited_credit)
+                throw std::runtime_error("Native track credit provenance failed");
+            const std::unique_ptr<ReleaseTrack> copied(credit_tracks[0]->clone());
+            if (!copied->has_explicit_track_artists)
+                throw std::runtime_error("Native cloned track lost explicit credit provenance");
+            parse_credit(R"([{"type_":"heading","title":"OldHeading","duration":"2:00"},{"type_":"index","position":"1","title":"OldIndex","duration":"2:00","sub_tracks":[{"type_":"track","position":"1.1","title":"Old-A","duration":"","artists":[{"id":42001,"name":"Alpha"}]},{"type_":"track","position":"1.2","title":"Old-B","duration":"","artists":[{"id":42002,"name":"Beta"}]}]},{"type_":"track","position":"2","title":"Old-second","duration":"3:00"}])");
+            if (credit_release->discs.get_count() != 1 || credit_release->get_total_track_count() != 2 ||
+                credit_release->discs[0]->tracks[0]->has_explicit_track_artists)
+                throw std::runtime_error("Native composite track retained single-credit provenance");
+        }
         const auto match = [&](bool populated) {
             TagWriter writer(std::make_shared<file_info_manager>(selected), release);
             writer.match_tracks();

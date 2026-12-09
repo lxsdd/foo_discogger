@@ -556,6 +556,8 @@ namespace Discogs
 	{
 	public:
 		pfc::string8 title;
+        // True only for explicit provider track credits, never inherited or merged.
+        bool has_explicit_track_artists = false;
 		pfc::string8 title_index;
 		pfc::array_t<pfc::string8> subtrack_durations;
 		pfc::string8 title_subtrack;
@@ -675,6 +677,7 @@ namespace Discogs
 			rt->disc_track_two_sided = disc_track_two_sided;
 			rt->disc_track_side = disc_track_side;
 			rt->artists = artists;
+            rt->has_explicit_track_artists = has_explicit_track_artists;
 			rt->credits = credits;
 			return rt;
 		}
