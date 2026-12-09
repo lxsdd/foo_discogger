@@ -501,7 +501,7 @@ public:
 
 private:
 	imgpairs m_small_art{};
-    void release_bitmaps() noexcept;
+    void release_images() noexcept;
 	std::pair<pfc::string8, pfc::string8> m_temp_file_names;
 	CTrackMatchingDialog* m_dialog;
     HWND m_owner_window = nullptr;

@@ -447,6 +447,34 @@ const size_t FLAG_FIRST_COL = 3;
 
 typedef std::pair<std::pair<HICON, HBITMAP>, std::pair<HICON, HBITMAP>> imgpairs;
 
+// Image lists borrow bitmaps. Presenters retain the actual icons.
+inline void release_preview_icons(std::pair<HICON, HICON>& icons) noexcept {
+    const auto first = icons.first;
+    const auto second = icons.second;
+    icons = {};
+    if (first) DestroyIcon(first);
+    if (second && second != first) DestroyIcon(second);
+}
+inline void release_preview_images(imgpairs& images) noexcept {
+    std::pair<HICON, HICON> icons{images.first.first, images.second.first};
+    const auto small = images.first.second;
+    const auto mini = images.second.second;
+    images = {};
+    release_preview_icons(icons);
+    if (small) DeleteObject(small);
+    if (mini && mini != small) DeleteObject(mini);
+}
+inline void take_preview_icons(std::pair<HICON, HICON>& destination, imgpairs& source) noexcept {
+    release_preview_icons(destination);
+    destination = {source.first.first, source.second.first};
+    source.first.first = nullptr;
+    source.second.first = nullptr;
+}
+struct scoped_preview_images {
+    imgpairs& images;
+    ~scoped_preview_images() { release_preview_images(images); }
+};
+
 imgpairs MemoryBlockToTmpBitmap(std::pair<pfc::string8, pfc::string8> n8_cache_paths, /*size_t pos,*/ MemoryBlock small_art);
 imgpairs GenerateTmpBitmapsFromRealSize(pfc::string8 release_id, size_t pos, pfc::string8 source_full_path, std::pair<pfc::string8, pfc::string8> &temp_file_names);
 std::pair<pfc::string8, pfc::string8> ReadDimSizeFromFile(pfc::string8 path, pfc::string8 file_name);

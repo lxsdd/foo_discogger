@@ -2413,36 +2413,28 @@ bool process_file_artwork_preview_callback::owner_is_current() const {
     return current_track_preview_owner(m_dialog, m_owner_window, m_completion);
 }
 
-void process_file_artwork_preview_callback::release_bitmaps() noexcept {
-    // The presenter copies image handles. The worker owns these four
-    // temporaries on every terminal path, regardless of dialog lifetime.
-    const HBITMAP bitmaps[] = {m_small_art.first.first, m_small_art.first.second,
-                              m_small_art.second.first, m_small_art.second.second};
-    m_small_art = {};
-    for (size_t i = 0; i < 4; ++i) {
-        if (!bitmaps[i]) continue;
-        bool duplicate = false;
-        for (size_t j = 0; j < i; ++j) duplicate |= bitmaps[j] == bitmaps[i];
-        if (!duplicate) DeleteObject(bitmaps[i]);
-    }
+void process_file_artwork_preview_callback::release_images() noexcept {
+    // Transferred icons have been cleared. Stale/failed callbacks still
+    // own every untransferred handle, independent of the dialog lifetime.
+    release_preview_images(m_small_art);
 }
 
-process_file_artwork_preview_callback::~process_file_artwork_preview_callback() { release_bitmaps(); }
+process_file_artwork_preview_callback::~process_file_artwork_preview_callback() { release_images(); }
 
 void process_file_artwork_preview_callback::finish_preview(bool present) {
     if (!m_completion.take() || !owner_is_current()) {
-        release_bitmaps();
+        release_images();
         return;
     }
     try {
         if (present)
             m_dialog->process_file_artwork_preview_done(m_release, m_items, m_img_ndx, m_bartist, m_request_version, m_small_art, m_temp_file_names);
     } catch (...) {
-        release_bitmaps();
+        release_images();
         if (owner_is_current()) m_dialog->pending_previews_done(1);
         throw;
     }
-    release_bitmaps();
+    release_images();
     if (owner_is_current()) m_dialog->pending_previews_done(1);
 }
 

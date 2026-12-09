@@ -2551,9 +2551,10 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
         for (size_t i = 0; i < 3; ++i) {
             remote.emplace_back(new service_impl_t<process_artwork_preview_callback>(&dialog, release, 0, false, true, false, 0));
             local.emplace_back(new service_impl_t<process_file_artwork_preview_callback>(&dialog, release, files, 0, false, 0));
-            local.back()->m_small_art.first.first = CreateBitmap(1, 1, 1, 1, nullptr);
-            if (!local.back()->m_small_art.first.first)
-                throw std::runtime_error("Native preview QA bitmap creation failed.");
+            local.back()->m_small_art.first.first = CopyIcon(LoadIcon(nullptr, IDI_APPLICATION));
+            local.back()->m_small_art.first.second = CreateBitmap(1, 1, 1, 1, nullptr);
+            if (!local.back()->m_small_art.first.first || !local.back()->m_small_art.first.second)
+                throw std::runtime_error("Native preview QA icon/bitmap creation failed.");
         }
         const auto previous_owner = dialog.preview_owner_ticket();
         dialog.DestroyWindow();
@@ -2565,13 +2566,52 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
         try {
             reopened.m_pending_previews = 7;
             remote[0]->on_success(nullptr); remote[1]->on_error(nullptr); remote[2]->on_abort(nullptr);
-            local[0]->on_success(nullptr); local[1]->on_error(nullptr); local[2]->on_abort(nullptr);
+            for (size_t i = 0; i < local.size(); ++i) {
+                const auto icon = local[i]->m_small_art.first.first;
+                const auto bitmap = local[i]->m_small_art.first.second;
+                if (i == 0) local[i]->on_success(nullptr);
+                else if (i == 1) local[i]->on_error(nullptr);
+                else local[i]->on_abort(nullptr);
+                ICONINFO info{};
+                if (GetIconInfo(icon, &info)) {
+                    if (info.hbmMask) DeleteObject(info.hbmMask);
+                    if (info.hbmColor) DeleteObject(info.hbmColor);
+                    throw std::runtime_error("Delayed native preview leaked a real icon.");
+                }
+                if (GetObjectType(bitmap) != 0)
+                    throw std::runtime_error("Delayed native preview leaked a real bitmap.");
+            }
             if (reopened.m_pending_previews != 7 || dialog.m_pending_previews != 10)
                 throw std::runtime_error("Delayed native preview touched closed or replacement owner.");
             for (const auto& callback : local)
                 if (callback->m_small_art.first.first || callback->m_small_art.first.second ||
                     callback->m_small_art.second.first || callback->m_small_art.second.second)
                     throw std::runtime_error("Delayed native preview retained bitmap ownership.");
+            // Test the same transfer helper and actual presenter destructor.
+            imgpairs transfer{};
+            scoped_preview_images transfer_owner{transfer};
+            transfer.first.first = CopyIcon(LoadIcon(nullptr, IDI_APPLICATION));
+            if (!transfer.first.first)
+                throw std::runtime_error("Native preview transfer icon creation failed.");
+            const auto transferred = transfer.first.first;
+            {
+                files_artwork_presenter retained_presenter;
+                retained_presenter.m_vicons.resize(1);
+                take_preview_icons(retained_presenter.m_vicons.at(0), transfer);
+                release_preview_images(transfer);
+                ICONINFO retained{};
+                const bool valid = GetIconInfo(transferred, &retained) != FALSE;
+                if (retained.hbmMask) DeleteObject(retained.hbmMask);
+                if (retained.hbmColor) DeleteObject(retained.hbmColor);
+                if (transfer.first.first || !valid)
+                    throw std::runtime_error("Presenter lost transferred preview icon.");
+            }
+            ICONINFO retired{};
+            if (GetIconInfo(transferred, &retired)) {
+                if (retired.hbmMask) DeleteObject(retired.hbmMask);
+                if (retired.hbmColor) DeleteObject(retired.hbmColor);
+                throw std::runtime_error("Presenter retained icon after destruction.");
+            }
             log_msg("DISCOGGER_NATIVE_PREVIEW_OWNER_LIFETIME_QA=PASS");
         } catch (...) { reopened.DestroyWindow(); throw; }
         reopened.DestroyWindow();
@@ -2946,7 +2986,7 @@ void CTrackMatchingDialog::process_artwork_preview_done(const Release_ptr& reque
 	bool res = m_coord.show_artwork_preview(img_ndx, art_source, callback_small_art);
 }
 
-void CTrackMatchingDialog::process_file_artwork_preview_done(const Release_ptr& requested_release, const metadb_handle_list& requested_items, size_t img_ndx, bool artist_art, std::uint64_t request_version, imgpairs callback_pair_hbitmaps, std::pair<pfc::string8, pfc::string8> temp_file_names) {
+void CTrackMatchingDialog::process_file_artwork_preview_done(const Release_ptr& requested_release, const metadb_handle_list& requested_items, size_t img_ndx, bool artist_art, std::uint64_t request_version, imgpairs& callback_pair_hbitmaps, std::pair<pfc::string8, pfc::string8> temp_file_names) {
 	// A file swap with the same row count must not receive the old artwork.
 	if (!m_file_preview_versions.matches(img_ndx, artist_art, request_version) ||
 		!discogger_ui::preview_source_matches(requested_release, m_tag_writer->GetRelease(), &requested_items, &m_tag_writer->m_finfo_manager->items)) {

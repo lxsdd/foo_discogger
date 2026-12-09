@@ -4756,6 +4756,19 @@ preview_dialog_source = (root / "track_matching_dialog.cpp").read_text(encoding=
 assert "completion.owner_alive() && window && ::IsWindow(window)" in preview_callbacks
 assert preview_callbacks.count("!m_completion.take() || !owner_is_current()") == 2
 assert "m_preview_owner.close();" in preview_dialog_source.split("LRESULT CTrackMatchingDialog::OnDestroy(", 1)[1]
-assert "~process_file_artwork_preview_callback() { release_bitmaps(); }" in preview_callbacks
+assert "~process_file_artwork_preview_callback() { release_images(); }" in preview_callbacks
+assert "release_preview_images(m_small_art);" in preview_callbacks
 assert "DISCOGGER_NATIVE_PREVIEW_OWNER_LIFETIME_QA=PASS" in preview_dialog_source
 print("PASS: artwork preview lifetime and single-shot owner completion are independent of slot versions.")
+
+# R60d: distinct handle types and explicit handoff to the actual presenter.
+preview_resources = (root / "track_matching_utils.h").read_text(encoding="utf-8-sig")
+assert "std::pair<std::pair<HICON, HBITMAP>, std::pair<HICON, HBITMAP>> imgpairs" in preview_resources
+assert "DestroyIcon(first);" in preview_resources and "DeleteObject(small);" in preview_resources
+assert "source.first.first = nullptr;" in preview_resources and "source.second.first = nullptr;" in preview_resources
+preview_presenter = (root / "track_matching_dialog_presenter.cpp").read_text(encoding="utf-8-sig")
+assert "take_preview_icons(m_vicons.at(list_param_ndx), callback_pair_memblock);" in preview_presenter
+assert "take_preview_icons(m_vicons.at(list_param_ndx), hRES);" in preview_presenter
+assert "scoped_preview_images image_owner{hRES};" in preview_presenter
+assert "GetIconInfo(icon, &info)" in preview_dialog_source and "GetObjectType(bitmap) != 0" in preview_dialog_source
+print("PASS: typed preview resource cleanup and explicit presenter ownership transfer.")
