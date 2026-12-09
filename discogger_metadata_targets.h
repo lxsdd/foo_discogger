@@ -33,12 +33,12 @@ bool capture_reviewed_artwork_identities(std::size_t count, IdentityAt identity_
                                         std::vector<std::string>& result) {
     if (!count) return false;
     std::set<std::string> seen;
-    std::vector<std::string> staged;
-    staged.reserve(count);
+    // Construct the exact number of slots up front; no incremental vector growth.
+    std::vector<std::string> staged(count);
     for (std::size_t i = 0; i < count; ++i) {
         const auto id = identity_at(i);
         if (id.empty() || !seen.insert(id).second) return false;
-        staged.push_back(id);
+        staged[i] = id;
     }
     result.swap(staged);
     return true;
