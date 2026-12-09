@@ -91,11 +91,7 @@ public:
 	}
 
 	~presenter() {
-
-		for (auto hicon : m_vicons) {
-			DeleteObject(hicon.first);
-			DeleteObject(hicon.second);
-		}
+        for (auto& icons : m_vicons) release_preview_icons(icons);
 	}
 
 	std::vector<int> Woas() { return m_conf_col_woa; }
@@ -416,13 +412,7 @@ public:
 
 	discogs_artwork_presenter() { m_ui_list = NULL; }
 
-	~discogs_artwork_presenter() {
-		for (auto hicon : m_vicons) {
-			DeleteObject(hicon.first);
-			DeleteObject(hicon.second);
-		}
-		m_vicons.clear();
-	}
+	~discogs_artwork_presenter() = default;
 
 	virtual void SetUIList(CListControlOwnerData* uilist = nullptr) override;
 
@@ -523,14 +513,7 @@ public:
 	files_artwork_presenter() {}
 
 	~files_artwork_presenter() {
-
-		for (auto hicon : m_vicons) {
-			DeleteObject(hicon.first);
-			DeleteObject(hicon.second);
-		}
-
-		m_vicons.clear();
-
+        // Base presenter releases retained icons.
 		for (auto tmp_pair : m_vtemp_files) {
 			uDeleteFile(tmp_pair.first);
 			uDeleteFile(tmp_pair.second);
@@ -590,7 +573,7 @@ public:
 	void Populate();
 	void Add_template(GUID template_guid, size_t template_size);
 	size_t AddFileArtwork(size_t img_ndx, art_src art_source,
-		imgpairs callback_mb, std::pair<pfc::string8, pfc::string8> temp_file_names);
+		imgpairs& callback_mb, std::pair<pfc::string8, pfc::string8> temp_file_names);
 
 protected:
 
@@ -729,7 +712,7 @@ public:
 	void InitFormMode(lsmode mode, UINT lvleft, UINT lvright);
 
 	bool show_artwork_preview(size_t image_ndx, art_src art_source, MemoryBlock small_art);
-	bool add_file_artwork_preview(size_t image_ndx, art_src art_source, imgpairs callback_mb,
+	bool add_file_artwork_preview(size_t image_ndx, art_src art_source, imgpairs& callback_mb,
 		std::pair<pfc::string8, pfc::string8> temp_file_names);
 
 	const foo_conf& Get_Conf();

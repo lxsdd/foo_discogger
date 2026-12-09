@@ -341,7 +341,7 @@ public:
           destination_identity_(std::move(destination_identity)), version_(std::move(version)) {}
     artwork_batch_plan(const artwork_batch_plan&) = delete;
     artwork_batch_plan& operator=(const artwork_batch_plan&) = delete;
-    bool protect_physical(const char* path) {
+    bool protect_physical(const char* path, const std::string* reviewed_identity = nullptr) {
         if (phase_ != artwork_plan_phase::building || !operations_.empty()) {
             reject(); return false;
         }
@@ -349,9 +349,11 @@ public:
             const auto key = artwork_plan_path_key(path);
             if (key.empty() || !claim_spelling(key, path) ||
                 !physical_.insert(key).second) { reject(); return false; }
+            if (reviewed_identity && !identity_) { reject(); return false; }
             if (identity_) {
                 const auto id = capture_identity(path);
-                if (id.empty() || !physical_identities_.emplace(id, key).second) { reject(); return false; }
+                if (id.empty() || (reviewed_identity && id != *reviewed_identity) ||
+                    !physical_identities_.emplace(id, key).second) { reject(); return false; }
             }
             if (version_ && capture_version(path).empty()) { reject(); return false; }
             return true;

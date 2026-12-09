@@ -4,8 +4,36 @@
 #include <map>
 #include <utility>
 #include <cstdint>
+#include <memory>
 
 namespace discogger_ui {
+// UI-thread-only instance witness. Never hold a strong reference in a
+// worker: closing the window must invalidate every outstanding callback,
+// even when both the C++ address and the HWND are reused by the next dialog.
+using preview_owner_ticket = std::weak_ptr<const unsigned char>;
+class preview_owner_lifetime {
+    std::shared_ptr<const unsigned char> token_ = std::make_shared<const unsigned char>(static_cast<unsigned char>(0));
+public:
+    preview_owner_lifetime() = default;
+    preview_owner_lifetime(const preview_owner_lifetime&) = delete;
+    preview_owner_lifetime& operator=(const preview_owner_lifetime&) = delete;
+    preview_owner_ticket ticket() const noexcept { return token_; }
+    void close() noexcept { token_.reset(); }
+};
+class preview_completion_ticket {
+    preview_owner_ticket owner_;
+    bool finished_ = false;
+public:
+    explicit preview_completion_ticket(preview_owner_ticket owner) noexcept
+        : owner_(std::move(owner)) {}
+    bool owner_alive() const noexcept { return !owner_.expired(); }
+    bool take() noexcept {
+        if (finished_) return false;
+        finished_ = true;
+        return owner_alive();
+    }
+};
+
 // Per-artwork-slot request versions distinguish a repeated refresh of the
 // same release/files from an older asynchronous completion.
 class preview_request_versions {

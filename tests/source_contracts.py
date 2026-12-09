@@ -656,7 +656,7 @@ assert ">(payload->infos_to_write, outptr)" in manager
 assert manager.index("payload->staged_infos.append_copy(wrapper->info)") < manager.index("api->update_info_async_simple(")
 assert "m_gate.finish(success" in manager
 assert "m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved)" in tasks
-assert "artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request]" in tasks
+assert "artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities]" in tasks
 assert tasks.index("artwork_after_tags = [release_id") < tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved)")
 assert "new service_impl_t<download_art_task>" in tasks[tasks.index("artwork_after_tags = [release_id"):tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved)")]
 print("PASS: dependent artwork is gated by asynchronous physical tag completion; positive/negative portable gate tests are separate.")
@@ -3080,16 +3080,20 @@ assert "discogger_cache::valid_online_page(" in artist_block
 assert "discogger_cache::valid_online_payload_count(" in artist_block
 assert "discogger_search::stage_ranked_artist_search_hit(" in artist_block
 assert "discogger_search::continue_artist_search(" in artist_block
-assert "ranked[hit.rank].push_back(hit);" in artist_block
+assert "discogger_search::prepare_artist_search_query(" in artist_block
+assert "candidates, seen_ids, prepared_query," in artist_block
+assert "discogger_search::visit_ranked_artist_search_hits(candidates, MAX_ARTISTS," in artist_block
+assert "ranked[hit.rank].push_back(hit);" not in artist_block
+assert artist_block.index("discogger_search::prepare_artist_search_query(") < artist_block.index("for (size_t page = 1;")
 assert "lowercase(title) == lowercase_query" not in artist_block
 assert "discogger_search::trim_copy(query.c_str()).empty()" in artist_block
 assert "exact_matches = std::move(empty_exact);" in artist_block
-assert "if (rank == 0) staged_exact.append_single" in artist_block
+assert "if (hit.rank == 0) staged_exact.append_single" in artist_block
 assert "rank <= 1" not in artist_block
 assert "std::make_shared<Artist>(hit.id.c_str())" in artist_block
 assert "get_artist(hit.id.c_str())" not in artist_block
 assert artist_block.index("p_abort.check();\n    exact_matches =") > artist_block.index(
-    "discogger_search::artist_search_rank_count> ranked;")
+    "discogger_search::visit_ranked_artist_search_hits(candidates, MAX_ARTISTS,")
 assert "max_artist_search_hits = max_artist_search_pages * 100" in (
     root / "discogger_artist_search_pages.h").read_text(encoding="utf-8-sig")
 for name in (".github/workflows/validation.yml", "scripts/run-msvc-unit-tests.ps1"):
@@ -3924,7 +3928,13 @@ print("PASS: complete frozen artwork planning, cross-pass destination and slot c
 # Runtime proof lives in native-artwork-identity-fixture.h (MSVC and original host).
 identity_header = (root / 'discogger_artwork_identity.h').read_text(encoding='utf-8-sig')
 identity_fixture = (root / 'tests/native-artwork-identity-fixture.h').read_text(encoding='utf-8-sig')
-assert artwork_tasks.count('discogger_write_safety::make_artwork_native_identity_reader()') == 2
+# Both artwork writers must independently provide a native identity reader.
+# Additional reviewed-selection identity checks in the initiating tag path are
+# required by META-002 and must not invalidate this per-worker contract.
+for begin, end in (("void download_art_task::safe_run(", "download_art_paths_task::download_art_paths_task"),
+                   ("void download_art_paths_task::safe_run(", "const char* download_art_paths_task::fatal_failure_context")):
+    identity_worker = artwork_tasks[artwork_tasks.index(begin):artwork_tasks.index(end)]
+    assert identity_worker.count('discogger_write_safety::make_artwork_native_identity_reader()') == 1
 assert 'GetFileInformationByHandleEx' in identity_header and 'FILE_READ_ATTRIBUTES' in identity_header
 assert 'FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE' in identity_header
 assert 'OPEN_EXISTING' in identity_header and 'MB_ERR_INVALID_CHARS' in identity_header
@@ -4553,6 +4563,23 @@ assert 'branch_state_checks = run_branch_state_qa();' in (root/'tests/native-med
 assert "$evidence.Contains('BRANCH_STATE=PASS checks=26')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: original recursive array state and native evidence wired.")
 
+# R22: preserve exact full-page membership, order and native evidence.
+full_versions_source=(root/'discogs.cpp').read_text(encoding='utf-8-sig').split('MasterRelease_ptr Discogs::stageMasterVersionPages(',1)[1].split('void Discogs::parseArtist(',1)[0]
+assert 'const bool full_versions = !(query_mode & SearchMode::AT) ||' in full_versions_source
+assert 'current.sub_releases.get_count() == 0;' in full_versions_source
+assert 'const int parse_mode = full_versions ? (query_mode & ~SearchMode::AT) : query_mode;' in full_versions_source
+assert 'if (full_versions) page_release_order.push_back(canonical_id);' in full_versions_source
+assert 'discogger_master::select_full_versions<Release_ptr>(' in full_versions_source
+assert 'check_abort();\n        result->sub_releases.move_from(prepared);' in full_versions_source
+assert 'Native full version order/membership retained stale rows.' in (root/'find_release_dialog.cpp').read_text()
+assert 'Native authoritative empty version set retained old rows.' in (root/'find_release_dialog.cpp').read_text()
+assert 'Native full version reconciliation leaked cancelled data.' in (root/'find_release_dialog.cpp').read_text()
+for runner in ('.github/workflows/validation.yml','scripts/run-msvc-unit-tests.ps1'):
+    assert 'master_full_versions_test.cpp' in (root/runner).read_text()
+assert 'FULL_VERSION_MEMBERSHIP=PASS' in (root/'tests/native-media-writer-qa.inc').read_text()
+assert "$evidence.Contains('FULL_VERSION_MEMBERSHIP=PASS')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+print("PASS: authoritative full version membership, original native evidence and test wiring.")
+
 # R13 insertion subset: authoritative plan, retry on exact prefix only.
 assert 'discogger_tree::plan_authoritative_children<mounted_param>' in tree_source
 assert 'discogger_tree::ensure_version_children<mounted_param>' in tree_source
@@ -4592,22 +4619,6 @@ assert validation.index('python scripts/verify-version-transfer-sdk.py external/
 assert validation.index('run: ./scripts/probe-official-sdk.ps1') < validation.index('run: ./scripts/build-official-sdk-libs.ps1')
 print("PASS: staged native edition replacement and SDK transfer evidence wired.")
 
-# R22: preserve exact full-page membership, order and native evidence.
-full_versions_source=(root/'discogs.cpp').read_text(encoding='utf-8-sig').split('MasterRelease_ptr Discogs::stageMasterVersionPages(',1)[1].split('void Discogs::parseArtist(',1)[0]
-assert 'const bool full_versions = !(query_mode & SearchMode::AT) ||' in full_versions_source
-assert 'current.sub_releases.get_count() == 0;' in full_versions_source
-assert 'const int parse_mode = full_versions ? (query_mode & ~SearchMode::AT) : query_mode;' in full_versions_source
-assert 'if (full_versions) page_release_order.push_back(canonical_id);' in full_versions_source
-assert 'discogger_master::select_full_versions<Release_ptr>(' in full_versions_source
-assert 'check_abort();\n        result->sub_releases.move_from(prepared);' in full_versions_source
-assert 'Native full version order/membership retained stale rows.' in (root/'find_release_dialog.cpp').read_text()
-assert 'Native authoritative empty version set retained old rows.' in (root/'find_release_dialog.cpp').read_text()
-assert 'Native full version reconciliation leaked cancelled data.' in (root/'find_release_dialog.cpp').read_text()
-for runner in ('.github/workflows/validation.yml','scripts/run-msvc-unit-tests.ps1'):
-    assert 'master_full_versions_test.cpp' in (root/runner).read_text()
-assert 'FULL_VERSION_MEMBERSHIP=PASS' in (root/'tests/native-media-writer-qa.inc').read_text()
-assert "$evidence.Contains('FULL_VERSION_MEMBERSHIP=PASS')" in (root/'scripts/host-discogger-gui.ps1').read_text()
-print("PASS: authoritative full version membership, original native evidence and test wiring.")
 
 # R24: native request admission is independent of cached preview display flags.
 assert 'm_version_restoring || m_async_master_publication' in version_expanding_frag
@@ -4635,7 +4646,7 @@ assert 'tests/pending_expansion_test.cpp' in host_wf
 assert "'pending_expansion_test.cpp'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 print("PASS: independent native master expansion intents and completion fences.")
 
-# R25: freeze the version scope before pagination changes child count.
+# R28: freeze the version scope before pagination changes child count.
 assert full_versions_source.index('const bool full_versions') < full_versions_source.index('stage_master_pages<MasterRelease_ptr>')
 assert 'parseMasterVersions(roots[page], staged.get(), parse_mode, true);' in full_versions_source
 assert 'Native empty AT master scope lost versions.' in (root/'find_release_dialog.cpp').read_text(encoding='utf-8-sig')
@@ -4663,7 +4674,6 @@ assert 'python3 tests/artwork_visible_original_test.py' in host_wf
 assert "'tests/artwork_visible_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 print("PASS: artwork visible identity and current removal mask regression wiring.")
 
-
 # R32: initial tag tracking must not adopt a contradictory master or stale position.
 tracker_scan = tree_source.split('void CFindReleaseTree::init_tracker_i(',1)[1].split('void CFindReleaseTree::init_titles(',1)[0]
 assert 'tracer.master_i = tracer.master_pos = tracer.release_pos = none;' in tracker_scan
@@ -4678,6 +4688,7 @@ assert "$evidence.Contains('TRACKER_IDENTITY=PASS')" in (root/'scripts/host-disc
 assert 'python3 tests/tree_tracker_original_test.py' in host_wf
 assert "'tests/tree_tracker_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 print("PASS: strict initial tagged master/release tracker and native evidence.")
+
 
 
 # R33: all four native presenters share a validated permutation commit.
@@ -4733,3 +4744,46 @@ assert 'removed_releases + removed_masters + removed_deleted' in negative_evict
 assert 'python3 tests/negative_cache_eviction_original_test.py' in host_wf
 assert "'tests/negative_cache_eviction_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 print("PASS: known release negative cache invalidation and original regression wiring.")
+
+# R60 META-002: separate observed tag persistence from dependent artwork authority.
+meta_chain = (root / "tasks.cpp").read_text(encoding="utf-8-sig")
+meta_review = meta_chain.split("void write_tags_task::on_success(", 1)[1].split("void write_tags_task::on_abort(", 1)[0]
+assert "capture_reviewed_artwork_identities(" in meta_review
+assert meta_review.count("reviewed_artwork_identities_match(") == 2
+assert meta_review.index("capture_reviewed_artwork_identities(") < meta_review.index("artwork_after_tags = [release_id")
+assert meta_review.index("reviewed_artwork_identities_match(", meta_review.index("artwork_after_tags = [release_id")) < meta_review.index("new service_impl_t<download_art_task>")
+meta_art_worker = meta_chain.split("void download_art_task::safe_run(", 1)[1].split("download_art_paths_task::download_art_paths_task(", 1)[0]
+assert "plan.protect_physical(items[index]->get_path(), reviewed)" in meta_art_worker
+assert "m_reviewed_identities->size() != items.get_count()" in meta_art_worker
+assert "Native rebound artwork target inherited approval." in (root / "tests/native-media-writer-qa.inc").read_text(encoding="utf-8-sig")
+print("PASS: dependent artwork keeps the complete reviewed physical selection through native plan admission.")
+
+# R60 META-001: instance lifetime checked outside the original slot-version gate.
+preview_callbacks = (root / "tasks.cpp").read_text(encoding="utf-8-sig")
+preview_dialog_source = (root / "track_matching_dialog.cpp").read_text(encoding="utf-8-sig")
+assert "completion.owner_alive() && window && ::IsWindow(window)" in preview_callbacks
+assert preview_callbacks.count("!m_completion.take() || !owner_is_current()") == 2
+assert "m_preview_owner.close();" in preview_dialog_source.split("LRESULT CTrackMatchingDialog::OnDestroy(", 1)[1]
+assert "~process_file_artwork_preview_callback() { release_images(); }" in preview_callbacks
+assert "release_preview_images(m_small_art);" in preview_callbacks
+assert "DISCOGGER_NATIVE_PREVIEW_OWNER_LIFETIME_QA=PASS" in preview_dialog_source
+print("PASS: artwork preview lifetime and single-shot owner completion are independent of slot versions.")
+
+# R60d: distinct handle types and explicit handoff to the actual presenter.
+preview_resources = (root / "track_matching_utils.h").read_text(encoding="utf-8-sig")
+assert "std::pair<std::pair<HICON, HBITMAP>, std::pair<HICON, HBITMAP>> imgpairs" in preview_resources
+assert "DestroyIcon(first);" in preview_resources and "DeleteObject(small_bitmap);" in preview_resources
+# RPC headers define small as char; do not use that identifier in this shared header.
+assert "const auto small =" not in preview_resources
+assert "source.first.first = nullptr;" in preview_resources and "source.second.first = nullptr;" in preview_resources
+preview_presenter = (root / "track_matching_dialog_presenter.cpp").read_text(encoding="utf-8-sig")
+assert "take_preview_icons(m_vicons.at(list_param_ndx), callback_pair_memblock);" in preview_presenter
+assert "take_preview_icons(m_vicons.at(list_param_ndx), hRES);" in preview_presenter
+assert "scoped_preview_images image_owner{hRES};" in preview_presenter
+assert "GetIconInfo(icon, &info)" in preview_dialog_source
+assert "GdiSetBatchLimit(1)" in preview_dialog_source
+assert "CreateDIBSection(nullptr, &info, DIB_RGB_COLORS" in preview_dialog_source
+assert "GetObjectW(bitmap, sizeof(info), &info) != 0" in preview_dialog_source
+assert "!GdiFlush() || !control_live || !control_deleted || bitmap_is_live(control_bitmap)" in preview_dialog_source
+assert "!GdiFlush() || bitmap_is_live(bitmap)" in preview_dialog_source
+print("PASS: typed preview resource cleanup and explicit presenter ownership transfer.")

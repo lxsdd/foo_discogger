@@ -644,8 +644,7 @@ void presenter::update_imagelist(size_t img_ndx, size_t max_img, std::pair<HBITM
 	if (!bupdate && !bnew_list) {
 		DeleteObject(hBmDefaultSmall);
 		DeleteObject(hBmDefaultMini);
-		DeleteObject(hRES.first);
-		DeleteObject(hRES.second);
+        // Caller retains ownership of both input bitmaps.
 		return;
 	}
 
@@ -702,12 +701,7 @@ void presenter::update_imagelist(size_t img_ndx, size_t max_img, std::pair<HBITM
 	bres = DeleteObject(hBmDefaultSmall);
 	bres = DeleteObject(hBmDefaultMini);
 
-	//non-zero = ok
-
-	if (hRES.first)
-		bres = DeleteObject(hRES.first);
-	if (hRES.second)
-		bres = DeleteObject(hRES.second);
+    // Input bitmaps are borrowed; producer releases them after copying.
 }
 
 //	TRACK PRESENTER
@@ -1205,7 +1199,7 @@ void files_artwork_presenter::Add_template(GUID template_guid, size_t template_s
 	}
 }
 size_t files_artwork_presenter::AddFileArtwork(size_t img_ndx, art_src art_source,
-	imgpairs callback_pair_memblock, std::pair<pfc::string8, pfc::string8> temp_file_names) {
+	imgpairs& callback_pair_memblock, std::pair<pfc::string8, pfc::string8> temp_file_names) {
 
 	size_t sz_res = pfc_infinite;
 	size_t list_param_ndx = img_ndx;
@@ -1241,7 +1235,7 @@ size_t files_artwork_presenter::AddFileArtwork(size_t img_ndx, art_src art_sourc
 		update_imagelist(list_param_ndx, album_art_ids::num_types(), param);
 
 		if (m_vicons.size() <= list_param_ndx) m_vicons.resize(list_param_ndx + 1);
-		m_vicons.at(list_param_ndx) = std::pair(callback_pair_memblock.first.first, callback_pair_memblock.second.first);
+		take_preview_icons(m_vicons.at(list_param_ndx), callback_pair_memblock);
 
 		std::pair<pfc::string8, pfc::string8> prev_temp_file_names = m_vtemp_files[list_param_ndx];
 		if (prev_temp_file_names.first.get_length()) {
@@ -1559,6 +1553,7 @@ bool discogs_artwork_presenter::AddArtwork(size_t img_ndx, art_src artSrc, Memor
 	// prepare bitmaps
 
 	imgpairs hRES = MemoryBlockToTmpBitmap(std::pair(n8_cache_path_small,	n8_cache_path_mini), small_art);
+    scoped_preview_images image_owner{hRES};
 	size_t list_pos = ~0;
 	size_t list_param_ndx = artSrc == art_src::alb ? img_ndx : img_ndx + m_tag_writer->GetRelease()->images.get_count();
 
@@ -1587,7 +1582,7 @@ bool discogs_artwork_presenter::AddArtwork(size_t img_ndx, art_src artSrc, Memor
 			m_vicons.resize(m_tag_writer->GetArtCount());
 		}
 
-		m_vicons.at(list_param_ndx) = std::pair(hRES.first.first, hRES.second.first);
+		take_preview_icons(m_vicons.at(list_param_ndx), hRES);
 		m_ui_list->ReloadItem(list_param_ndx);
 	}
 	return true;
@@ -1628,7 +1623,7 @@ bool coord_presenters::show_artwork_preview(size_t image_ndx, art_src art_source
 }
 
 bool coord_presenters::add_file_artwork_preview(size_t image_ndx, art_src art_source,
-	imgpairs callback_pair_hbitmaps, std::pair<pfc::string8, pfc::string8> temp_file_names) {
+	imgpairs& callback_pair_hbitmaps, std::pair<pfc::string8, pfc::string8> temp_file_names) {
 
 	size_t album_art_id = m_file_art_presenter.AddFileArtwork(image_ndx, art_source, callback_pair_hbitmaps, temp_file_names);
 	return true;

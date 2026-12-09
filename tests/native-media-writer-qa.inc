@@ -2,6 +2,7 @@
 // Never present in any ordinary user build or distributed DLL.
 #include "file_info_manager.h"
 #include "discogger_artwork_identity.h"
+#include "discogger_metadata_targets.h"
 #include "native-artwork-identity-fixture.h"
 #include "artwork_recovery_review_fixture.h"
 #include "gzip_response_fixture.h"
@@ -944,17 +945,17 @@ void run_populated_search_gui_qa() {
     out << "TRACKER_IDENTITY=PASS\n";
     out << "TREE_COORDINATE=PASS cases=10\\n";
     out << "PERSISTENT_STORE=PASS checks=" << store_checks << " writes=1000\\n";
-    out << "TREE_FORMATTER_IDENTITY=PASS\\n";
-    out << "TREE_VERSION_INSERT=PASS\\n";
-    out << "TREE_VERSION_REPLACEMENT=PASS\\n";
-    out << "FULL_VERSION_MEMBERSHIP=PASS\\n";
-    out << "VERSION_EXPAND_ADMISSION=PASS\\n";
-    out << "MASTER_VERSION_SCOPE=PASS\n";
     out << "FORMATTER_BOUNDS=PASS checks=" << formatter_bounds_checks << "\\n";
     out << "FORMATTER_ARITHMETIC=PASS checks=" << formatter_arithmetic_checks << "\\n";
     out << "ENCODED_ARRAY=PASS checks=" << encoded_array_checks << "\\n";
     out << "JOIN_DELIMITER=PASS checks=" << join_delimiter_checks << "\\n";
     out << "BRANCH_STATE=PASS checks=" << branch_state_checks << "\\n";
+    out << "TREE_FORMATTER_IDENTITY=PASS\\n";
+    out << "FULL_VERSION_MEMBERSHIP=PASS\n";
+    out << "TREE_VERSION_INSERT=PASS\n";
+    out << "TREE_VERSION_REPLACEMENT=PASS\n";
+    out << "VERSION_EXPAND_ADMISSION=PASS\n";
+    out << "MASTER_VERSION_SCOPE=PASS\n";
     out.flush();
     if (!out) throw std::runtime_error("Could not flush synthetic GUI evidence.");
 }
@@ -1480,6 +1481,30 @@ void run_disposable_partial_write_audit_qa() {
     if (rebound.requested != 1 || rebound.original != 1 ||
         rebound.identity_rebound != 1 || rebound.identity_retained != 1)
         throw std::runtime_error("Equal metadata on a different file lost identity distinction.");
+    // The existing disposable physical copy carries requested metadata but
+    // is not the previously reviewed object. It cannot inherit artwork
+    // authority; the original mixed write/no-op selection is checked in full.
+    {
+        auto identify = discogger_write_safety::make_artwork_native_identity_reader();
+        const auto current_first = identify(paths[0].c_str());
+        const auto current_second = identify(paths[1].c_str());
+        const std::vector<std::string> reviewed{current_first, current_second};
+        const auto original_paths = [&](size_t i){return paths[i].c_str();};
+        const auto replaced_paths = [&](size_t i){return i == 0 ? copy_path.c_str() : paths[i].c_str();};
+        if (!discogger_write_safety::reviewed_artwork_identities_match(reviewed, 2, original_paths, identify) ||
+            discogger_write_safety::reviewed_artwork_identities_match(reviewed, 2, replaced_paths, identify))
+            throw std::runtime_error("Native dependent artwork review binding lost.");
+        discogger_write_safety::artwork_journal journal;
+        discogger_write_safety::artwork_batch_plan plan(journal, identify);
+        if (plan.protect_physical(copy_path.c_str(), &reviewed[0]) ||
+            plan.phase() != discogger_write_safety::artwork_plan_phase::rejected)
+            throw std::runtime_error("Native rebound artwork target inherited approval.");
+        discogger_write_safety::artwork_journal retained;
+        discogger_write_safety::artwork_batch_plan retained_plan(retained, identify);
+        if (!retained_plan.protect_physical(paths[0].c_str(), &reviewed[0]) ||
+            !retained_plan.protect_physical(paths[1].c_str(), &reviewed[1]))
+            throw std::runtime_error("Native retained artwork identities rejected.");
+    }
     const auto saved_identity = payload.submitted_identities[0];
     payload.submitted_identities[0].clear();
     const auto missing = discogger_audit_failed_write(payload);

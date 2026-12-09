@@ -10,6 +10,7 @@
 // Simulate Windows.h's min() macro during SDK header compilation.
 #define min(a,b) forbidden_windows_min_macro
 #include "../discogger_artwork_noop.h"
+#include "../discogger_metadata_targets.h"
 #include "artwork_recovery_review_fixture.h"
 #undef min
 
@@ -323,6 +324,56 @@ void artwork_native_plan_cases() {
     using namespace discogger_write_safety;
     using admission = artwork_plan_admission;
     using phase = artwork_plan_phase;
+    // Mixed metadata-write/no-op selection: the complete review witness
+    // remains required after tag completion and at artwork plan admission.
+    {
+        const std::vector<std::string> expected{"first", "second"};
+        std::vector<std::string> reviewed{"unchanged"};
+        assert(capture_reviewed_artwork_identities(2, [&](std::size_t i){return expected[i];}, reviewed));
+        assert(reviewed == expected);
+        assert(!capture_reviewed_artwork_identities(2, [](std::size_t){return std::string("duplicate");}, reviewed));
+        assert(reviewed == expected);
+        assert(!capture_reviewed_artwork_identities(2, [](std::size_t i){return i ? std::string{} : std::string("first");}, reviewed));
+        assert(!capture_reviewed_artwork_identities(0, [](std::size_t){return std::string{};}, reviewed));
+        assert(reviewed == expected);
+        const char* paths[] = {"C:/first.mp3", "C:/second.flac"};
+        const auto path_at = [&](std::size_t i){return paths[i];};
+        std::map<std::string,std::string> ids{{paths[0],expected[0]}, {paths[1],expected[1]}};
+        const auto identify = [&](const char* path){return ids.at(path);};
+        assert(reviewed_artwork_identities_match(reviewed, 2, path_at, identify));
+        assert(!reviewed_artwork_identities_match(reviewed, 1, path_at, identify));
+        assert(!reviewed_artwork_identities_match(reviewed, 0, path_at, identify));
+        for (std::size_t i = 0; i < 2; ++i) {
+            // Both the submitted and the untouched target can be rebound.
+            ids[paths[i]] = "replacement";
+            assert(!reviewed_artwork_identities_match(reviewed, 2, path_at, identify));
+            artwork_journal journal;
+            artwork_batch_plan batch(journal, identify);
+            if (i) assert(batch.protect_physical(paths[0], &reviewed[0]));
+            assert(!batch.protect_physical(paths[i], &reviewed[i]));
+            assert(batch.phase() == phase::rejected);
+            ids[paths[i]] = expected[i];
+        }
+        ids[paths[1]] = expected[0];
+        assert(!reviewed_artwork_identities_match(reviewed, 2, path_at, identify));
+        ids[paths[1]].clear();
+        assert(!reviewed_artwork_identities_match(reviewed, 2, path_at, identify));
+        ids[paths[1]] = expected[1];
+        artwork_journal no_provider;
+        artwork_batch_plan no_identity(no_provider);
+        assert(!no_identity.protect_physical(paths[0], &reviewed[0]));
+        artwork_journal ready;
+        artwork_batch_plan admitted(ready, identify);
+        assert(admitted.protect_physical(paths[0], &reviewed[0]));
+        assert(admitted.protect_physical(paths[1], &reviewed[1]));
+        int dispatched = 0;
+        assert(admitted.stage(paths[0], "front", "image", true, 0, [&]{++dispatched;return true;}) == admission::added);
+        // Replacement after admission still fails the original final checks.
+        ids[paths[1]] = "replacement";
+        bool refused = false;
+        try { admitted.execute([]{}, [](std::size_t){}); } catch (const artwork_identity_error&) { refused = true; }
+        assert(refused && dispatched == 0);
+    }
     for (int mode = 0; mode < 13; ++mode) {
         std::map<std::string,std::string> ids = {{"C:/media.bin","media"}, {"C:/alias.bin","media"},
             {"C:/cover.jpg","cover"}, {"C:/cover-alias.jpg","cover"}, {"C:/new.jpg",""}};

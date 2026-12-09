@@ -2531,8 +2531,132 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
             throw std::runtime_error("Returning to original file resurrected stale mapping");
         if (!caption.equals(uGetWindowText(label)))
             throw std::runtime_error("Returning to original file lost release caption");
-    } catch (...) { dialog.DestroyWindow(); throw; }
-    dialog.DestroyWindow();
+        // Deliver original callback methods without network or process scheduling.
+        // Success with a deliberately obsolete slot version exercises the
+        // live-owner terminal path without altering the existing artwork cache.
+        dialog.m_pending_previews = 12;
+        service_ptr_t<process_artwork_preview_callback> normal_remote =
+            new service_impl_t<process_artwork_preview_callback>(&dialog, release, 0, false, true, false, 0);
+        service_ptr_t<process_file_artwork_preview_callback> normal_local =
+            new service_impl_t<process_file_artwork_preview_callback>(&dialog, release, files, 0, false, 0);
+        normal_remote->on_success(nullptr);
+        normal_remote->on_error(nullptr);
+        normal_local->on_success(nullptr);
+        normal_local->on_abort(nullptr);
+        if (dialog.m_pending_previews != 10)
+            throw std::runtime_error("Native preview completion was not single-shot.");
+        // Test actual owned GDI objects, not a 1x1 monochrome sentinel.
+        // Disable batching only on this QA thread and restore its previous limit.
+        struct preview_qa_gdi_batch {
+            DWORD previous = GdiSetBatchLimit(1);
+            ~preview_qa_gdi_batch() { if (previous) GdiSetBatchLimit(previous); }
+        } preview_batch;
+        if (!preview_batch.previous || !GdiFlush())
+            throw std::runtime_error("Native preview QA could not synchronize GDI.");
+        auto make_qa_bitmap = []() -> HBITMAP {
+            BITMAPINFO info{};
+            info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            info.bmiHeader.biWidth = 17;
+            info.bmiHeader.biHeight = 19;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB;
+            void* pixels = nullptr;
+            auto bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+            if (!bitmap || !pixels) {
+                if (bitmap) DeleteObject(bitmap);
+                throw std::runtime_error("Native preview QA DIB creation failed.");
+            }
+            return bitmap;
+        };
+        auto bitmap_is_live = [](HBITMAP bitmap) {
+            BITMAP info{};
+            return GetObjectW(bitmap, sizeof(info), &info) != 0;
+        };
+        // Negative and positive controls on the same thread and allocation kind.
+        // If Windows cannot prove deletion, fail this gate rather than waive it.
+        const auto control_bitmap = make_qa_bitmap();
+        const bool control_live = bitmap_is_live(control_bitmap);
+        const bool control_deleted = DeleteObject(control_bitmap) != FALSE;
+        if (!GdiFlush() || !control_live || !control_deleted || bitmap_is_live(control_bitmap))
+            throw std::runtime_error("Native preview QA direct GDI deletion control failed.");
+        // Six distinct delayed completions, one success/error/abort each.
+        std::vector<service_ptr_t<process_artwork_preview_callback>> remote;
+        std::vector<service_ptr_t<process_file_artwork_preview_callback>> local;
+        for (size_t i = 0; i < 3; ++i) {
+            remote.emplace_back(new service_impl_t<process_artwork_preview_callback>(&dialog, release, 0, false, true, false, 0));
+            local.emplace_back(new service_impl_t<process_file_artwork_preview_callback>(&dialog, release, files, 0, false, 0));
+            local.back()->m_small_art.first.first = CopyIcon(LoadIcon(nullptr, IDI_APPLICATION));
+            local.back()->m_small_art.first.second = make_qa_bitmap();
+            if (!local.back()->m_small_art.first.first || !bitmap_is_live(local.back()->m_small_art.first.second))
+                throw std::runtime_error("Native preview QA icon/bitmap creation failed.");
+            for (size_t j = 0; j < i; ++j)
+                if (local[j]->m_small_art.first.second == local.back()->m_small_art.first.second)
+                    throw std::runtime_error("Native preview QA bitmaps are not distinct.");
+        }
+        const auto previous_owner = dialog.preview_owner_ticket();
+        dialog.DestroyWindow();
+        if (!previous_owner.expired())
+            throw std::runtime_error("Native preview owner survived WM_DESTROY.");
+        CTrackMatchingDialog reopened(owner, writer);
+        reopened.m_test_selection_only = true;
+        if (!reopened.Create(owner)) throw std::runtime_error("Preview owner reopen failed.");
+        try {
+            reopened.m_pending_previews = 7;
+            remote[0]->on_success(nullptr); remote[1]->on_error(nullptr); remote[2]->on_abort(nullptr);
+            for (size_t i = 0; i < local.size(); ++i) {
+                const auto icon = local[i]->m_small_art.first.first;
+                const auto bitmap = local[i]->m_small_art.first.second;
+                if (i == 0) local[i]->on_success(nullptr);
+                else if (i == 1) local[i]->on_error(nullptr);
+                else local[i]->on_abort(nullptr);
+                // Check the bitmap before GetIconInfo can allocate other GDI handles.
+                if (!GdiFlush() || bitmap_is_live(bitmap))
+                    throw std::runtime_error("Delayed native preview leaked a real bitmap, callback=" + std::to_string(i) +
+                        ", type=" + std::to_string(GetObjectType(bitmap)));
+                ICONINFO info{};
+                if (GetIconInfo(icon, &info)) {
+                    if (info.hbmMask) DeleteObject(info.hbmMask);
+                    if (info.hbmColor) DeleteObject(info.hbmColor);
+                    throw std::runtime_error("Delayed native preview leaked a real icon.");
+                }
+            }
+            if (reopened.m_pending_previews != 7 || dialog.m_pending_previews != 10)
+                throw std::runtime_error("Delayed native preview touched closed or replacement owner.");
+            for (const auto& callback : local)
+                if (callback->m_small_art.first.first || callback->m_small_art.first.second ||
+                    callback->m_small_art.second.first || callback->m_small_art.second.second)
+                    throw std::runtime_error("Delayed native preview retained bitmap ownership.");
+            // Test the same transfer helper and actual presenter destructor.
+            imgpairs transfer{};
+            scoped_preview_images transfer_owner{transfer};
+            transfer.first.first = CopyIcon(LoadIcon(nullptr, IDI_APPLICATION));
+            if (!transfer.first.first)
+                throw std::runtime_error("Native preview transfer icon creation failed.");
+            const auto transferred = transfer.first.first;
+            {
+                files_artwork_presenter retained_presenter;
+                retained_presenter.m_vicons.resize(1);
+                take_preview_icons(retained_presenter.m_vicons.at(0), transfer);
+                release_preview_images(transfer);
+                ICONINFO retained{};
+                const bool valid = GetIconInfo(transferred, &retained) != FALSE;
+                if (retained.hbmMask) DeleteObject(retained.hbmMask);
+                if (retained.hbmColor) DeleteObject(retained.hbmColor);
+                if (transfer.first.first || !valid)
+                    throw std::runtime_error("Presenter lost transferred preview icon.");
+            }
+            ICONINFO retired{};
+            if (GetIconInfo(transferred, &retired)) {
+                if (retired.hbmMask) DeleteObject(retired.hbmMask);
+                if (retired.hbmColor) DeleteObject(retired.hbmColor);
+                throw std::runtime_error("Presenter retained icon after destruction.");
+            }
+            log_msg("DISCOGGER_NATIVE_PREVIEW_OWNER_LIFETIME_QA=PASS");
+        } catch (...) { reopened.DestroyWindow(); throw; }
+        reopened.DestroyWindow();
+    } catch (...) { if (::IsWindow(dialog.m_hWnd)) dialog.DestroyWindow(); throw; }
+    if (::IsWindow(dialog.m_hWnd)) dialog.DestroyWindow();
 }
 #endif
 
@@ -2548,8 +2672,9 @@ void CTrackMatchingDialog::pending_previews_done(size_t n) {
 		completed = discogger_ui::complete_preview_jobs(m_pending_previews, n);
 	}
 	if (completed) {
+        const auto owner = preview_owner_ticket();
 		ShowWindow(SW_SHOW);
-		m_coord.Invalidate();
+        if (!owner.expired()) m_coord.Invalidate();
 	}
 }
 
@@ -2890,7 +3015,6 @@ void CTrackMatchingDialog::process_artwork_preview_done(const Release_ptr& reque
 	// A completed worker may belong to a release that is no longer selected.
 	if (!m_remote_preview_versions.matches(img_ndx, artist_art, request_version) ||
 		!discogger_ui::preview_source_matches(requested_release, m_tag_writer->GetRelease(), static_cast<const metadb_handle_list*>(nullptr), static_cast<const metadb_handle_list*>(nullptr))) {
-		pending_previews_done(1);
 		return;
 	}
 	if (!musicbrainz_mibs.empty()) {
@@ -2900,21 +3024,18 @@ void CTrackMatchingDialog::process_artwork_preview_done(const Release_ptr& reque
 	HWND lvlist = uGetDlgItem(IDC_UI_DC_ARTWORK_LIST);
 	art_src art_source = artist_art ? art_src::art : art_src::alb;
 	bool res = m_coord.show_artwork_preview(img_ndx, art_source, callback_small_art);
-	this->pending_previews_done(1);
 }
 
-void CTrackMatchingDialog::process_file_artwork_preview_done(const Release_ptr& requested_release, const metadb_handle_list& requested_items, size_t img_ndx, bool artist_art, std::uint64_t request_version, imgpairs callback_pair_hbitmaps, std::pair<pfc::string8, pfc::string8> temp_file_names) {
+void CTrackMatchingDialog::process_file_artwork_preview_done(const Release_ptr& requested_release, const metadb_handle_list& requested_items, size_t img_ndx, bool artist_art, std::uint64_t request_version, imgpairs& callback_pair_hbitmaps, std::pair<pfc::string8, pfc::string8> temp_file_names) {
 	// A file swap with the same row count must not receive the old artwork.
 	if (!m_file_preview_versions.matches(img_ndx, artist_art, request_version) ||
 		!discogger_ui::preview_source_matches(requested_release, m_tag_writer->GetRelease(), &requested_items, &m_tag_writer->m_finfo_manager->items)) {
-		pending_previews_done(1);
 		return;
 	}
 	HWND lvlist = uGetDlgItem(IDC_UI_FILE_ARTWORK_LIST);
 	art_src art_source = artist_art ? art_src::art : art_src::alb;
 
 	bool res = m_coord.add_file_artwork_preview(img_ndx, art_source, callback_pair_hbitmaps, temp_file_names);
-	this->pending_previews_done(1);
 }
 
 void CTrackMatchingDialog::process_download_art_paths_done(pfc::string8 callback_release_id,
@@ -4396,6 +4517,8 @@ void CTrackMatchingDialog::destroy_all() {
 }
 
 LRESULT CTrackMatchingDialog::OnDestroy(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
+    // Invalidate before any reentrant teardown, not only after C++ deletion.
+    m_preview_owner.close();
 
 	m_coord.PullConf(lsmode::tracks_ui, true, &m_conf);
 	m_coord.PullConf(lsmode::tracks_ui, false, &m_conf);
