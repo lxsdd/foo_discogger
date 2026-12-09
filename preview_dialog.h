@@ -8,6 +8,7 @@
 
 #include "preview_ILO.h"
 #include "tristate_skip_artwork.h"
+#include "discogger_preview_ownership.h"
 
 class CPreviewTagsDialog : public MyCDialogImpl<CPreviewTagsDialog>,
 	public CDialogResize<CPreviewTagsDialog>, public CMessageFilter,
@@ -26,6 +27,9 @@ public:
 	}
 
 	~CPreviewTagsDialog();
+    discogger_ui::preview_owner_ticket preview_owner_ticket() const noexcept {
+        return m_preview_owner.ticket();
+    }
 
 	enum {
 		IDD = IDD_DIALOG_PREVIEW_TAGS,
@@ -193,6 +197,7 @@ private:
 	bool m_cfg_bshow_stats = false;
 
 	TagWriter_ptr m_tag_writer;
+    discogger_ui::preview_owner_lifetime m_preview_owner;
 	size_t m_tw_index = 0;
 	size_t m_tw_skip = 0;
 

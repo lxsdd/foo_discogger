@@ -1126,6 +1126,16 @@ assert "g_discogs->tag_credit_dialog == m_credits_dialog" in generation_source
 generation_start = generation_source[generation_source.index("void generate_tags_task::start()"):
     generation_source.index("void generate_tags_task::safe_run(")]
 assert "if (!origin_is_current())" in generation_start
+generation_worker = generation_source[generation_source.index("void generate_tags_task::safe_run("):
+    generation_source.index("void generate_tags_task::on_success(")]
+assert "origin_is_current()" not in generation_worker and "g_discogs" not in generation_worker
+assert "->enable(" not in generation_worker and "m_tag_writer->generate_tags(m_alt_mappings.get()," in generation_worker
+assert generation_start.index("acquire_generation()") < generation_start.index("->enable(false") < generation_start.index("threaded_process::g_run_modeless(")
+assert "m_owner_ticket.expired()" in generation_source and "PFC_ASSERT(core_api::is_main_thread());" in generation_source
+assert "if (!m_generation_active || m_terminal_started) return;" in generation_source
+assert "if (!m_generation_active) return;" in generation_source
+assert "m_preview_owner.close();" in (root / "preview_dialog.cpp").read_text(encoding="utf-8-sig")
+assert "DISCOGGER_NATIVE_TAG_GENERATION_OWNER_QA=PASS" in (root / "track_matching_dialog.cpp").read_text(encoding="utf-8-sig")
 generation_success = generation_source[generation_source.index("void generate_tags_task::on_success("):
     generation_source.index("void generate_tags_task::on_abort(")]
 assert "if (!origin_is_current()) {\n        on_error(p_wnd);" in generation_success

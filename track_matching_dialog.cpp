@@ -2594,6 +2594,18 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 if (local[j]->m_small_art.first.second == local.back()->m_small_art.first.second)
                     throw std::runtime_error("Native preview QA bitmaps are not distinct.");
         }
+        // Exercise the real generation callback's owner and exclusive gate
+        // without scheduling a worker or dispatching a physical write.
+        service_ptr_t<generate_tags_task> old_generation =
+            new service_impl_t<generate_tags_task>(&dialog, writer, false);
+        service_ptr_t<generate_tags_task> busy_generation =
+            new service_impl_t<generate_tags_task>(&dialog, writer, false);
+        if (!old_generation->origin_is_current() || !old_generation->acquire_generation() ||
+            busy_generation->acquire_generation())
+            throw std::runtime_error("Native generation admission did not preserve exclusive ownership.");
+        busy_generation->on_error(nullptr);
+        if (!g_discogs->locked_tag_generation)
+            throw std::runtime_error("Unadmitted generation released the active generation gate.");
         const auto previous_owner = dialog.preview_owner_ticket();
         dialog.DestroyWindow();
         if (!previous_owner.expired())
@@ -2603,6 +2615,23 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
         if (!reopened.Create(owner)) throw std::runtime_error("Preview owner reopen failed.");
         try {
             reopened.m_pending_previews = 7;
+            if (old_generation->origin_is_current())
+                throw std::runtime_error("Native generation retained a closed owner.");
+            old_generation->on_success(nullptr);
+            if (g_discogs->locked_tag_generation || old_generation->m_generation_active)
+                throw std::runtime_error("Stale native generation did not release its own gate.");
+            service_ptr_t<generate_tags_task> new_generation =
+                new service_impl_t<generate_tags_task>(&reopened, writer, false);
+            if (!new_generation->origin_is_current() || !new_generation->acquire_generation())
+                throw std::runtime_error("Replacement native generation admission failed.");
+            old_generation->on_error(nullptr);
+            old_generation->on_abort(nullptr);
+            old_generation->on_success(nullptr);
+            if (!g_discogs->locked_tag_generation || !new_generation->m_generation_active ||
+                reopened.m_pending_previews != 7)
+                throw std::runtime_error("Stale duplicate generation completion touched the replacement owner.");
+            new_generation->release_generation();
+            log_msg("DISCOGGER_NATIVE_TAG_GENERATION_OWNER_QA=PASS");
             remote[0]->on_success(nullptr); remote[1]->on_error(nullptr); remote[2]->on_abort(nullptr);
             for (size_t i = 0; i < local.size(); ++i) {
                 const auto icon = local[i]->m_small_art.first.first;

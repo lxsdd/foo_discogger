@@ -92,14 +92,21 @@ private:
 	CPreviewTagsDialog *m_preview_dialog = nullptr;
 	CTrackMatchingDialog *m_track_matching_dialog = nullptr;
 	CTagCreditDialog *m_credits_dialog = nullptr;
-    HWND m_owner_window = nullptr; // Captured once before the modeless worker.
-    bool origin_is_current() const;
+    HWND m_owner_window = nullptr; // Captured on the UI thread.
+    discogger_ui::preview_owner_ticket m_owner_ticket;
+    bool origin_is_current() const; // UI thread only.
+    bool acquire_generation();
+    void release_generation() noexcept;
 
-	bool m_show_preview_dialog;
-	bool m_quick_abort = false;
-
-	TagWriter_ptr m_tag_writer;
-	tag_mapping_list_type* m_alt_mappings;
+    bool m_show_preview_dialog;
+    bool m_generation_active = false;
+    bool m_terminal_started = false;
+    bool m_recovering = false;
+    TagWriter_ptr m_tag_writer;
+    std::unique_ptr<tag_mapping_list_type> m_alt_mappings;
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+    friend class CTrackMatchingDialog;
+#endif
 
 	void safe_run(threaded_process_status &p_status, abort_callback &p_abort) override;
 	void on_success(HWND p_wnd) override;
