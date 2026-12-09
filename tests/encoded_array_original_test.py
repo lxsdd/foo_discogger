@@ -29,10 +29,11 @@ comparisons = '\n'.join(method(name) for name in ('_multi_longer', '_multi_not',
 def void_method(name):
     start = s.index('void string_encoded_array::' + name + '(')
     return s[start:s.index('\n}\n', start)+2]
-shape_methods = '\n'.join(void_method(name) for name in ('flatten', 'increase_width', 'split', 'force_array', 'append_item_checked', 'append_item', 'append_item_val', 'set_item')) + '\n' + method('expand_depth')
+shape_methods = '\n'.join(void_method(name) for name in ('flatten', 'increase_width', 'split', 'force_array', 'append_item_checked', 'append_item', 'append_item_val', 'set_item')) + '\n' + '\n'.join(method(name) for name in ('expand_depth', '_extend', '_append'))
 h = (ROOT/'string_encoded_array.h').read_text(encoding='utf-8-sig')
 numeric_start = h.index('inline int get_numeric_value() const {')
 numeric_parser = h[numeric_start:h.index('\n\tinline double get_numeric_double_value()', numeric_start)].strip()
+wrappers = h[h.index('inline void extend('):h.index('inline void contains(')].strip()
 fixture = r'''
 #include <algorithm>
 #include <cassert>
@@ -109,6 +110,8 @@ struct string_encoded_array {
     void force_reset(){sub_array.force_reset();value.reset();m_depth=~size_t(0);dirty=false;}
     void force_array(size_t depth=1);void append_item_checked(const string_encoded_array&,bool);
     void append_item(const string_encoded_array&);void append_item_val(const string_encoded_array);void set_item(size_t,string_encoded_array&);
+    bool _extend(const string_encoded_array&);bool _append(const string_encoded_array&);
+    RECURSIVE_WRAPPERS
     bool _pad(const string_encoded_array&,const string_encoded_array&);
     bool _pad_right(const string_encoded_array&,const string_encoded_array&);
     bool _replace_exp(const string_encoded_array&,const string_encoded_array&);
@@ -333,9 +336,35 @@ int main(int argc,char**){
     a.set_value("x");a.force_array(64);a.get_cvalue();A deep_item{pfc::string8("y")};deep_item.force_array(64);
     check(force_denied([&]{a.set_item(0,deep_item);})&&!a.dirty&&a.get_cvalue().text==force_wrap("x",64));
     }
+    {
+    const auto rec_denied=[](auto f){try{f();}catch(const string_encoding_exception&){return true;}return false;};
+    A rec_unset,rec_more{pfc::string8("more")},rec_empty,rec_nested{pfc::string8(enc({"n"}).c_str())};
+    rec_empty.force_array();
+    a.set_value("keep");
+    check(rec_denied([&]{a.shallow_append(rec_unset);})&&a.get_depth()==0&&!a.get_width()&&!a.dirty&&a.get_cvalue().text=="keep");
+    a.shallow_extend(rec_more);check(a.get_depth()==0&&!a.get_width()&&a.get_cvalue().text=="keep");
+    a.force_array();a.shallow_append(rec_more);check(a.get_cvalue().text==enc({"keep","more"}));
+    check(rec_denied([&]{a.shallow_append(rec_nested);})&&!a.dirty&&a.get_cvalue().text==enc({"keep","more"}));
+    check(rec_denied([&]{a.shallow_extend(rec_more);})&&!a.dirty&&a.get_cvalue().text==enc({"keep","more"}));
+    a.shallow_extend(rec_empty);check(!a.dirty&&a.get_cvalue().text==enc({"keep","more"}));
+    a.shallow_extend(a);check(a.get_cvalue().text==enc({"keep","more","keep","more"}));
+    a.shallow_append(a.get_citem(0));check(a.get_cvalue().text==enc({"keep","more","keep","more","keep"}));
+    a.set_value(enc({enc({"x"}),"y"}).c_str());a.shallow_extend(a);
+    check(a.get_depth()==2&&a.get_cvalue().text==enc({enc({"x"}),"y",enc({"x"}),"y"}));
+    a.set_value(enc({enc({"a","b"}),enc({"c","d"})}).c_str());
+    A rec_rows{pfc::string8(enc({"x","y"}).c_str())};a.append(rec_rows);
+    check(a.get_depth()==2&&a.get_cvalue().text==enc({enc({"a","b","x"}),enc({"c","d","y"})}));
+    A rec_extra{pfc::string8(enc({enc({"u"}),enc({"v"})}).c_str())};a.extend(rec_extra);
+    const auto rec_expected=enc({enc({"a","b","x","u"}),enc({"c","d","y","v"})});
+    check(a.get_depth()==2&&a.get_cvalue().text==rec_expected);
+    A rec_wrong{pfc::string8(enc({"x","y","z"}).c_str())};
+    check(rec_denied([&]{a.append(rec_wrong);})&&!a.dirty&&a.get_cvalue().text==rec_expected);
+    a.force_reset();a.force_array(64);A rec_deep{pfc::string8(nested(63).c_str())};
+    a.shallow_append(rec_deep);check(a.get_depth()==64&&a.get_width()==1&&a.get_cvalue().text==nested(64));
+    }
     std::cout<<"ENCODED_ARRAY_ORIGINAL_PASS checks="<<checks<<'\n';
 }
-'''.replace('SETTERS', setters).replace('ENCODER', encoder).replace('RECURSION', recursion).replace('COMPARISONS', comparisons).replace('SHAPE_METHODS', shape_methods).replace('NUMERIC_PARSER', numeric_parser)
+'''.replace('SETTERS', setters).replace('ENCODER', encoder).replace('RECURSION', recursion).replace('COMPARISONS', comparisons).replace('SHAPE_METHODS', shape_methods).replace('NUMERIC_PARSER', numeric_parser).replace('RECURSIVE_WRAPPERS', wrappers)
 with tempfile.TemporaryDirectory(prefix='discogger-encoded-array-') as tmp:
     cpp=Path(tmp)/'test.cpp'; exe=Path(tmp)/('test.exe' if a.compiler=='cl' else 'test')
     cpp.write_text(fixture, encoding='utf-8')

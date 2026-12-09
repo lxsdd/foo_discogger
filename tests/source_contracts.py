@@ -3928,7 +3928,13 @@ print("PASS: complete frozen artwork planning, cross-pass destination and slot c
 # Runtime proof lives in native-artwork-identity-fixture.h (MSVC and original host).
 identity_header = (root / 'discogger_artwork_identity.h').read_text(encoding='utf-8-sig')
 identity_fixture = (root / 'tests/native-artwork-identity-fixture.h').read_text(encoding='utf-8-sig')
-assert artwork_tasks.count('discogger_write_safety::make_artwork_native_identity_reader()') == 2
+# Both artwork writers must independently provide a native identity reader.
+# Additional reviewed-selection identity checks in the initiating tag path are
+# required by META-002 and must not invalidate this per-worker contract.
+for begin, end in (("void download_art_task::safe_run(", "download_art_paths_task::download_art_paths_task"),
+                   ("void download_art_paths_task::safe_run(", "const char* download_art_paths_task::fatal_failure_context")):
+    identity_worker = artwork_tasks[artwork_tasks.index(begin):artwork_tasks.index(end)]
+    assert identity_worker.count('discogger_write_safety::make_artwork_native_identity_reader()') == 1
 assert 'GetFileInformationByHandleEx' in identity_header and 'FILE_READ_ATTRIBUTES' in identity_header
 assert 'FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE' in identity_header
 assert 'OPEN_EXISTING' in identity_header and 'MB_ERR_INVALID_CHARS' in identity_header
@@ -4523,7 +4529,7 @@ assert 'dirty = false;' in encoded_setters
 assert 'python3 tests/encoded_array_original_test.py' in (root/'.github/workflows/validation.yml').read_text()
 assert "'tests/encoded_array_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 assert 'encoded_array_checks = run_encoded_array_qa();' in (root/'tests/native-media-writer-qa.inc').read_text()
-assert "$evidence.Contains('ENCODED_ARRAY=PASS checks=85')" in (root/'scripts/host-discogger-gui.ps1').read_text()
+assert "$evidence.Contains('ENCODED_ARRAY=PASS checks=98')" in (root/'scripts/host-discogger-gui.ps1').read_text()
 print("PASS: original encoded array replacement and native evidence wired.")
 
 # R20: original delimiter regression and native evidence are additive.
