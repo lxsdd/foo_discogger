@@ -457,12 +457,12 @@ inline void release_preview_icons(std::pair<HICON, HICON>& icons) noexcept {
 }
 inline void release_preview_images(imgpairs& images) noexcept {
     std::pair<HICON, HICON> icons{images.first.first, images.second.first};
-    const auto small = images.first.second;
-    const auto mini = images.second.second;
+    const auto small_bitmap = images.first.second;
+    const auto mini_bitmap = images.second.second;
     images = {};
     release_preview_icons(icons);
-    if (small) DeleteObject(small);
-    if (mini && mini != small) DeleteObject(mini);
+    if (small_bitmap) DeleteObject(small_bitmap);
+    if (mini_bitmap && mini_bitmap != small_bitmap) DeleteObject(mini_bitmap);
 }
 inline void take_preview_icons(std::pair<HICON, HICON>& destination, imgpairs& source) noexcept {
     release_preview_icons(destination);

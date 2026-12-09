@@ -4764,7 +4764,9 @@ print("PASS: artwork preview lifetime and single-shot owner completion are indep
 # R60d: distinct handle types and explicit handoff to the actual presenter.
 preview_resources = (root / "track_matching_utils.h").read_text(encoding="utf-8-sig")
 assert "std::pair<std::pair<HICON, HBITMAP>, std::pair<HICON, HBITMAP>> imgpairs" in preview_resources
-assert "DestroyIcon(first);" in preview_resources and "DeleteObject(small);" in preview_resources
+assert "DestroyIcon(first);" in preview_resources and "DeleteObject(small_bitmap);" in preview_resources
+# RPC headers define small as char; do not use that identifier in this shared header.
+assert "const auto small =" not in preview_resources
 assert "source.first.first = nullptr;" in preview_resources and "source.second.first = nullptr;" in preview_resources
 preview_presenter = (root / "track_matching_dialog_presenter.cpp").read_text(encoding="utf-8-sig")
 assert "take_preview_icons(m_vicons.at(list_param_ndx), callback_pair_memblock);" in preview_presenter
