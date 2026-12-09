@@ -326,6 +326,15 @@ bool TagWriter::conflicting_track_title_hints(const track_mappings_list_type& ma
     const size_t files = snapshot.size();
     std::vector<std::string> titles;
     std::vector<size_t> disc_offsets;
+    // Explicit, single track credits only. Album-level artists, aliases,
+    // combined/hidden tracks and incomplete provider credits are not evidence.
+    struct track_credit {
+        std::string title, artist, id;
+    };
+    std::vector<track_credit> credits;
+    const auto exact_text = [](const char* text) {
+        return discogger_search::ascii_lower(discogger_search::trim_copy(text));
+    };
     // Count helper dereferences discs before our null guard. Grow titles only
     // while walking the validated tree below; malformed trees fail closed.
     disc_offsets.reserve(release->discs.get_count());
@@ -337,6 +346,19 @@ bool TagWriter::conflicting_track_title_hints(const track_mappings_list_type& ma
             const auto& track = disc->tracks[t];
             if (!track) return true;
             titles.emplace_back(track->title.c_str());
+            track_credit row;
+            row.title = exact_text(track->title.c_str());
+            if (release->loaded && track->has_explicit_track_artists && track->artists.get_count() == 1 &&
+                !track->hidden_tracks.get_count()) {
+                const auto& credit = track->artists[0];
+                if (credit && !credit->anv.c_str()[0] && !credit->join.c_str()[0]) {
+                    row.artist = exact_text(credit->name.c_str());
+                    row.id = discogger_search::canonical_release_id(credit->id.c_str());
+                    if (row.artist == "various" || row.artist == "unknown artist" ||
+                        row.artist == "no artist") row.artist.clear();
+                }
+            }
+            credits.emplace_back(std::move(row));
         }
     }
     const discogger_search::track_title_identity_index identity(titles);
@@ -352,6 +374,30 @@ bool TagWriter::conflicting_track_title_hints(const track_mappings_list_type& ma
         const char* local = info.meta_get("TITLE", 0);
         const size_t assigned = disc_offsets[mapping.discogs_disc] + mapping.discogs_track;
         if (local && identity.conflicts(local, assigned)) return true;
+
+        // A duplicate title can still contradict the assigned row when the
+        // complete local TITLE + ARTIST pair identifies a different explicit
+        // track credit. This is negative evidence only, never a tie-breaker.
+        if (!local || info.meta_get_count_by_name("ARTIST") != 1) continue;
+        const char* local_artist = info.meta_get("ARTIST", 0);
+        if (!local_artist) continue;
+        const auto& target = credits[assigned];
+        if (target.title.empty() || target.artist.empty() || target.id.empty() ||
+            exact_text(local) != target.title) continue;
+        const auto artist = exact_text(local_artist);
+        if (artist.empty() || artist == target.artist) continue;
+        size_t alternatives = 0;
+        bool complete = true;
+        for (size_t j = 0; j < credits.size(); ++j) {
+            if (j == assigned || credits[j].title != target.title) continue;
+            const auto& other = credits[j];
+            if (other.artist.empty() || other.id.empty()) { complete = false; break; }
+            if (other.artist != artist) continue;
+            // Another spelling of the same Discogs artist is not a conflict.
+            if (other.id == target.id) { complete = false; break; }
+            ++alternatives;
+        }
+        if (complete && alternatives == 1) return true;
     }
     return false;
 }

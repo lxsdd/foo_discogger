@@ -31,6 +31,7 @@ harness=r'''
 #include "discogger_search_fallback.h"
 #include "discogger_result_alignment.h"
 #include "discogger_match_policy.h"
+#include "discogger_release_id.h"
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -39,19 +40,21 @@ harness=r'''
 #include <vector>
 using discogger_match_policy::review_reason;
 template<class T> struct list:std::vector<T>{using std::vector<T>::vector;size_t get_count()const{return this->size();}size_t get_size()const{return this->size();}void force_reset(){this->clear();}};
-struct Track{std::string title;};
+struct Credit{std::string id,name,anv,join;};
+struct Track{std::string title;bool has_explicit_track_artists=false;list<std::shared_ptr<Credit>> artists{};list<std::shared_ptr<Track>> hidden_tracks{};};
 struct Disc{list<std::shared_ptr<Track>> tracks;};
-struct Release{list<std::shared_ptr<Disc>> discs; COUNT };
+struct Release{list<std::shared_ptr<Disc>> discs; bool loaded=true; COUNT };
 using Release_ptr=std::shared_ptr<Release>;
 struct track_mapping{bool enabled=true;int discogs_disc=0,discogs_track=0;size_t file_index=0;};
 using track_mappings_list_type=list<track_mapping>;
 LOCATION
 struct file_info_impl{
- std::vector<std::string> titles;
+ std::vector<std::string> titles,artists;
  double length=0;
  double get_length()const{return length;}
- size_t meta_get_count_by_name(const char* key)const{assert(std::strcmp(key,"TITLE")==0);return titles.size();}
- const char* meta_get(const char* key,size_t index)const{assert(std::strcmp(key,"TITLE")==0);return titles.at(index).c_str();}
+ const std::vector<std::string>& values(const char* key)const{if(std::strcmp(key,"TITLE")==0)return titles;assert(std::strcmp(key,"ARTIST")==0);return artists;}
+ size_t meta_get_count_by_name(const char* key)const{return values(key).size();}
+ const char* meta_get(const char* key,size_t index)const{return values(key).at(index).c_str();}
 };
 using matching_file_snapshot=std::vector<std::unique_ptr<const file_info_impl>>;
 struct Item{file_info_impl info;bool readable=true,throw_read=false;mutable size_t reads=0;bool get_info(file_info_impl& out)const{++reads;if(throw_read)throw std::runtime_error("synthetic read failure");if(!readable)return false;out=info;return true;}};
@@ -202,7 +205,31 @@ int main(int argc,char** argv){
   w.m_finfo_manager->items[0]->throw_read=false;w.throw_route=false;w.match_tracks();
   assert(w.m_match_status==MATCH_SUCCESS&&w.m_track_mappings.size()==2);++cases;
  }
- assert(cases==53);std::cout<<"TITLE_VETO_ORIGINAL_PASS cases="<<cases<<'\n';
+ // Actual original publication guard: duplicate titles by different explicit track artists.
+ const auto compilation=[](){
+  auto w=fixture({"Shared Title","Shared Title"},{"Shared Title","Shared Title"});
+  for(size_t n=0;n<2;++n){
+   auto credit=std::make_shared<Credit>();credit->id=n?"42002":"42001";credit->name=n?"Beta":"Alpha";
+   w.release->discs[0]->tracks[n]->artists.push_back(credit);
+   w.release->discs[0]->tracks[n]->has_explicit_track_artists=true;
+   w.m_finfo_manager->items[n]->info.artists={n?"Alpha":"Beta"};
+  }
+  return w;
+ };
+ {auto w=compilation();outcome(w,MATCH_FAIL,review_reason::title);++cases;
+  w.m_finfo_manager->items[0]->info.artists={" alpha "};w.m_finfo_manager->items[1]->info.artists={"BETA"};
+  outcome(w,MATCH_SUCCESS,review_reason::none);++cases;}
+ {auto w=compilation();w.route_status=MATCH_ASSUME;outcome(w,MATCH_FAIL,review_reason::title);++cases;}
+ {auto w=compilation();w.edition=false;outcome(w,MATCH_FAIL,review_reason::release_id);++cases;}
+ {auto w=compilation();w.release->discs[0]->tracks[1]->artists[0]->id="042001";outcome(w,MATCH_SUCCESS,review_reason::none);++cases;}
+ {auto w=compilation();w.release->discs[0]->tracks[1]->artists[0]->anv="Alias";outcome(w,MATCH_SUCCESS,review_reason::none);++cases;}
+ {auto w=compilation();w.release->discs[0]->tracks[1]->artists[0]->id="0";outcome(w,MATCH_SUCCESS,review_reason::none);++cases;}
+ {auto w=compilation();w.release->discs[0]->tracks[1]->hidden_tracks.push_back(std::make_shared<Track>());outcome(w,MATCH_SUCCESS,review_reason::none);++cases;}
+ {auto w=compilation();w.m_finfo_manager->items[0]->info.artists={"Beta","Alpha"};w.m_finfo_manager->items[1]->info.artists.clear();outcome(w,MATCH_SUCCESS,review_reason::none);++cases;}
+ {auto w=compilation();w.m_finfo_manager->items[0]->info.artists={"Unknown"};w.m_finfo_manager->items[1]->info.artists={"Other"};outcome(w,MATCH_SUCCESS,review_reason::none);++cases;}
+ {auto w=compilation();w.release->loaded=false;outcome(w,MATCH_SUCCESS,review_reason::none);++cases;}
+ {auto w=compilation();w.release->discs[0]->tracks[1]->has_explicit_track_artists=false;outcome(w,MATCH_SUCCESS,review_reason::none);++cases;}
+ assert(cases==65);std::cout<<"TITLE_VETO_ORIGINAL_PASS cases="<<cases<<'\n';
 }
 '''.replace('COUNT',count).replace('LOCATION',location).replace('ENTRY',entry).replace('HELPER',helper).replace('CAPTURE',capture).replace('\nTOPOLOGY\n','\n'+topology+'\n').replace('TITLE_DECL',
  'bool conflicting_track_title_hints(const track_mappings_list_type&,const matching_file_snapshot&); bool conflicting_track_title_hints(const track_mappings_list_type& m){return conflicting_track_title_hints(m,capture_matching_files());}'
