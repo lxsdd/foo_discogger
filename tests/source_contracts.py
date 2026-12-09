@@ -4772,5 +4772,10 @@ preview_presenter = (root / "track_matching_dialog_presenter.cpp").read_text(enc
 assert "take_preview_icons(m_vicons.at(list_param_ndx), callback_pair_memblock);" in preview_presenter
 assert "take_preview_icons(m_vicons.at(list_param_ndx), hRES);" in preview_presenter
 assert "scoped_preview_images image_owner{hRES};" in preview_presenter
-assert "GetIconInfo(icon, &info)" in preview_dialog_source and "GetObjectType(bitmap) != 0" in preview_dialog_source
+assert "GetIconInfo(icon, &info)" in preview_dialog_source
+assert "GdiSetBatchLimit(1)" in preview_dialog_source
+assert "CreateDIBSection(nullptr, &info, DIB_RGB_COLORS" in preview_dialog_source
+assert "GetObjectW(bitmap, sizeof(info), &info) != 0" in preview_dialog_source
+assert "!GdiFlush() || !control_live || !control_deleted || bitmap_is_live(control_bitmap)" in preview_dialog_source
+assert "!GdiFlush() || bitmap_is_live(bitmap)" in preview_dialog_source
 print("PASS: typed preview resource cleanup and explicit presenter ownership transfer.")

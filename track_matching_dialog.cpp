@@ -2545,6 +2545,41 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
         normal_local->on_abort(nullptr);
         if (dialog.m_pending_previews != 10)
             throw std::runtime_error("Native preview completion was not single-shot.");
+        // Test actual owned GDI objects, not a 1x1 monochrome sentinel.
+        // Disable batching only on this QA thread and restore its previous limit.
+        struct preview_qa_gdi_batch {
+            DWORD previous = GdiSetBatchLimit(1);
+            ~preview_qa_gdi_batch() { if (previous) GdiSetBatchLimit(previous); }
+        } preview_batch;
+        if (!preview_batch.previous || !GdiFlush())
+            throw std::runtime_error("Native preview QA could not synchronize GDI.");
+        auto make_qa_bitmap = []() -> HBITMAP {
+            BITMAPINFO info{};
+            info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            info.bmiHeader.biWidth = 17;
+            info.bmiHeader.biHeight = 19;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB;
+            void* pixels = nullptr;
+            auto bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+            if (!bitmap || !pixels) {
+                if (bitmap) DeleteObject(bitmap);
+                throw std::runtime_error("Native preview QA DIB creation failed.");
+            }
+            return bitmap;
+        };
+        auto bitmap_is_live = [](HBITMAP bitmap) {
+            BITMAP info{};
+            return GetObjectW(bitmap, sizeof(info), &info) != 0;
+        };
+        // Negative and positive controls on the same thread and allocation kind.
+        // If Windows cannot prove deletion, fail this gate rather than waive it.
+        const auto control_bitmap = make_qa_bitmap();
+        const bool control_live = bitmap_is_live(control_bitmap);
+        const bool control_deleted = DeleteObject(control_bitmap) != FALSE;
+        if (!GdiFlush() || !control_live || !control_deleted || bitmap_is_live(control_bitmap))
+            throw std::runtime_error("Native preview QA direct GDI deletion control failed.");
         // Six distinct delayed completions, one success/error/abort each.
         std::vector<service_ptr_t<process_artwork_preview_callback>> remote;
         std::vector<service_ptr_t<process_file_artwork_preview_callback>> local;
@@ -2552,9 +2587,12 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
             remote.emplace_back(new service_impl_t<process_artwork_preview_callback>(&dialog, release, 0, false, true, false, 0));
             local.emplace_back(new service_impl_t<process_file_artwork_preview_callback>(&dialog, release, files, 0, false, 0));
             local.back()->m_small_art.first.first = CopyIcon(LoadIcon(nullptr, IDI_APPLICATION));
-            local.back()->m_small_art.first.second = CreateBitmap(1, 1, 1, 1, nullptr);
-            if (!local.back()->m_small_art.first.first || !local.back()->m_small_art.first.second)
+            local.back()->m_small_art.first.second = make_qa_bitmap();
+            if (!local.back()->m_small_art.first.first || !bitmap_is_live(local.back()->m_small_art.first.second))
                 throw std::runtime_error("Native preview QA icon/bitmap creation failed.");
+            for (size_t j = 0; j < i; ++j)
+                if (local[j]->m_small_art.first.second == local.back()->m_small_art.first.second)
+                    throw std::runtime_error("Native preview QA bitmaps are not distinct.");
         }
         const auto previous_owner = dialog.preview_owner_ticket();
         dialog.DestroyWindow();
@@ -2572,14 +2610,16 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 if (i == 0) local[i]->on_success(nullptr);
                 else if (i == 1) local[i]->on_error(nullptr);
                 else local[i]->on_abort(nullptr);
+                // Check the bitmap before GetIconInfo can allocate other GDI handles.
+                if (!GdiFlush() || bitmap_is_live(bitmap))
+                    throw std::runtime_error("Delayed native preview leaked a real bitmap, callback=" + std::to_string(i) +
+                        ", type=" + std::to_string(GetObjectType(bitmap)));
                 ICONINFO info{};
                 if (GetIconInfo(icon, &info)) {
                     if (info.hbmMask) DeleteObject(info.hbmMask);
                     if (info.hbmColor) DeleteObject(info.hbmColor);
                     throw std::runtime_error("Delayed native preview leaked a real icon.");
                 }
-                if (GetObjectType(bitmap) != 0)
-                    throw std::runtime_error("Delayed native preview leaked a real bitmap.");
             }
             if (reopened.m_pending_previews != 7 || dialog.m_pending_previews != 10)
                 throw std::runtime_error("Delayed native preview touched closed or replacement owner.");
