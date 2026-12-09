@@ -6,6 +6,21 @@
 #include <limits>
 
 int main() {
+    // Lifetime is orthogonal to request versions and reused window/object addresses.
+    discogger_ui::preview_owner_lifetime old_owner;
+    discogger_ui::preview_completion_ticket normal(old_owner.ticket());
+    assert(normal.owner_alive() && normal.take() && !normal.take());
+    discogger_ui::preview_completion_ticket delayed_success(old_owner.ticket());
+    discogger_ui::preview_completion_ticket delayed_error(old_owner.ticket());
+    discogger_ui::preview_completion_ticket delayed_abort(old_owner.ticket());
+    old_owner.close();
+    discogger_ui::preview_owner_lifetime new_owner;
+    discogger_ui::preview_completion_ticket new_request(new_owner.ticket());
+    assert(!delayed_success.owner_alive() && !delayed_success.take());
+    assert(!delayed_error.take() && !delayed_abort.take());
+    assert(new_request.owner_alive() && new_request.take() && !new_request.take());
+    new_owner.close();
+    assert(!new_request.owner_alive());
     using discogger_ui::choose_preview_detail;
     using discogger_ui::preview_source_matches;
     discogger_ui::preview_request_versions versions;

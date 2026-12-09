@@ -2531,8 +2531,52 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
             throw std::runtime_error("Returning to original file resurrected stale mapping");
         if (!caption.equals(uGetWindowText(label)))
             throw std::runtime_error("Returning to original file lost release caption");
-    } catch (...) { dialog.DestroyWindow(); throw; }
-    dialog.DestroyWindow();
+        // Deliver original callback methods without network or process scheduling.
+        // Success with a deliberately obsolete slot version exercises the
+        // live-owner terminal path without altering the existing artwork cache.
+        dialog.m_pending_previews = 12;
+        service_ptr_t<process_artwork_preview_callback> normal_remote =
+            new service_impl_t<process_artwork_preview_callback>(&dialog, release, 0, false, true, false, 0);
+        service_ptr_t<process_file_artwork_preview_callback> normal_local =
+            new service_impl_t<process_file_artwork_preview_callback>(&dialog, release, files, 0, false, 0);
+        normal_remote->on_success(nullptr);
+        normal_remote->on_error(nullptr);
+        normal_local->on_success(nullptr);
+        normal_local->on_abort(nullptr);
+        if (dialog.m_pending_previews != 10)
+            throw std::runtime_error("Native preview completion was not single-shot.");
+        // Six distinct delayed completions, one success/error/abort each.
+        std::vector<service_ptr_t<process_artwork_preview_callback>> remote;
+        std::vector<service_ptr_t<process_file_artwork_preview_callback>> local;
+        for (size_t i = 0; i < 3; ++i) {
+            remote.emplace_back(new service_impl_t<process_artwork_preview_callback>(&dialog, release, 0, false, true, false, 0));
+            local.emplace_back(new service_impl_t<process_file_artwork_preview_callback>(&dialog, release, files, 0, false, 0));
+            local.back()->m_small_art.first.first = CreateBitmap(1, 1, 1, 1, nullptr);
+            if (!local.back()->m_small_art.first.first)
+                throw std::runtime_error("Native preview QA bitmap creation failed.");
+        }
+        const auto previous_owner = dialog.preview_owner_ticket();
+        dialog.DestroyWindow();
+        if (!previous_owner.expired())
+            throw std::runtime_error("Native preview owner survived WM_DESTROY.");
+        CTrackMatchingDialog reopened(owner, writer);
+        reopened.m_test_selection_only = true;
+        if (!reopened.Create(owner)) throw std::runtime_error("Preview owner reopen failed.");
+        try {
+            reopened.m_pending_previews = 7;
+            remote[0]->on_success(nullptr); remote[1]->on_error(nullptr); remote[2]->on_abort(nullptr);
+            local[0]->on_success(nullptr); local[1]->on_error(nullptr); local[2]->on_abort(nullptr);
+            if (reopened.m_pending_previews != 7 || dialog.m_pending_previews != 10)
+                throw std::runtime_error("Delayed native preview touched closed or replacement owner.");
+            for (const auto& callback : local)
+                if (callback->m_small_art.first.first || callback->m_small_art.first.second ||
+                    callback->m_small_art.second.first || callback->m_small_art.second.second)
+                    throw std::runtime_error("Delayed native preview retained bitmap ownership.");
+            log_msg("DISCOGGER_NATIVE_PREVIEW_OWNER_LIFETIME_QA=PASS");
+        } catch (...) { reopened.DestroyWindow(); throw; }
+        reopened.DestroyWindow();
+    } catch (...) { if (::IsWindow(dialog.m_hWnd)) dialog.DestroyWindow(); throw; }
+    if (::IsWindow(dialog.m_hWnd)) dialog.DestroyWindow();
 }
 #endif
 
@@ -2548,8 +2592,9 @@ void CTrackMatchingDialog::pending_previews_done(size_t n) {
 		completed = discogger_ui::complete_preview_jobs(m_pending_previews, n);
 	}
 	if (completed) {
+        const auto owner = preview_owner_ticket();
 		ShowWindow(SW_SHOW);
-		m_coord.Invalidate();
+        if (!owner.expired()) m_coord.Invalidate();
 	}
 }
 
@@ -2890,7 +2935,6 @@ void CTrackMatchingDialog::process_artwork_preview_done(const Release_ptr& reque
 	// A completed worker may belong to a release that is no longer selected.
 	if (!m_remote_preview_versions.matches(img_ndx, artist_art, request_version) ||
 		!discogger_ui::preview_source_matches(requested_release, m_tag_writer->GetRelease(), static_cast<const metadb_handle_list*>(nullptr), static_cast<const metadb_handle_list*>(nullptr))) {
-		pending_previews_done(1);
 		return;
 	}
 	if (!musicbrainz_mibs.empty()) {
@@ -2900,21 +2944,18 @@ void CTrackMatchingDialog::process_artwork_preview_done(const Release_ptr& reque
 	HWND lvlist = uGetDlgItem(IDC_UI_DC_ARTWORK_LIST);
 	art_src art_source = artist_art ? art_src::art : art_src::alb;
 	bool res = m_coord.show_artwork_preview(img_ndx, art_source, callback_small_art);
-	this->pending_previews_done(1);
 }
 
 void CTrackMatchingDialog::process_file_artwork_preview_done(const Release_ptr& requested_release, const metadb_handle_list& requested_items, size_t img_ndx, bool artist_art, std::uint64_t request_version, imgpairs callback_pair_hbitmaps, std::pair<pfc::string8, pfc::string8> temp_file_names) {
 	// A file swap with the same row count must not receive the old artwork.
 	if (!m_file_preview_versions.matches(img_ndx, artist_art, request_version) ||
 		!discogger_ui::preview_source_matches(requested_release, m_tag_writer->GetRelease(), &requested_items, &m_tag_writer->m_finfo_manager->items)) {
-		pending_previews_done(1);
 		return;
 	}
 	HWND lvlist = uGetDlgItem(IDC_UI_FILE_ARTWORK_LIST);
 	art_src art_source = artist_art ? art_src::art : art_src::alb;
 
 	bool res = m_coord.add_file_artwork_preview(img_ndx, art_source, callback_pair_hbitmaps, temp_file_names);
-	this->pending_previews_done(1);
 }
 
 void CTrackMatchingDialog::process_download_art_paths_done(pfc::string8 callback_release_id,
@@ -4396,6 +4437,8 @@ void CTrackMatchingDialog::destroy_all() {
 }
 
 LRESULT CTrackMatchingDialog::OnDestroy(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
+    // Invalidate before any reentrant teardown, not only after C++ deletion.
+    m_preview_owner.close();
 
 	m_coord.PullConf(lsmode::tracks_ui, true, &m_conf);
 	m_coord.PullConf(lsmode::tracks_ui, false, &m_conf);

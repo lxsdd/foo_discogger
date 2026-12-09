@@ -22,6 +22,7 @@
 #include "discogger_write_safety.h"
 #include "discogger_task_completion.h"
 #include "discogger_physical_targets.h"
+#include "discogger_metadata_targets.h"
 
 void foo_discogs_threaded_process_callback::run(threaded_process_status &p_status, abort_callback &p_abort) {
 	try {
@@ -469,9 +470,42 @@ void write_tags_task::on_success(HWND p_wnd) {
             const metadb_handle_list physical_items = m_tag_writer->m_finfo_manager->items;
             const auto artwork_lease = m_write_lease;
             const auto artwork_request = m_artwork_request;
-            artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request]() {
+            // Bind every artwork target to its reviewed physical file, not just
+            // the subset that will be submitted to the SDK metadata writer.
+            std::vector<std::string> reviewed;
+            if (finfo->info_wrappers.get_count() != physical_items.get_count() ||
+                !discogger_write_safety::capture_reviewed_artwork_identities(
+                    physical_items.get_count(), [&](size_t i) -> std::string {
+                        const auto& wrapper = finfo->info_wrappers[i];
+                        return wrapper && wrapper->original_captured
+                            ? wrapper->original_physical_identity : std::string{};
+                    }, reviewed))
+                throw foo_discogs_exception("Tagging stopped: complete reviewed artwork target identities are unavailable. Reload and review files.");
+            const auto reviewed_identities =
+                std::make_shared<const std::vector<std::string>>(std::move(reviewed));
+            if (!discogger_write_safety::reviewed_artwork_identities_match(
+                    *reviewed_identities, physical_items.get_count(),
+                    [&](size_t i) { return physical_items[i]->get_path(); },
+                    discogger_write_safety::make_artwork_native_identity_reader()))
+                throw foo_discogs_exception("Tagging stopped: reviewed artwork targets changed. Reload and review files.");
+            artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities]() {
+                // Metadata readback remains independent of file-ID continuity.
+                // A legitimate host replacement may have persisted the requested
+                // tags, but without continuity evidence it needs fresh review
+                // before any further mutation, including the no-op targets.
+                try {
+                    if (!discogger_write_safety::reviewed_artwork_identities_match(
+                            *reviewed_identities, physical_items.get_count(),
+                            [&](size_t i) { return physical_items[i]->get_path(); },
+                            discogger_write_safety::make_artwork_native_identity_reader()))
+                        throw std::runtime_error("unverified artwork continuity");
+                } catch (...) {
+                    throw foo_discogs_exception(
+                        "Dependent artwork withheld: reviewed file identity continuity is not established. "
+                        "Any completed tag changes remain committed; reload and explicitly review artwork before retrying.");
+                }
                 service_ptr_t<download_art_task> task =
-                    new service_impl_t<download_art_task>(release_id, physical_items, bfile_match, artwork_lease, artwork_request);
+                    new service_impl_t<download_art_task>(release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities);
                 task->start();
             };
 		}
@@ -543,9 +577,11 @@ public:
 };
 
 download_art_task::download_art_task(pfc::string8 release_id, metadb_handle_list items, bool file_match,
-    discogger_write_safety::async_write_gate::lease write_lease, artwork_request_ptr request) :
+    discogger_write_safety::async_write_gate::lease write_lease, artwork_request_ptr request,
+    std::shared_ptr<const std::vector<std::string>> reviewed_identities) :
     release_id(release_id), items(items), m_file_match(file_match),
     m_artwork_request(request ? std::move(request) : capture_artwork_request()),
+    m_reviewed_identities(std::move(reviewed_identities)),
     m_write_lease(write_lease ? std::move(write_lease) : discogger_write_safety::acquire_physical_write_lease()) {
     if (!m_write_lease) throw locked_task_exception("Another Discogger tag/artwork write is active");
 }
@@ -596,10 +632,15 @@ void download_art_task::safe_run(threaded_process_status& p_status, abort_callba
         discogger_write_safety::make_artwork_native_version_reader());
     // The direct and chained artwork paths require the same physical target gate.
     discogger_require_physical_targets(items);
-        for (size_t index = 0; index < items.get_count(); ++index) {
-            if (!plan.protect_physical(items[index]->get_path()))
-                throw foo_discogs_exception("Artwork plan contains an ambiguous or duplicate physical path. No artwork writer started.");
-        }
+    if (m_reviewed_identities && m_reviewed_identities->size() != items.get_count())
+        throw foo_discogs_exception("Dependent artwork withheld: reviewed selection count changed. Reload and review.");
+    for (size_t index = 0; index < items.get_count(); ++index) {
+        // Check the original witness in the SAME plan identity capture, not
+        // a separate preliminary read that could bind a replacement object.
+        const auto* reviewed = m_reviewed_identities ? &m_reviewed_identities->at(index) : nullptr;
+        if (!plan.protect_physical(items[index]->get_path(), reviewed))
+            throw foo_discogs_exception("Artwork target identity is ambiguous, duplicated or no longer reviewed. No artwork writer started; reload and review.");
+    }
 
 	size_t lkey = encode_mr(0, release_id);
 	Release_ptr release = discogs_interface->get_release(lkey, p_status, p_abort);
@@ -2107,7 +2148,9 @@ void process_release_callback::on_error(HWND p_wnd) {
 }
 
 process_artwork_preview_callback::process_artwork_preview_callback(CTrackMatchingDialog* dialog, const Release_ptr& release, const size_t img_ndx, const bool bartist, bool onlycache, bool get_mibs, std::uint64_t request_version) :
-	m_dialog(dialog), m_release(release), m_img_ndx(img_ndx), m_bartist(bartist), m_onlycache(onlycache), m_get_mibs(get_mibs), m_request_version(request_version) {
+	m_dialog(dialog), m_owner_window(dialog ? dialog->m_hWnd : nullptr),
+    m_completion(dialog ? dialog->preview_owner_ticket() : discogger_ui::preview_owner_ticket{}),
+    m_release(release), m_img_ndx(img_ndx), m_bartist(bartist), m_onlycache(onlycache), m_get_mibs(get_mibs), m_request_version(request_version) {
 	m_musicbrainz_mibs = {};
 }
 
@@ -2266,21 +2309,43 @@ void process_artwork_preview_callback::safe_run(threaded_process_status& p_statu
 	}
 }
 
-void process_artwork_preview_callback::on_success(HWND p_wnd) {
-	m_dialog->process_artwork_preview_done(m_release, m_img_ndx, m_bartist, m_request_version, m_small_art, m_musicbrainz_mibs);
+namespace {
+// Called only on the UI thread. The lifetime witness is checked BEFORE any
+// access through the raw dialog pointer; HWND/address reuse is not ownership.
+bool current_track_preview_owner(CTrackMatchingDialog* dialog, HWND window,
+    const discogger_ui::preview_completion_ticket& completion) {
+    PFC_ASSERT(core_api::is_main_thread());
+    return completion.owner_alive() && window && ::IsWindow(window) && g_discogs &&
+        g_discogs->track_matching_dialog == dialog && dialog && dialog->m_hWnd == window;
+}
 }
 
-void process_artwork_preview_callback::on_abort(HWND p_wnd) {
-	m_dialog->pending_previews_done(1);
+bool process_artwork_preview_callback::owner_is_current() const {
+    return current_track_preview_owner(m_dialog, m_owner_window, m_completion);
 }
 
-void process_artwork_preview_callback::on_error(HWND p_wnd) {
-	m_dialog->pending_previews_done(1);
+void process_artwork_preview_callback::finish_preview(bool present) {
+    if (!m_completion.take() || !owner_is_current()) return;
+    try {
+        if (present)
+            m_dialog->process_artwork_preview_done(m_release, m_img_ndx, m_bartist, m_request_version, m_small_art, m_musicbrainz_mibs);
+    } catch (...) {
+        if (owner_is_current()) m_dialog->pending_previews_done(1);
+        throw;
+    }
+    if (owner_is_current()) m_dialog->pending_previews_done(1);
 }
+
+void process_artwork_preview_callback::on_success(HWND) { finish_preview(true); }
+void process_artwork_preview_callback::on_abort(HWND) { finish_preview(false); }
+void process_artwork_preview_callback::on_error(HWND) { finish_preview(false); }
 
 
 process_file_artwork_preview_callback::process_file_artwork_preview_callback(CTrackMatchingDialog* dialog, const Release_ptr& release, metadb_handle_list items, const size_t img_ndx, const bool bartist, std::uint64_t request_version) :
-	m_dialog(dialog), m_release(release), m_img_ndx(img_ndx), m_items(items), m_bartist(bartist), m_request_version(request_version) {
+	m_dialog(dialog), m_owner_window(dialog ? dialog->m_hWnd : nullptr),
+    m_completion(dialog ? dialog->preview_owner_ticket() : discogger_ui::preview_owner_ticket{}),
+    m_release(release), m_items(items), m_directory_format(CONF.album_art_directory_string.get_script()),
+    m_img_ndx(img_ndx), m_bartist(bartist), m_request_version(request_version) {
 }
 
 void process_file_artwork_preview_callback::start(HWND parent) {
@@ -2302,7 +2367,8 @@ void process_file_artwork_preview_callback::safe_run(threaded_process_status& p_
 			pfc::string8 directory;
 			file_info_impl info;
 			titleformat_hook_impl_multiformat hook(p_status, &m_release);
-			CONF.album_art_directory_string->run_hook(m_items[0]->get_location(), &info, &hook, directory, nullptr);
+            if (!m_directory_format.is_valid()) return;
+			m_directory_format->run_hook(m_items[0]->get_location(), &info, &hook, directory, nullptr);
 			// hardcode "nullptr" as don't write anything.  ???
 			if (STR_EQUAL(directory, "nullptr")) {
 				bexists = false;
@@ -2343,22 +2409,46 @@ void process_file_artwork_preview_callback::safe_run(threaded_process_status& p_
 	}
 }
 
-void process_file_artwork_preview_callback::on_success(HWND p_wnd) {
-	//not checking dlg (m_hWnd is the process HWND parent)
-	m_dialog->process_file_artwork_preview_done(m_release, m_items, m_img_ndx, m_bartist, m_request_version, m_small_art, m_temp_file_names);
-	BOOL bres = DeleteObject(m_small_art.first.first);
-	bres = DeleteObject(m_small_art.first.second);
-	bres = DeleteObject(m_small_art.second.first);
-	bres = DeleteObject(m_small_art.second.second);
+bool process_file_artwork_preview_callback::owner_is_current() const {
+    return current_track_preview_owner(m_dialog, m_owner_window, m_completion);
 }
 
-void process_file_artwork_preview_callback::on_abort(HWND p_wnd) {
-	m_dialog->pending_previews_done(1);
+void process_file_artwork_preview_callback::release_bitmaps() noexcept {
+    // The presenter copies image handles. The worker owns these four
+    // temporaries on every terminal path, regardless of dialog lifetime.
+    const HBITMAP bitmaps[] = {m_small_art.first.first, m_small_art.first.second,
+                              m_small_art.second.first, m_small_art.second.second};
+    m_small_art = {};
+    for (size_t i = 0; i < 4; ++i) {
+        if (!bitmaps[i]) continue;
+        bool duplicate = false;
+        for (size_t j = 0; j < i; ++j) duplicate |= bitmaps[j] == bitmaps[i];
+        if (!duplicate) DeleteObject(bitmaps[i]);
+    }
 }
 
-void process_file_artwork_preview_callback::on_error(HWND p_wnd) {
-	m_dialog->pending_previews_done(1);
+process_file_artwork_preview_callback::~process_file_artwork_preview_callback() { release_bitmaps(); }
+
+void process_file_artwork_preview_callback::finish_preview(bool present) {
+    if (!m_completion.take() || !owner_is_current()) {
+        release_bitmaps();
+        return;
+    }
+    try {
+        if (present)
+            m_dialog->process_file_artwork_preview_done(m_release, m_items, m_img_ndx, m_bartist, m_request_version, m_small_art, m_temp_file_names);
+    } catch (...) {
+        release_bitmaps();
+        if (owner_is_current()) m_dialog->pending_previews_done(1);
+        throw;
+    }
+    release_bitmaps();
+    if (owner_is_current()) m_dialog->pending_previews_done(1);
 }
+
+void process_file_artwork_preview_callback::on_success(HWND) { finish_preview(true); }
+void process_file_artwork_preview_callback::on_abort(HWND) { finish_preview(false); }
+void process_file_artwork_preview_callback::on_error(HWND) { finish_preview(false); }
 
 
 void test_oauth_process_callback::start(HWND parent) {

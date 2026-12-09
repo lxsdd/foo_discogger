@@ -72,9 +72,13 @@ public:
 	}
 
 	~CTrackMatchingDialog() {
-
-		g_discogs->track_matching_dialog = nullptr;
+        m_preview_owner.close();
+        if (g_discogs && g_discogs->track_matching_dialog == this)
+            g_discogs->track_matching_dialog = nullptr;
 	}
+    discogger_ui::preview_owner_ticket preview_owner_ticket() const noexcept {
+        return m_preview_owner.ticket();
+    }
 	virtual BOOL PreTranslateMessage(MSG* pMsg) override {
 		return ::IsDialogMessage(m_hWnd, pMsg);
 	}
@@ -256,6 +260,7 @@ private:
 
 	foo_conf m_conf;
 
+	discogger_ui::preview_owner_lifetime m_preview_owner;
 	discogger_ui::preview_request_versions m_file_preview_versions;
 	discogger_ui::preview_request_versions m_remote_preview_versions;
 	size_t m_pending_previews = 0;

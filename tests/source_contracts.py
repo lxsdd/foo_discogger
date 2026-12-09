@@ -656,7 +656,7 @@ assert ">(payload->infos_to_write, outptr)" in manager
 assert manager.index("payload->staged_infos.append_copy(wrapper->info)") < manager.index("api->update_info_async_simple(")
 assert "m_gate.finish(success" in manager
 assert "m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved)" in tasks
-assert "artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request]" in tasks
+assert "artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities]" in tasks
 assert tasks.index("artwork_after_tags = [release_id") < tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved)")
 assert "new service_impl_t<download_art_task>" in tasks[tasks.index("artwork_after_tags = [release_id"):tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved)")]
 print("PASS: dependent artwork is gated by asynchronous physical tag completion; positive/negative portable gate tests are separate.")
@@ -4730,3 +4730,26 @@ assert 'removed_releases + removed_masters + removed_deleted' in negative_evict
 assert 'python3 tests/negative_cache_eviction_original_test.py' in host_wf
 assert "'tests/negative_cache_eviction_original_test.py'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 print("PASS: known release negative cache invalidation and original regression wiring.")
+
+# R60 META-002: separate observed tag persistence from dependent artwork authority.
+meta_chain = (root / "tasks.cpp").read_text(encoding="utf-8-sig")
+meta_review = meta_chain.split("void write_tags_task::on_success(", 1)[1].split("void write_tags_task::on_abort(", 1)[0]
+assert "capture_reviewed_artwork_identities(" in meta_review
+assert meta_review.count("reviewed_artwork_identities_match(") == 2
+assert meta_review.index("capture_reviewed_artwork_identities(") < meta_review.index("artwork_after_tags = [release_id")
+assert meta_review.index("reviewed_artwork_identities_match(", meta_review.index("artwork_after_tags = [release_id")) < meta_review.index("new service_impl_t<download_art_task>")
+meta_art_worker = meta_chain.split("void download_art_task::safe_run(", 1)[1].split("download_art_paths_task::download_art_paths_task(", 1)[0]
+assert "plan.protect_physical(items[index]->get_path(), reviewed)" in meta_art_worker
+assert "m_reviewed_identities->size() != items.get_count()" in meta_art_worker
+assert "Native rebound artwork target inherited approval." in (root / "tests/native-media-writer-qa.inc").read_text(encoding="utf-8-sig")
+print("PASS: dependent artwork keeps the complete reviewed physical selection through native plan admission.")
+
+# R60 META-001: instance lifetime checked outside the original slot-version gate.
+preview_callbacks = (root / "tasks.cpp").read_text(encoding="utf-8-sig")
+preview_dialog_source = (root / "track_matching_dialog.cpp").read_text(encoding="utf-8-sig")
+assert "completion.owner_alive() && window && ::IsWindow(window)" in preview_callbacks
+assert preview_callbacks.count("!m_completion.take() || !owner_is_current()") == 2
+assert "m_preview_owner.close();" in preview_dialog_source.split("LRESULT CTrackMatchingDialog::OnDestroy(", 1)[1]
+assert "~process_file_artwork_preview_callback() { release_bitmaps(); }" in preview_callbacks
+assert "DISCOGGER_NATIVE_PREVIEW_OWNER_LIFETIME_QA=PASS" in preview_dialog_source
+print("PASS: artwork preview lifetime and single-shot owner completion are independent of slot versions.")

@@ -136,7 +136,8 @@ class download_art_task : public foo_discogs_threaded_process_callback
 {
 public:
 	download_art_task(pfc::string8 release_id, metadb_handle_list items, bool file_match,
-        discogger_write_safety::async_write_gate::lease write_lease = {}, artwork_request_ptr request = {});
+        discogger_write_safety::async_write_gate::lease write_lease = {}, artwork_request_ptr request = {},
+        std::shared_ptr<const std::vector<std::string>> reviewed_identities = {});
 	void start();
 
 private:
@@ -144,6 +145,7 @@ private:
 	metadb_handle_list items;
 	bool m_file_match;
     const artwork_request_ptr m_artwork_request;
+    const std::shared_ptr<const std::vector<std::string>> m_reviewed_identities;
     std::filesystem::path m_artwork_marker_path;
     discogger_write_safety::artwork_journal m_artwork_journal;
     mutable std::string m_artwork_report;
@@ -467,6 +469,13 @@ public:
 private:
 	MemoryBlock m_small_art;
 	CTrackMatchingDialog* m_dialog;
+    HWND m_owner_window = nullptr;
+    discogger_ui::preview_completion_ticket m_completion;
+    bool owner_is_current() const;
+    void finish_preview(bool present);
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+    friend class CTrackMatchingDialog;
+#endif
 	Release_ptr m_release;
 	size_t m_img_ndx;
 	bool m_bartist;
@@ -488,14 +497,24 @@ class process_file_artwork_preview_callback : public foo_discogs_threaded_proces
 public:
 	process_file_artwork_preview_callback(CTrackMatchingDialog* dialog, const Release_ptr& m_release, const metadb_handle_list items, const size_t img_ndx, const bool bartist, std::uint64_t request_version);
 	void start(HWND parent);
+    ~process_file_artwork_preview_callback() override;
 
 private:
-	imgpairs m_small_art;
+	imgpairs m_small_art{};
+    void release_bitmaps() noexcept;
 	std::pair<pfc::string8, pfc::string8> m_temp_file_names;
 	CTrackMatchingDialog* m_dialog;
+    HWND m_owner_window = nullptr;
+    discogger_ui::preview_completion_ticket m_completion;
+    bool owner_is_current() const;
+    void finish_preview(bool present);
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+    friend class CTrackMatchingDialog;
+#endif
 	pfc::string8 m_release_id;
 	Release_ptr m_release;
 	metadb_handle_list m_items;
+    service_ptr_t<titleformat_object> m_directory_format;
 	size_t m_img_ndx;
 	bool m_bartist;
 	std::uint64_t m_request_version;
