@@ -43,7 +43,7 @@ def click_exact(api, hwnd, guard):
     point = api.point(hwnd)
     api.move(point)
     guard()
-    require(api.point(hwnd) == point and api.cursor() == point, 'picker click target changed')
+    require(api.point(hwnd, expected_point=point) == point and api.cursor() == point, 'picker click target changed')
     api.mouse_click()
 
 
@@ -73,17 +73,17 @@ class NativePickerInput:
             self.d._bind(name, args, restype)
         require(c.sizeof(Input) == (40 if c.sizeof(c.c_void_p) == 8 else 28), 'incorrect native picker INPUT ABI')
 
-    def point(self, hwnd):
+    def point(self, hwnd, *, expected_point=None):
         target = self.p.last_target
         if target is not None and hwnd == target.edit:
             # The edit may briefly become unavailable after a successful
             # readiness guard. Wait only on the already identified HWND;
             # do not replay clicks or accept a different target.
-            return self.d.wait(lambda: self._point(hwnd, filename=True),
+            return self.d.wait(lambda: self._point(hwnd, filename=True, expected_point=expected_point),
                                'native filename click readiness', 3)
-        return self._point(hwnd, filename=False)
+        return self._point(hwnd, filename=False, expected_point=expected_point)
 
-    def _point(self, hwnd, *, filename):
+    def _point(self, hwnd, *, filename, expected_point=None):
         self.p.identity()
         require(self.d.owned(hwnd) and self.p.live_child(hwnd), 'unsafe picker input target identity')
         if filename and not self.p.check_edit(hwnd, require_ready=False):
@@ -98,7 +98,15 @@ class NativePickerInput:
         require(bounds.left <= rect.left < rect.right <= bounds.right and bounds.top <= rect.top < rect.bottom <= bounds.bottom,
                 'picker input target outside dialog')
         x, y = (rect.left + rect.right)//2, (rect.top + rect.bottom)//2
-        require(self.u.WindowFromPoint(w.POINT(x,y)) == hwnd, 'picker input hit-test mismatch')
+        require(expected_point is None or (x, y) == expected_point, 'picker click target changed')
+        hit = self.u.WindowFromPoint(w.POINT(x,y))
+        # The initial hit-test must succeed immediately. Only after the
+        # exact first hit and cursor move may the pinned filename point be
+        # temporarily obscured. Poll observations, not input; geometry
+        # changes, identity failures and confirmation mismatches stay fatal.
+        if filename and expected_point is not None and hit != hwnd:
+            return None
+        require(hit == hwnd, 'picker input hit-test mismatch')
         return x, y
 
     def move(self, point):

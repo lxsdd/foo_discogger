@@ -1,6 +1,7 @@
 // RUNNER-ONLY QA. Built ONLY when MSVC CL sets DISCOGGER_RUNNER_MEDIA_QA.
 // Never present in any ordinary user build or distributed DLL.
 #include "file_info_manager.h"
+#include "preview_leading_tag_dialog.h"
 #include "discogger_artwork_identity.h"
 #include "discogger_metadata_targets.h"
 #include "native-artwork-identity-fixture.h"
@@ -1012,6 +1013,7 @@ void run_populated_search_gui_qa() {
         store_checks = run_persistent_store_qa();
         if (store_checks != 11) throw std::runtime_error("Missing original persistent store checks");
         run_metadata_preset_qa();
+        ILOD_preview_leading::runner_qa_review_columns();
         formatter_bounds_checks = run_formatter_bounds_qa();
         if (formatter_bounds_checks != 23) throw std::runtime_error("Missing original titleformat boundary checks");
         formatter_arithmetic_checks = run_formatter_arithmetic_qa();

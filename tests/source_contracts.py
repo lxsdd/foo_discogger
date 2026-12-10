@@ -1229,7 +1229,9 @@ assert [(name, val) for name, val in assigned_ids if val in (2531, 2532)] == [
     ("IDC_EDIT_CFG_ARTIST_CACHE_HOURS", 2531),
     ("IDC_STATIC_CFG_ARTIST_CACHE_HOURS", 2532),
 ]
-assert re.search(r"^\s*#define\s+_APS_NEXT_CONTROL_VALUE\s+2533\s*$", resource_header, re.M)
+assert [(name, val) for name, val in assigned_ids if val == 2533] == [("IDC_PREVIEW_LEADING_TAG_RULE", 2533)]
+assert "IDC_PREVIEW_LEADING_TAG_RULE" in resource_file
+assert re.search(r"^\s*#define\s+_APS_NEXT_CONTROL_VALUE\s+2534\s*$", resource_header, re.M)
 print("PASS: all named native RC control IDs resolve; new history label ID is collision-free.")
 
 # RC resources: real PNG signatures may be stored in historical .bmp paths.
@@ -4925,3 +4927,28 @@ assert r74_optional_enrichment.index("catch (const exception_aborted&)") < r74_o
     "catch (const http_exception& ex)") < r74_optional_enrichment.index("catch (const foo_discogs_exception&)")
 assert "staged_limit.http_status = ex.get_status();" in r74_optional_enrichment
 print("PASS: optional HTTP classification precedes base exception; final cancellation remains adjacent to publication.")
+
+# R75: display normal write approval per enabled row; draft values never
+# mutate the committed result before Apply. Existing masked paths stay intact.
+r75_writer = (root / "tag_writer.cpp").read_text(encoding="utf-8-sig")
+r75_plan = r75_writer.split("const char* normal_tag_row_plan(", 1)[1].split("tag_result_ptr make_tag_value_draft(", 1)[0]
+assert "normal_tag_row_approved(result, row, alternate_mode)" in r75_plan
+assert "valid_result_shape(enabled_tracks," in r75_plan
+assert 'return "Keep original";' in r75_plan
+assert "approved = normal_tag_row_approved(*result, ndx_track_mappings, CONF.awt_get_alt_mode());" in r75_writer
+r75_leading = (root / "preview_leading_tag_dialog.cpp").read_text(encoding="utf-8-sig")
+r75_ilo = (root / "preview_leading_tag_ILO.cpp").read_text(encoding="utf-8-sig")
+assert 'AddColumn("Original value"' in r75_leading and 'AddColumn("Write-all plan"' in r75_leading
+assert "auto draft = make_tag_value_draft(source);" in r75_leading
+assert "m_source_result = source;" in r75_leading
+assert 'IDC_PREVIEW_LEADING_TAG_RULE' in r75_leading
+assert 'static_cast<const char*>(m_ptag_result->tag_entry->formatting_script)' in r75_leading
+assert "m_ptag_result = std::move(draft);" in r75_leading
+assert "if (push_updates()) destroy();" in r75_leading
+assert "dlg->replace_tag_result(m_isel, m_ptag_result, source)" in r75_leading
+assert "m_tag_writer->tag_results[item] != expected" in (root / "preview_dialog.cpp").read_text(encoding="utf-8-sig")
+assert "if (m_draft_dirty) return \"Apply edits to review\";" in r75_ilo
+assert "normal_tag_row_plan(*committed, item, visible_tracks, CONF.awt_get_alt_mode())" in r75_ilo
+assert "DISCOGGER_NATIVE_REVIEW_II_F011_COLUMNS=PASS" in r75_ilo
+assert "ILOD_preview_leading::runner_qa_review_columns();" in (root / "tests/native-media-writer-qa.inc").read_text(encoding="utf-8-sig")
+print("PASS: per-track native detail columns use shared unmasked decision; draft isolation and stale-binding checks wired.")

@@ -4,6 +4,7 @@
 #include "preview_dialog.h"
 #include "preview_leading_tag_dialog.h"
 #include <string>
+#include "discogger_result_alignment.h"
 
 // {7924918F-1A18-4873-AB52-8E2CC3C3C1F6}
 static const GUID guid_cfg_dialog_position_preview_modal_tag_dlg = { 0x7924918f, 0x1a18, 0x4873, { 0xab, 0x52, 0x8e, 0x2c, 0xc3, 0xc3, 0xc1, 0xf6 } };
@@ -25,29 +26,35 @@ CPreviewLeadingTagDialog::~CPreviewLeadingTagDialog() {
 
 void CPreviewLeadingTagDialog::init_results() {
 
-	//verify upper bound
-	if (m_isel >= m_tag_writer->tag_results.get_count())
-		m_isel = m_tag_writer->tag_results.get_count() - 1;
-
-	m_ptag_result = m_tag_writer->tag_results[m_isel];
-	file_info_manager_ptr pfinfo_mng = m_tag_writer->m_finfo_manager;
-	track_mappings_list_type track_map = m_tag_writer->m_track_mappings;
-	m_vtracks_desc.clear();
-	for (size_t i = 0; i < track_map.get_count(); i++) {
-		track_mapping tm = track_map[i];
-		if (tm.enabled) {
-			pfc::string8 track_desc;
-			metadb_handle_ptr item = pfinfo_mng->items[tm.file_index];
-			//track description
-			item->format_title(nullptr, track_desc, m_track_desc_script, nullptr);
-			m_vtracks_desc.emplace_back(track_desc);
-		}
-	}
+    if (!m_tag_writer || !m_tag_writer->ResultsReady() ||
+        !m_tag_writer->m_finfo_manager || m_isel >= m_tag_writer->tag_results.get_count())
+        throw foo_discogs_exception("Tag review unavailable: generate a current preview.");
+    const auto source = m_tag_writer->tag_results[m_isel];
+    if (!source || !source->tag_entry)
+        throw foo_discogs_exception("Tag review unavailable: missing result.");
+    auto draft = make_tag_value_draft(source);
+    auto pfinfo_mng = m_tag_writer->m_finfo_manager;
+    std::vector<pfc::string8> descriptions;
+    for (const auto& tm : m_tag_writer->m_track_mappings) {
+        if (!tm.enabled) continue;
+        if (tm.file_index >= pfinfo_mng->items.get_count() || !pfinfo_mng->items[tm.file_index])
+            throw foo_discogs_exception("Tag review unavailable: stale file mapping.");
+        pfc::string8 track_desc;
+        pfinfo_mng->items[tm.file_index]->format_title(nullptr, track_desc, m_track_desc_script, nullptr);
+        descriptions.emplace_back(track_desc);
+    }
+    if (!discogger_result_alignment::valid_result_shape(descriptions.size(),
+            source->r_approved.get_count(), source->value.get_count(), source->old_value.get_count()))
+        throw foo_discogs_exception("Tag review unavailable: incomplete result.");
+    m_source_result = source;
+    m_ptag_result = std::move(draft);
+    m_vtracks_desc = std::move(descriptions);
+    PullDlgResult();
 }
 
 void CPreviewLeadingTagDialog::init_tabs_defs() {
 
-	m_tab_table.append_single(tab_entry("Lead-in", nullptr, -1));
+	m_tab_table.append_single(tab_entry("Proposed", nullptr, -1));
 	m_tab_table.append_single(tab_entry("Difference", nullptr, -1));
 	m_tab_table.append_single(tab_entry("Original", nullptr, -1));
 }
@@ -102,6 +109,8 @@ LRESULT CPreviewLeadingTagDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/,
 
 	// set tag name textbox
 	uSetDlgItemText(m_hWnd, IDC_PREVIEW_LEADING_TAG_NAME, m_ptag_result->tag_entry->tag_name);
+    uSetDlgItemText(m_hWnd, IDC_PREVIEW_LEADING_TAG_RULE,
+        static_cast<const char*>(m_ptag_result->tag_entry->formatting_script));
 
 	//todo: rev column creation and ILO
 	HWND hWndTabDlgList = GetDlgItem(IDC_LEADING_TAG_LIST);
@@ -116,14 +125,18 @@ LRESULT CPreviewLeadingTagDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/,
 
 	m_ui_list.AddColumn("#", MulDiv(25, DPI.cx, 96), HDF_RIGHT, false);
 	m_ui_list.AddColumn("Track", MulDiv(150, DPI.cx, 96), 0, false);
-	m_ui_list.AddColumn("Value", LVSCW_AUTOSIZE, 0, false);
+	m_ui_list.AddColumn("Proposed / view", MulDiv(145, DPI.cx, 96), 0, false);
+    m_ui_list.AddColumn("Original value", MulDiv(145, DPI.cx, 96), 0, false);
+    m_ui_list.AddColumn("Write-all plan", MulDiv(155, DPI.cx, 96), 0, false);
 	// cols width
 	load_column_layout();
 
 	show();
 
-	//set active tab
-	st_preview_current_tab = (int)m_parent_preview_mode;
+	//set active tab (debug/undefined parent modes are not detail tabs).
+    st_preview_current_tab = m_parent_preview_mode == PreView::Diff ? 1 :
+        m_parent_preview_mode == PreView::Original ? 2 : 0;
+    SetMode(static_cast<PreView>(st_preview_current_tab));
 	uSendMessage(hWndTab, TCM_SETCURSEL, st_preview_current_tab, 0);
 
 	//set next control focus
@@ -134,16 +147,37 @@ LRESULT CPreviewLeadingTagDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/,
 
 void CPreviewLeadingTagDialog::ReloadItem(HWND p_parent, size_t item, PreView parent_preview_mode) {
 
+    if (!m_tag_writer || !m_tag_writer->ResultsReady() ||
+        item >= m_tag_writer->tag_results.get_count()) return;
+    if (m_ui_list.TableEdit_IsActive()) m_ui_list.TableEdit_Abort(true);
+    if (ilo_get_committed_result() && m_ptag_result &&
+        !tag_preview_values_equal(*m_source_result, *m_ptag_result) &&
+        ::MessageBoxW(m_hWnd, L"Discard unapplied edits and open the selected tag?",
+            L"Discogger", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+        return;
 	m_isel = item;
 
 	if (parent_preview_mode != PreView::Undef) {
 		m_parent_preview_mode = parent_preview_mode;
+        st_preview_current_tab = parent_preview_mode == PreView::Diff ? 1 :
+            parent_preview_mode == PreView::Original ? 2 : 0;
+        SetMode(static_cast<PreView>(st_preview_current_tab));
+        uSendMessage(uGetDlgItem(IDC_TAB_PREVIEW_MODAL), TCM_SETCURSEL, st_preview_current_tab, 0);
 	}
 
-	init_results();
+    try {
+        init_results();
+    } catch (const foo_discogs_exception&) {
+        // A regeneration may invalidate the previous detail row; do not
+        // continue rendering or applying the old draft.
+        ::DestroyWindow(m_hWnd);
+        return;
+    }
 
 	// set tag name textbox
 	uSetDlgItemText(m_hWnd, IDC_PREVIEW_LEADING_TAG_NAME, m_ptag_result->tag_entry->tag_name);
+    uSetDlgItemText(m_hWnd, IDC_PREVIEW_LEADING_TAG_RULE,
+        static_cast<const char*>(m_ptag_result->tag_entry->formatting_script));
 	dynamic_cast<ILOD_preview_leading*>(this)->PullDlgResult();
 
 	CRect rc_visible;
@@ -154,22 +188,33 @@ void CPreviewLeadingTagDialog::ReloadItem(HWND p_parent, size_t item, PreView pa
 	::uPostMessage(m_hWnd, WM_NEXTDLGCTL, (WPARAM)(HWND)GetDlgItem(IDD_TAB_CTRL), TRUE);
 }
 
-void CPreviewLeadingTagDialog::push_updates() {
-	//push updates
-	if (g_discogs->preview_tags_dialog) {
-
-		CPreviewTagsDialog* dlg = g_discogs->preview_tags_dialog;
-		dlg->replace_tag_result(m_isel, m_ptag_result);
-		pfc::bit_array_bittable tag_mask(bit_array_false(), m_tag_writer->tag_results.get_count());
-		tag_mask.set(m_isel, true);
-		dlg->cb_refresh_ui_tag_results(tag_mask);
-	}
+bool CPreviewLeadingTagDialog::push_updates() {
+    if (m_ui_list.TableEdit_IsActive()) m_ui_list.TableEdit_Abort(true);
+    const auto source = ilo_get_committed_result();
+    if (!source || !m_ptag_result || !g_discogs->preview_tags_dialog) {
+        ::MessageBoxW(m_hWnd, L"The preview has changed. Close this detail window and review the current results.",
+            L"Discogger", MB_OK | MB_ICONWARNING);
+        return false;
+    }
+    if (tag_preview_values_equal(*source, *m_ptag_result)) return true;
+    CPreviewTagsDialog* dlg = g_discogs->preview_tags_dialog;
+    if (!dlg->replace_tag_result(m_isel, m_ptag_result, source)) {
+        ::MessageBoxW(m_hWnd, L"The proposed edits no longer match the current tag preview.",
+            L"Discogger", MB_OK | MB_ICONWARNING);
+        return false;
+    }
+    pfc::bit_array_bittable tag_mask(bit_array_false(), m_tag_writer->tag_results.get_count());
+    tag_mask.set(m_isel, true);
+    dlg->cb_refresh_ui_tag_results(tag_mask);
+    m_ptag_result = make_tag_value_draft(source);
+    PullDlgResult();
+    m_ui_list.UpdateItemsAll();
+    return true;
 }
 
 LRESULT CPreviewLeadingTagDialog::OnOK(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
 
-	push_updates();
-	destroy();
+	if (push_updates()) destroy();
 	return TRUE;
 }
 
@@ -181,6 +226,7 @@ LRESULT CPreviewLeadingTagDialog::OnApply(WORD /*wNotifyCode*/, WORD wID, HWND /
 
 LRESULT CPreviewLeadingTagDialog::OnCancel(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
 
+    if (m_ui_list.TableEdit_IsActive()) m_ui_list.TableEdit_Abort(false);
 	destroy();
 	return TRUE;
 }
@@ -241,7 +287,9 @@ bool CPreviewLeadingTagDialog::context_menu_show(HWND wnd, size_t isel, LPARAM l
 		bool is_results = wnd == m_ui_list.m_hWnd;
 
 		uAppendMenu(menu, MF_STRING | (bselected ? 0 : MF_DISABLED | MF_GRAYED), ID_CMD_COPY, "Copy\tCtrl+C");
-		uAppendMenu(menu, MF_STRING | (b_original ? 0 : MF_DISABLED | MF_GRAYED), ID_CMP_COPY_ORI, "Copy all to lead-in");
+		uAppendMenu(menu, MF_STRING | (b_original && ilo_get_committed_result() &&
+            m_ptag_result && m_ptag_result->tag_entry && !m_ptag_result->tag_entry->freeze_tag_name ?
+            0 : MF_DISABLED | MF_GRAYED), ID_CMP_COPY_ORI, "Keep original values (all tracks)");
 		uAppendMenu(menu, MF_STRING | (bselected && b_leadin ? 0 : MF_DISABLED | MF_GRAYED), ID_CMD_EDIT, "&Edit");
 		uAppendMenu(menu, MF_SEPARATOR, 0, 0);
 		uAppendMenu(menu, MF_STRING | (is_enabled() ? 0 : MF_DISABLED | MF_GRAYED), ID_CMD_APPLY, "&Apply");

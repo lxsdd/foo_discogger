@@ -1055,13 +1055,66 @@ struct write_tag_nfo {
 	pfc::array_t<string_encoded_array> tag_values_array;
 };
 
+bool normal_tag_row_approved(const tag_result& result, size_t row, bool alternate_mode) {
+    if (!result.tag_entry || row >= result.r_approved.get_count()) return false;
+    if (result.result_approved && result.r_approved[row]) return true;
+    if (!result.result_approved && !alternate_mode &&
+        STR_EQUAL(TAG_RELEASE_ID, result.tag_entry->tag_name.get_ptr()))
+        return !result.tag_entry->enable_write;
+    return row < result.r_usr_modded.size() && result.r_usr_modded.get(row) &&
+        row < result.r_usr_approved.size() && result.r_usr_approved.get(row);
+}
+
+const char* normal_tag_row_plan(const tag_result& result, size_t row,
+    size_t enabled_tracks, bool alternate_mode) {
+    if (!result.tag_entry || row >= enabled_tracks ||
+        !discogger_result_alignment::valid_result_shape(enabled_tracks,
+            result.r_approved.get_count(), result.value.get_count(), result.old_value.get_count()))
+        return "Review unavailable";
+    if (!normal_tag_row_approved(result, row, alternate_mode))
+        return "Keep original";
+    auto old_value = result.old_value[result.old_value.get_count() == 1 ? 0 : row];
+    auto proposed = result.value[result.value.get_count() == 1 ? 0 : row];
+    // This is the approval plan, not an assertion about a physical commit.
+    // Array flattening and normalization are still performed by the writer.
+    if (!old_value.has_diffs(proposed)) return "Approved; same display";
+    if (proposed.has_array() || old_value.has_array()) return "Approved; multi-value change";
+    if (proposed.has_blank()) return "Approved; remove";
+    if (old_value.has_blank()) return "Approved; add";
+    return "Approved; replace";
+}
+
+tag_result_ptr make_tag_value_draft(const tag_result_ptr& source) {
+    if (!source || !source->tag_entry) return {};
+    auto draft = std::make_shared<tag_result>();
+    draft->tag_entry = source->tag_entry;
+    draft->value = source->value;
+    draft->old_value = source->old_value;
+    // Approval belongs exclusively to the committed result. The editor
+    // stages value changes and the parent recalculates review on Apply.
+    return draft;
+}
+
+bool tag_preview_values_equal(const tag_result& lhs, const tag_result& rhs) {
+    if (lhs.value.get_count() != rhs.value.get_count()) return false;
+    for (size_t i = 0; i < lhs.value.get_count(); ++i) {
+        auto a = lhs.value[i];
+        auto b = rhs.value[i];
+        if (!a.get_cvalue().equals(b.get_cvalue())) return false;
+    }
+    return true;
+}
+
 void process_result(const metadb_handle_ptr item, file_info* info, size_t ndx_track_mappings, const tag_result_ptr& result, bool bhasmask, bool bforce_wu, bool bmasked, bool &bvalidate, write_tag_nfo &out_write_info) {
 
 
 	string_encoded_array* value;
 
 	bool approved = false;
-	if (result->result_approved) {
+    if (!bhasmask) {
+        approved = normal_tag_row_approved(*result, ndx_track_mappings, CONF.awt_get_alt_mode());
+    }
+	else if (result->result_approved) {
 
 		approved = result->r_approved[ndx_track_mappings];
 		if (!approved) {

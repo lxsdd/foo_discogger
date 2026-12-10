@@ -474,7 +474,9 @@ bool CPreviewTagsDialog::context_menu_show(HWND wnd, size_t isel, LPARAM lParamP
 			if (bsingle_selection) {
 
 				bool binplace = is_result_editable(isel);
-				uAppendMenu(menu, MF_STRING | (!is_enabled() ? MF_DISABLED | MF_GRAYED : 0), ID_PREVIEW_CMD_EDIT_RESULT_TAG, "&Edit");
+				uAppendMenu(menu, MF_STRING | (m_tag_writer && m_tag_writer->ResultsReady() &&
+                    ::IsWindowEnabled(m_uilist.m_hWnd) ? 0 : MF_DISABLED | MF_GRAYED),
+                    ID_PREVIEW_CMD_EDIT_RESULT_TAG, "&Review / edit by track");
 				uAppendMenu(menu, MF_STRING | (binplace && is_enabled() ? 0 : MF_DISABLED | MF_GRAYED), ID_PREVIEW_CMD_EDIT_RESULT_TAGINP, "E&dit (in-place)");
 				uAppendMenu(menu, MF_STRING, ID_PREVIEW_CMD_COPY, "&Copy");
 
@@ -654,7 +656,9 @@ bool CPreviewTagsDialog::context_menu_switch(HWND wnd, POINT point, int cmd, bit
 		size_t isel = selmask.find_first(true, 0, selmask.size());
 		//open result item dlg
 
-		if (isel < selmask.size()) {
+		if (isel < selmask.size() && m_tag_writer && m_tag_writer->ResultsReady() &&
+            isel < m_tag_writer->tag_results.get_count() && m_tag_writer->tag_results[isel] &&
+            m_tag_writer->tag_results[isel]->tag_entry) {
 			if (!g_discogs->preview_modal_tag_dialog) {
 				fb2k::newDialog <CPreviewLeadingTagDialog>(core_api::get_main_window(), m_tag_writer, isel, get_preview_mode());
 			}
@@ -762,11 +766,20 @@ bool CPreviewTagsDialog::init_other_controls_and_results() {
 	return true;
 }
 
-void CPreviewTagsDialog::replace_tag_result(size_t item, tag_result_ptr result) {
-
-	if (STR_EQUAL(m_tag_writer->tag_results[item]->tag_entry->tag_name, result->tag_entry->tag_name)) {
-		m_tag_writer->tag_results[item]->value = result->value;
-	}
+bool CPreviewTagsDialog::replace_tag_result(size_t item, tag_result_ptr result, const tag_result_ptr& expected) {
+    if (!m_tag_writer || !m_tag_writer->ResultsReady() ||
+        item >= m_tag_writer->tag_results.get_count() || !expected || !result ||
+        m_tag_writer->tag_results[item] != expected || !expected->tag_entry ||
+        result->tag_entry != expected->tag_entry || expected->tag_entry->freeze_tag_name)
+        return false;
+    size_t enabled = 0;
+    for (const auto& mapping : m_tag_writer->m_track_mappings)
+        if (mapping.enabled) ++enabled;
+    if (!discogger_result_alignment::valid_result_shape(enabled,
+            expected->r_approved.get_count(), result->value.get_count(), expected->old_value.get_count()))
+        return false;
+    expected->value = result->value;
+    return true;
 }
 
 void CPreviewTagsDialog::refresh_ui_tag_results(bool computestat, pfc::bit_array_bittable tag_mask) {

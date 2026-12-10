@@ -145,7 +145,7 @@ public:
 	LRESULT OnEdit(UINT uMsg, WPARAM wParam, LPARAM lParam);
 	LRESULT OnCustomDraw(int idCtrl, LPNMHDR pnmh, BOOL& bHandled);
 
-	void replace_tag_result(size_t item, tag_result_ptr result);
+	bool replace_tag_result(size_t item, tag_result_ptr result, const tag_result_ptr& expected);
 	void refresh_ui_tag_results(bool computestat, pfc::bit_array_bittable tag_mask = {});
 	void spawn_generate_tag_mappings();
 	void cb_refresh_ui_tag_results(pfc::bit_array_bittable tag_mask);
