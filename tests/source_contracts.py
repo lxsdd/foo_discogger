@@ -4894,3 +4894,24 @@ assert "DISCOGGER_NATIVE_REVIEW_II_PARTIAL_STATUS=PASS" in completion_dialog
 assert "on_search_artist_done_if_current(obsolete, changed_artists, exact, false, cap, denied)" in completion_dialog
 assert "on_search_artist_done_if_current(latest, changed_artists, exact, false, cap, capped_rate)" in completion_dialog
 print("PASS: known-master editions survive independent optional preview failure; distinct partial-result status remains request-bound.")
+
+# R73: change built-in presets only. Keep the existing persisted-profile
+# initialization and explicit update/delete approval paths unchanged.
+r73_tags = (root / "tags.cpp").read_text(encoding="utf-8-sig")
+r73_default = r73_tags.split("static tag_mapping_entry default_tag_mappings[]", 1)[1].split(
+    "static tag_mapping_entry ID3_FrameDefs_MS[]", 1)[0]
+r73_id3 = r73_tags.split("static tag_mapping_entry ID3_FrameDefs_MS[]", 1)[1].split("struct ID3_FrameDef", 1)[0]
+assert '"TOTALTRACKS", true, false, false, false, false, "%DISC_TOTAL_TRACKS%"' in r73_default
+assert '"DISCOGS_MEMBERS_HAVE", false, false, false, false, false, "[%RELEASE_DISCOGS_USERS_HAVE%]"' in r73_default
+assert '"DISCOGS_MEMBERS_WANT", false, false, false, false, false, "[%RELEASE_DISCOGS_USERS_WANT%]"' in r73_default
+assert '$ifequal(%DISC_TOTAL_TRACKS%,0,,/$num(%DISC_TOTAL_TRACKS%,1))' in r73_id3
+assert '%RELEASE_TOTAL_TRACKS%' not in r73_id3
+assert '"Original release date", true,  false, false, false, false, "$ifgreater(%MASTER_RELEASE_ID%,0,$ifgreater(%MASTER_RELEASE_YEAR%,0,%MASTER_RELEASE_YEAR%,),)"' in r73_id3
+assert '$if2(%MASTER_RELEASE_YEAR%,%RELEASE_YEAR%)' not in r73_id3
+r73_init = r73_tags.split("void init_tag_mappings()", 1)[1].split("void init_with_default_tag_mappings()", 1)[0]
+assert 'entry.formatting_script =' not in r73_init
+r73_qa = (root / "tests/native-media-writer-qa.inc").read_text(encoding="utf-8-sig")
+assert 'run_metadata_preset_qa();' in r73_qa
+assert 'entry.formatting_script->run_hook(location, &local, &hook, output, nullptr);' in r73_qa
+assert 'DISCOGGER_NATIVE_REVIEW_II_METADATA_PRESETS=PASS' in r73_qa
+print("PASS: built-in metadata preset semantics and original native formatter regressions.")

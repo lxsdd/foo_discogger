@@ -15,6 +15,9 @@ cfg_tag_mapping_list_type cfg_tag_mappings(guid_cfg_tag_mappings);
 const size_t kPretags = 4;
 
 //todo: move to db
+// Built-in presets only. Existing stored/imported mapping scripts are not
+// migrated. Tracknumber and total tracks refer to the same disc domain;
+// an unknown master year is not the selected edition's original date.
 
 static tag_mapping_entry default_tag_mappings[] = {
 	// tagname | write | update | freezewrite | freezeupdate | freeztagname | formattingstring
@@ -27,7 +30,7 @@ static tag_mapping_entry default_tag_mappings[] = {
 	{pfc::guid_null,"PERFORMER", false, false, false, false, false, ""},
 	{pfc::guid_null,"ALBUM ARTIST", true, false, false, false, false, "$joinnames(%<RELEASE_ARTISTS_NAME>%,%<RELEASE_ARTISTS_JOIN>%)"},
 	{pfc::guid_null,"TRACKNUMBER", true, false, false, false, false, "$num(%TRACK_DISC_TRACK_NUMBER%,2)"},
-	{pfc::guid_null,"TOTALTRACKS", true, false, false, false, false, "%RELEASE_TOTAL_TRACKS%"},
+	{pfc::guid_null,"TOTALTRACKS", true, false, false, false, false, "%DISC_TOTAL_TRACKS%"},
 	{pfc::guid_null,"DISCNUMBER", true, false, false, false, false, "%DISC_NUMBER%"},
 	{pfc::guid_null,"TOTALDISCS", true, false, false, false, false, "%RELEASE_TOTAL_DISCS%"},
 	{pfc::guid_null,"COMMENT", false, false, false, false, false, ""},
@@ -52,8 +55,8 @@ static tag_mapping_entry default_tag_mappings[] = {
 	{pfc::guid_null,"DISCOGS_SUBMITTED_BY", false, false, false, false, false, "%RELEASE_DISCOGS_SUBMITTED_BY%"},
 	{pfc::guid_null,"DISCOGS_DATE_ADDED", false, false, false, false, false, "%RELEASE_DISCOGS_DATE_ADDED%"},
 	{pfc::guid_null,"DISCOGS_DATE_CHANGED", false, false, false, false, false, "%RELEASE_DISCOGS_DATE_CHANGED%"},
-	{pfc::guid_null,"DISCOGS_MEMBERS_HAVE", false, false, false, false, false, "%RELEASE_DISCOGS_USERS_WANT%"},
-	{pfc::guid_null,"DISCOGS_MEMBERS_WANT", false, false, false, false, false, "%RELEASE_DISCOGS_USERS_HAVE%"},
+	{pfc::guid_null,"DISCOGS_MEMBERS_HAVE", false, false, false, false, false, "[%RELEASE_DISCOGS_USERS_HAVE%]"},
+	{pfc::guid_null,"DISCOGS_MEMBERS_WANT", false, false, false, false, false, "[%RELEASE_DISCOGS_USERS_WANT%]"},
 	{pfc::guid_null,"DISCOGS_ARTISTS_ALIASES", false, false, false, false, false, "%<<ARTISTS_ALIASES>>%"},
 	{pfc::guid_null,"DISCOGS_ARTISTS_INGROUPS", false, false, false, false, false, "%<<ARTISTS_GROUPS>>%"},
 	{pfc::guid_null,"DISCOGS_ARTISTS_ALL_NAME_VARIATIONS", false, false, false, false, false, "%<<ARTISTS_ALL_NAME_VARIATIONS>>%"},
@@ -91,7 +94,7 @@ static tag_mapping_entry ID3_FrameDefs_MS[] =
 	{pfc::guid_null, "Album artist"         , true,  false, false, false, false, "$joinnames(%<RELEASE_ARTISTS_NAME>%,%<RELEASE_ARTISTS_JOIN>%)"},
 	{pfc::guid_null, "Album"                , true,  false, false, false, false, "%RELEASE_TITLE%"},
 	{pfc::guid_null, "Date"                 , true,  false, false, false, false, "%RELEASE_YEAR%"},
-	{pfc::guid_null, "Tracknumber"          , true,  false, false, false, false, "$ifequal($put(trks,$num(%TRACK_DISC_TRACK_NUMBER%,1)),0,,$get(trks))$ifequal($get(trks),0,,$ifequal(%RELEASE_TOTAL_TRACKS%,0,,/$num(%RELEASE_TOTAL_TRACKS%,1)))"},
+	{pfc::guid_null, "Tracknumber"          , true,  false, false, false, false, "$ifequal($put(trks,$num(%TRACK_DISC_TRACK_NUMBER%,1)),0,,$get(trks))$ifequal($get(trks),0,,$ifequal(%DISC_TOTAL_TRACKS%,0,,/$num(%DISC_TOTAL_TRACKS%,1)))"},
 	{pfc::guid_null, "Genre"                , true,  false, false, false, false, "%<RELEASE_GENRES>%"},
 	{pfc::guid_null, "Publisher"            , true,  false, false, false, false, "$unique(%<RELEASE_LABELS_NAME>%)"},
 	{pfc::guid_null, "Encoded by"           , true,  false, false, false, false, "$flatten($multi_if($any($multi_strcmp($sextend(%<<TRACK_CREDITS_SHORT_ROLES>>%,%<<RELEASE_CREDITS_SHORT_ROLES>>%),'Encoding By')),$multi_if($put(aj,$sextend(%<<TRACK_CREDITS_ARTISTS_JOIN>>%,%<<RELEASE_CREDITS_ARTISTS_JOIN>>%)),$joinnames($put(an,$sextend(%<<TRACK_CREDITS_ARTISTS_NAME>>%,%<<RELEASE_CREDITS_ARTISTS_NAME>>%)),$get(aj)),$get(an)),))"},
@@ -110,7 +113,7 @@ static tag_mapping_entry ID3_FrameDefs_MS[] =
 	{pfc::guid_null, "Lyricist"             , true,  false, false, false, false, "$flatten($multi_if($any($multi_strcmp($sextend(%<<TRACK_CREDITS_SHORT_ROLES>>%,%<<RELEASE_CREDITS_SHORT_ROLES>>%),'Lyrics By')),$multi_if($put(aj,$sextend(%<<TRACK_CREDITS_ARTISTS_JOIN>>%,%<<RELEASE_CREDITS_ARTISTS_JOIN>>%)),$joinnames($put(an,$sextend(%<<TRACK_CREDITS_ARTISTS_NAME>>%,%<<RELEASE_CREDITS_ARTISTS_NAME>>%)),$get(aj)),$get(an)),))"},
 	{pfc::guid_null, "Remixed by"           , true,  false, false, false, false, "$flatten($multi_if($any($multi_strcmp($sextend(%<<TRACK_CREDITS_SHORT_ROLES>>%,%<<RELEASE_CREDITS_SHORT_ROLES>>%),'Remix')),$multi_if($put(aj,$sextend(%<<TRACK_CREDITS_ARTISTS_JOIN>>%,%<<RELEASE_CREDITS_ARTISTS_JOIN>>%)),$joinnames($put(an,$sextend(%<<TRACK_CREDITS_ARTISTS_NAME>>%,%<<RELEASE_CREDITS_ARTISTS_NAME>>%)),$get(aj)),$get(an)),))"},
 	{pfc::guid_null, "Media type"           , true,  false, false, false, false, "$zip2($multi_if($multi_greater(%<RELEASE_FORMATS_QUANTITY>%,1),$zip(%<RELEASE_FORMATS_QUANTITY>%,' x '),),%<RELEASE_FORMATS_NAME>%,$multi_if($put(D,$join(%<<RELEASE_FORMATS_DESCRIPTIONS>>%)),', ',),$get(D),$multi_if($put(T,%<RELEASE_FORMATS_TEXT>%),', ',),$multi_if2($get(T),))"},
-	{pfc::guid_null, "Original release date", true,  false, false, false, false, "$if2(%MASTER_RELEASE_YEAR%,%RELEASE_YEAR%)"},
+	{pfc::guid_null, "Original release date", true,  false, false, false, false, "$ifgreater(%MASTER_RELEASE_ID%,0,$ifgreater(%MASTER_RELEASE_YEAR%,0,%MASTER_RELEASE_YEAR%,),)"},
 };
 
 struct ID3_FrameDef {
@@ -352,7 +355,8 @@ void copy_id3_default_tag_mappings(tag_mapping_list_type * out_tmt, bool onlyms,
 			}
 
 			entry.is_multival_meta = discogger_is_multivalue_meta(entry.tag_name);
-			out_tmt->add_item(*entry.clone());
+            std::unique_ptr<tag_mapping_entry> copy(entry.clone());
+            out_tmt->add_item(*copy);
 		}
 	}
 }
