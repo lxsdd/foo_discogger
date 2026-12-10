@@ -317,6 +317,7 @@ private:
 	int m_db_dc_flags;
 
 	rppair_t m_res_searchquery = {};
+    discogger_search::optional_search_limit m_optional_limit{};
 
 	pfc::array_t<Artist_ptr> m_artist_exact_matches;
 	pfc::array_t<Artist_ptr> m_artist_other_matches;
@@ -396,8 +397,9 @@ class on_search_artist_done_process_callback : public foo_discogs_threaded_proce
 public:
 	on_search_artist_done_process_callback(const pfc::array_t<Artist_ptr> p_artist_exact_matches,
 		const pfc::array_t<Artist_ptr> p_artist_other_matches,
-		bool append, std::pair<size_t, size_t>& out_va_cap, std::uint64_t ticket) :
-		m_p_artist_exact_matches(p_artist_exact_matches), m_p_artist_other_matches(p_artist_other_matches), m_append(append), m_out_va_cap(out_va_cap), m_search_ticket(ticket) {};
+		bool append, std::pair<size_t, size_t>& out_va_cap, std::uint64_t ticket,
+        discogger_search::optional_search_limit optional_limit = {}) :
+		m_p_artist_exact_matches(p_artist_exact_matches), m_p_artist_other_matches(p_artist_other_matches), m_append(append), m_out_va_cap(out_va_cap), m_optional_limit(optional_limit), m_search_ticket(ticket) {};
 
 	void start(HWND parent);
 
@@ -407,6 +409,7 @@ private:
 	const pfc::array_t<Artist_ptr> m_p_artist_other_matches;
 	bool m_append;
 	std::pair<size_t, size_t> m_out_va_cap;
+    const discogger_search::optional_search_limit m_optional_limit;
     HWND m_owner_window = nullptr; // Captured before dispatch, checked at UI completion.
     const std::uint64_t m_search_ticket;
 

@@ -2975,7 +2975,7 @@ for callback in ("get_artist_process_callback::on_success",
                  "on_get_artist_done_process_callback::on_success"):
     block = search_tasks_cpp.split(f"void {callback}(", 1)[1].split("\nvoid ", 1)[0]
     assert "is_current_search_request(m_search_ticket)" in block, callback
-assert "res_cap, m_search_ticket);" in search_tasks_cpp
+assert "res_cap, m_search_ticket, m_optional_limit);" in search_tasks_cpp
 assert "on_search_artist_done_if_current(m_search_ticket" in search_tasks_cpp
 for test_runner in (".github/workflows/validation.yml", "scripts/run-msvc-unit-tests.ps1"):
     assert "search_request_epoch_test.cpp" in (root / test_runner).read_text(encoding="utf-8-sig")
@@ -4812,3 +4812,24 @@ assert "GetObjectW(bitmap, sizeof(info), &info) != 0" in preview_dialog_source
 assert "!GdiFlush() || !control_live || !control_deleted || bitmap_is_live(control_bitmap)" in preview_dialog_source
 assert "!GdiFlush() || bitmap_is_live(bitmap)" in preview_dialog_source
 print("PASS: typed preview resource cleanup and explicit presenter ownership transfer.")
+
+# Review II discovery: one attempt budget owns both original and optional
+# coordinator phases; test the actual helper in the collaboration suite.
+r69_preview = (root / "discogs_interface.cpp").read_text(encoding="utf-8-sig").split(
+    "void DiscogsInterface::process_amt_parsed_fake_artist(", 1)[1].split(
+    "void DiscogsInterface::parse_amt_page(", 1)[0]
+assert "preview_budget.try_load(true, mr->id.c_str(), [&]" in r69_preview
+assert "preview_budget.try_load(false, r->id.c_str(), [&]" in r69_preview
+assert "discogger_search::preview_load_budget preview_budget(" in advanced
+assert "va_res_cap, va_done_cap, preview_budget, p_status, p_abort);" in advanced
+assert "fallback_res_cap, fallback_done_cap, preview_budget, p_status, p_abort);" in advanced
+print("PASS: original/fallback preview attempt budget is shared and reserved before loader calls.")
+
+# The optional result-limit status is published with the same current search.
+assert "staged_limit.reported_total = fallback_max;" in advanced
+assert advanced.index("staged_matches.publish(exact_matches, other_matches);") < advanced.rindex("if (limit_out) *limit_out = staged_limit;")
+assert "m_optional_limit" in (root / "tasks.h").read_text(encoding="utf-8-sig")
+assert "m_p_artist_exact_matches, m_p_artist_other_matches, m_append, m_out_va_cap, m_optional_limit);" in tasks_implementation
+assert 'Search incomplete: broader Discogs search exceeded its result limit' in completion_dialog
+assert "Native optional search limit status lost completeness information." in completion_dialog
+print("PASS: optional result limit survives original search and request-bound native presentation.")

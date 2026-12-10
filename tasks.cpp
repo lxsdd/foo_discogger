@@ -1494,7 +1494,7 @@ void search_artist_process_callback::safe_run(threaded_process_status &p_status,
         discogger_live_search_qa::worker_advanced.fetch_add(1);
 #endif
 		m_res_searchquery = 
-				discogs_interface->search_amt_artist(m_search, m_qdm_search_query, m_artist_exact_matches, m_artist_other_matches, p_status, p_abort);
+				discogs_interface->search_amt_artist(m_search, m_qdm_search_query, m_artist_exact_matches, m_artist_other_matches, p_status, p_abort, &m_optional_limit);
 	}
 	else {
 
@@ -1592,7 +1592,7 @@ void search_artist_process_callback::on_success(HWND p_wnd) {
             return;
 		service_ptr_t<on_search_artist_done_process_callback> task =
 			new service_impl_t<on_search_artist_done_process_callback>(m_artist_exact_matches, m_artist_other_matches, false,
-				res_cap, m_search_ticket);
+				res_cap, m_search_ticket, m_optional_limit);
 
         task->start(m_owner_window);
 	}
@@ -1800,7 +1800,7 @@ void on_search_artist_done_process_callback::on_success(HWND p_wnd) {
         return;
     CFindReleaseDialog* find_dlg = g_discogs->find_release_dialog;
     find_dlg->on_search_artist_done_if_current(m_search_ticket, 
-        m_p_artist_exact_matches, m_p_artist_other_matches, m_append, m_out_va_cap);
+        m_p_artist_exact_matches, m_p_artist_other_matches, m_append, m_out_va_cap, m_optional_limit);
     // A synchronous display update can close or replace the modeless window.
     if (!::IsWindow(m_owner_window) || !g_discogs ||
         !g_discogs->find_release_dialog ||

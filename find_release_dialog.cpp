@@ -1263,9 +1263,17 @@ void CFindReleaseDialog::on_get_artist_done(cupdRelSrc updsrc, Artist_ptr& artis
 	}
 }
 
-pfc::string8 search_query_run_message(const QueryDefMap qdm_search_query, const size_t m_query_mode, const std::pair<size_t, size_t>& out_va_cap, bool no_matches) {
+pfc::string8 search_query_run_message(const QueryDefMap qdm_search_query, const size_t m_query_mode, const std::pair<size_t, size_t>& out_va_cap, bool no_matches,
+    discogger_search::optional_search_limit optional_limit = {}) {
 
 	pfc::string8 msg;
+    if (optional_limit.reached()) {
+        msg = "Search incomplete: broader Discogs search exceeded its result limit (";
+        msg << optional_limit.reported_total << "). ";
+        msg << (no_matches ? "Refine the search." :
+            "Showing available results; refine the search for more.");
+        return msg;
+    }
 	if (no_matches) {
 		if (!out_va_cap.first && !out_va_cap.second) {
 			msg = "no entries found.";
@@ -1313,13 +1321,14 @@ pfc::string8 search_query_run_message(const QueryDefMap qdm_search_query, const 
 bool CFindReleaseDialog::on_search_artist_done_if_current(
     std::uint64_t ticket, const pfc::array_t<Artist_ptr>& exact,
     const pfc::array_t<Artist_ptr>& other, bool append,
-    std::pair<size_t, size_t>& cap) {
+    std::pair<size_t, size_t>& cap, discogger_search::optional_search_limit optional_limit) {
     if (!is_current_search_request(ticket)) return false;
-    on_search_artist_done(exact, other, append, cap);
+    on_search_artist_done(exact, other, append, cap, optional_limit);
     return true;
 }
 
-void CFindReleaseDialog::on_search_artist_done(const pfc::array_t<Artist_ptr>& p_artist_exact_matches, const pfc::array_t<Artist_ptr>& p_artist_other_matches, bool append, std::pair<size_t, size_t>& out_va_cap) {
+void CFindReleaseDialog::on_search_artist_done(const pfc::array_t<Artist_ptr>& p_artist_exact_matches, const pfc::array_t<Artist_ptr>& p_artist_other_matches, bool append, std::pair<size_t, size_t>& out_va_cap,
+    discogger_search::optional_search_limit optional_limit) {
 
     // Search providers may return an allocated artist with an empty ID.
     // It is not a selectable Discogs identity: counting it as an exact hit
@@ -1375,7 +1384,7 @@ void CFindReleaseDialog::on_search_artist_done(const pfc::array_t<Artist_ptr>& p
 
     const bool no_matches = !(total_exact || total_other);
     pfc::string8 msg = search_query_run_message(
-        m_qdm_search_query, m_query_mode, out_va_cap, no_matches);
+        m_qdm_search_query, m_query_mode, out_va_cap, no_matches, optional_limit);
     if (decision.show_alternatives)
         msg << (incoming_review_only
             ? " Broader Discogs suggestions require manual release/version review."
@@ -3500,6 +3509,19 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
     // A late modeless completion targeting the SAME HWND must not replace
     // a newer search's rows or release tree. The accepted ticket must still
     // use the real presentation path, not a synthetic state-only assertion.
+    // Exercise the real status formatter, including an empty limited search
+    // and a limited search with already usable candidates.
+    const std::pair<size_t, size_t> empty_stats{0, 0};
+    const discogger_search::optional_search_limit limited_result{1001};
+    const auto empty_limit = search_query_run_message({}, SearchMode::AT, empty_stats, true, limited_result);
+    const auto partial_limit = search_query_run_message({}, SearchMode::AT, empty_stats, false, limited_result);
+    const auto genuinely_empty = search_query_run_message({}, SearchMode::AT, empty_stats, true);
+    if (empty_limit.find_first("Search incomplete:") != 0 ||
+        empty_limit.find_first("1001") == ~0 ||
+        empty_limit.find_first("no entries found.") != ~0 ||
+        partial_limit.find_first("Showing available results") == ~0 ||
+        genuinely_empty.find_first("no entries found.") != 0)
+        throw std::runtime_error("Native optional search limit status lost completeness information.");
     const auto obsolete = m_search_request_epoch.begin();
     const auto latest = m_search_request_epoch.begin();
     std::pair<size_t, size_t> cap{0, 0};

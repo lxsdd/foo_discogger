@@ -7,6 +7,49 @@
 #include <vector>
 int main() {
     using namespace discogger_search;
+    {
+        // Review II F007: failed calls consume the same per-kind budget as
+        // successful calls. The instance is shared by original/fallback phases.
+        for (int failure : {0, 404, 500}) {
+            preview_load_budget preview(10, 10);
+            int calls = 0;
+            for (int i = 1; i <= 30; ++i) {
+                try {
+                    preview.try_load(true, std::to_string(i), [&] {
+                        ++calls;
+                        if (failure) throw failure;
+                    });
+                } catch (int status) { assert(status == failure); }
+            }
+            assert(calls == 10);
+            assert(preview.counts(true).attempted == 10);
+            assert(preview.counts(true).completed == (failure ? 0u : 10u));
+            assert(preview.counts(true).failed == (failure ? 10u : 0u));
+            assert(preview.counts(true).skipped == 20);
+            assert(preview.counts(false).attempted == 0);
+        }
+        preview_load_budget shared(2, 1);
+        int calls = 0;
+        auto load = [&] { ++calls; };
+        assert(shared.try_load(true, "000101", load));
+        assert(!shared.try_load(true, "101", load));
+        assert(!shared.try_load(true, "0", load));
+        assert(shared.try_load(false, "101", load));
+        assert(!shared.try_load(false, "102", load));
+        assert(shared.try_load(true, "102", load));
+        assert(!shared.try_load(true, "103", load));
+        assert(calls == 3);
+        shared.skip(false);
+        assert(shared.counts(false).skipped == 2);
+        preview_load_budget none(0, 0);
+        assert(!none.try_load(true, "1", load));
+        assert(!none.try_load(false, "1", load));
+        assert(calls == 3);
+        optional_search_limit limit{};
+        assert(!limit.reached());
+        limit.reported_total = 1001;
+        assert(limit.reached() && limit.reported_total == 1001);
+    }
     assert(compatible_edition_scalar("Germany", 0, nullptr));
     assert(compatible_edition_scalar("Germany", 1, " germany "));
     assert(!compatible_edition_scalar("Germany", 1, "US"));
