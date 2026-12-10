@@ -17,6 +17,7 @@ public:
 	void PullDlgResult() {
 
 		m_ptag_result = ilo_get_item_result();
+        m_draft_dirty = false;
 	}
 
 	void SetMode(PreView view_mode);
@@ -25,6 +26,9 @@ public:
 	void TriggerAction();
 
 	void CopyFromOriginal();
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+    static void runner_qa_review_columns();
+#endif
 
 private:
 
@@ -34,6 +38,7 @@ private:
 	// pure virtual
 	virtual PreView ilo_get_view_mode() = 0;
 	virtual tag_result_ptr ilo_get_item_result() = 0;
+    virtual tag_result_ptr ilo_get_committed_result() = 0;
 	virtual CListControlOwnerData* ilo_get_uilist() = 0;
 	virtual const std::vector<pfc::string8>& ilo_get_vtracks_desc() = 0;
 	virtual const size_t ilo_get_finfo_count() = 0;
@@ -54,4 +59,5 @@ private:
 
 	PreView m_viewmode;
 	tag_result_ptr m_ptag_result;
+    bool m_draft_dirty = false;
 };

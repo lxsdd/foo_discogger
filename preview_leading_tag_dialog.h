@@ -30,11 +30,11 @@ public:
 
 	CPreviewLeadingTagDialog(HWND p_parent, TagWriter_ptr tag_writer, size_t isel, PreView parent_preview_mode)
 		: m_tag_writer(tag_writer), m_isel(isel), m_parent_preview_mode(parent_preview_mode), m_ui_list(this),
-		ILOD_preview_leading(tag_writer->tag_results[isel], parent_preview_mode) {
+		ILOD_preview_leading(nullptr, parent_preview_mode) {
 
-		g_discogs->preview_modal_tag_dialog = this;
 		static_api_ptr_t<titleformat_compiler>()->compile_force(m_track_desc_script, "[[%album artist%]] - [[%discnumber% .]%tracknumber% -] [%track artist% -] %title% ");
 		init_results();
+        g_discogs->preview_modal_tag_dialog = this;
 	}
 
 	~CPreviewLeadingTagDialog();
@@ -63,6 +63,7 @@ public:
 		DLGRESIZE_CONTROL(IDC_TAB_PREVIEW_MODAL, DLSZ_SIZE_X | DLSZ_SIZE_Y)
 		DLGRESIZE_CONTROL(IDC_LEADING_TAG_LIST, DLSZ_SIZE_X | DLSZ_SIZE_Y)
 		DLGRESIZE_CONTROL(IDC_PREVIEW_LEADING_TAG_NAME, DLSZ_SIZE_X)
+        DLGRESIZE_CONTROL(IDC_PREVIEW_LEADING_TAG_RULE, DLSZ_SIZE_X)
 		DLGRESIZE_CONTROL(IDOK, DLSZ_MOVE_X | DLSZ_MOVE_Y)
 		DLGRESIZE_CONTROL(IDCANCEL, DLSZ_MOVE_X | DLSZ_MOVE_Y)
 		DLGRESIZE_CONTROL(IDC_APPLY, DLSZ_MOVE_X | DLSZ_MOVE_Y)
@@ -97,7 +98,7 @@ private:
 	void init_tabs_defs();
 	int get_tabctrl_uid() { return IDD_TAB_CTRL; }
 	size_t get_current_tab_index();
-	void push_updates();
+	bool push_updates();
 
 	bool context_menu_show(HWND wnd, size_t isel, LPARAM lParamPos);
 	bool context_menu_switch(HWND wnd, POINT point, bool is_files, int cmd, bit_array_bittable selmask /*, pfc::array_t<t_size> order, CListControlOwnerData* ilist*/);
@@ -106,6 +107,12 @@ private:
 	virtual CListControlOwnerData* ilo_get_uilist() override { return &m_ui_list; }
 	virtual PreView ilo_get_view_mode() override { return m_parent_preview_mode; }
 	virtual tag_result_ptr ilo_get_item_result() override { return m_ptag_result; }
+    virtual tag_result_ptr ilo_get_committed_result() override {
+        if (!m_tag_writer || !m_tag_writer->ResultsReady() ||
+            m_isel >= m_tag_writer->tag_results.get_count() ||
+            m_tag_writer->tag_results[m_isel] != m_source_result) return {};
+        return m_source_result;
+    }
 	virtual const std::vector<pfc::string8>& ilo_get_vtracks_desc() override { return m_vtracks_desc; }
 	virtual const size_t ilo_get_finfo_count() override { return m_tag_writer->m_finfo_manager->get_item_count(); }
 	//
@@ -123,5 +130,6 @@ private:
 	service_ptr_t<titleformat_object> m_track_desc_script;
 	size_t m_isel;
 	tag_result_ptr m_ptag_result;
+    tag_result_ptr m_source_result;
 	std::vector<pfc::string8> m_vtracks_desc;
 };

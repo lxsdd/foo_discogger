@@ -56,6 +56,14 @@ public:
 typedef std::shared_ptr<tag_result> tag_result_ptr;
 typedef pfc::array_t<tag_result_ptr> tag_results_list_type;
 
+// The ordinary (unmasked) write decision is shared with the read-only
+// detail preview. It grants no physical-write authority.
+bool normal_tag_row_approved(const tag_result& result, size_t row, bool alternate_mode);
+const char* normal_tag_row_plan(const tag_result& result, size_t row,
+    size_t enabled_tracks, bool alternate_mode);
+tag_result_ptr make_tag_value_draft(const tag_result_ptr& source);
+bool tag_preview_values_equal(const tag_result& lhs, const tag_result& rhs);
+
 class TagWriter : public ErrorManager {
 
 public:
