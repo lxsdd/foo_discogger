@@ -714,10 +714,12 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         bool duration = CONF.match_tracks_using_duration;
         bool number = CONF.match_tracks_using_number;
         bool assumption = CONF.assume_tracks_sorted;
+        bool discard_suffix = CONF.discard_numeric_suffix;
         ~restore_settings() {
             CONF.match_tracks_using_duration = duration;
             CONF.match_tracks_using_number = number;
             CONF.assume_tracks_sorted = assumption;
+            CONF.discard_numeric_suffix = discard_suffix;
         }
     } settings;
     file_info_impl original;
@@ -1051,9 +1053,77 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         disc->tracks[1]->has_explicit_track_artists = true;
         credit_case("Beta", "Alpha", MATCH_FAIL);
         credit_case("Alpha", "Beta", MATCH_SUCCESS);
+        // DG-R2-F003: use the actual standard display formatter, not a
+        // guessed normalization. Both display spellings may be identical.
+        CONF.discard_numeric_suffix = true;
+        credit_a->name = "Echo"; credit_b->name = "Echo (2)";
+        credit_case("Echo", "Echo", MATCH_SUCCESS, 1);
+        CONF.discard_numeric_suffix = false;
+        credit_case("Echo", "Echo", MATCH_FAIL, 1);
+        credit_a->name = "Alpha"; credit_b->name = "Beta";
+        CONF.discard_numeric_suffix = settings.discard_suffix;
+        // DG-R2-F012: two known Beta alternatives still contradict Alpha.
+        {
+            pfc::string8 third_path = files[0]->get_path();
+            third_path << ".duration-domain-qa-third";
+            const auto third = metadb::get()->handle_create(playable_location_impl(third_path, 0));
+            if (!third || third == files[0] || third == second)
+                throw std::runtime_error("Compilation third handle collision");
+            auto third_track = std::make_shared<ReleaseTrack>();
+            third_track->artists.append_single(credit_b);
+            third_track->has_explicit_track_artists = true;
+            disc->tracks.append_single(third_track);
+            metadb_handle_list all = selected;
+            all.add_item(third);
+            CONF.match_tracks_using_duration = true;
+            CONF.match_tracks_using_number = true;
+            CONF.assume_tracks_sorted = true;
+            auto hints = metadb_hint_list_v3::create();
+            for (size_t i = 0; i < 3; ++i) {
+                auto& track = disc->tracks[i];
+                track->title = "Shared Title";
+                track->track_number = track->disc_track_number = static_cast<int>(i + 1);
+                track->discogs_duration_seconds = static_cast<int>(300 + i);
+                track->discogs_hidden_duration_seconds = 0;
+                file_info_impl info = original;
+                for (const char* field : {"TITLE","ARTIST","TRACKNUMBER","DISCNUMBER","TOTALTRACKS","TOTALDISCS","DISCOGS_RELEASE_ID","DISCOGS_COUNTRY"})
+                    info.meta_remove_field(field);
+                info.meta_set("TITLE", "Shared Title");
+                info.meta_set("ARTIST", "Beta");
+                info.meta_set("TRACKNUMBER", std::to_string(i + 1).c_str());
+                info.set_length(static_cast<double>(300 + i));
+                hints->add_hint_forced(all[i], info, stats, true);
+            }
+            hints->on_done();
+            TagWriter three(std::make_shared<file_info_manager>(all), release);
+            three.match_tracks();
+            if (three.m_match_status != MATCH_FAIL || three.m_match_review_reason != review_reason::title ||
+                three.m_track_mappings.get_count() != 3)
+                throw std::runtime_error("DG-R2-F012 compilation contradiction not rejected");
+            for (size_t i = 0; i < 3; ++i)
+                if (three.m_track_mappings[i].enabled)
+                    throw std::runtime_error("DG-R2-F012 approved a contradictory mapping");
+            disc->tracks.set_size(2);
+        }
         disc->tracks[0]->artists.set_size(0);
         disc->tracks[1]->artists.set_size(0);
         disc->tracks[0]->has_explicit_track_artists = disc->tracks[1]->has_explicit_track_artists = false;
+        // DG-R2-F001: real matcher on duration, number and assumed-order paths.
+        const std::pair<const char*, const char*> version_cases[] = {
+            {"Aurora (Instrumental)", "Aurora (Vocal Mix)"},
+            {"Aurora (Dub)", "Aurora (Vocal Mix)"},
+            {"Aurora (Live)", "Aurora (Original Mix)"},
+            {"Aurora (2011 Remastered)", "Aurora (2020 Remastered)"}
+        };
+        for (const auto& pair : version_cases) {
+            check(300, 180, 300, 180, 0, 0, MATCH_FAIL, false, true, true,
+                  pair.first, pair.second, nullptr, nullptr, "1", "2", true, review_reason::version);
+            check(300, 180, 300, 180, 0, 0, MATCH_FAIL, false, true, false,
+                  pair.first, pair.second, nullptr, nullptr, "1", "2", true, review_reason::version);
+            check(300, 180, 300, 180, 0, 0, MATCH_FAIL, false, true, false,
+                  pair.first, pair.second, nullptr, nullptr, nullptr, nullptr, false, review_reason::version);
+        }
+        log_msg("DISCOGGER_NATIVE_REVIEW_II_BLOCK_A=PASS");
         // Short explicit titles use exact base identity, not the discovery minimum.
         check(120, 180, 120, 180, 0, 0, MATCH_FAIL, false, true, true,
               "Go (Radio Edit)", "Go (Extended Mix)", nullptr, nullptr, nullptr, nullptr, false,

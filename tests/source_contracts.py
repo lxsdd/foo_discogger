@@ -4317,7 +4317,10 @@ title_guard = matching.split('bool TagWriter::conflicting_track_title_hints(', 1
 assert 'get_total_track_count()' not in title_guard
 assert 'if (!disc) return true;' in title_guard
 assert 'info.meta_get_count_by_name("ARTIST") != 1' in title_guard
-assert 'other.id == target.id' in title_guard and 'complete && alternatives == 1' in title_guard
+assert 'other.id == target.id' in title_guard and 'complete && alternative_credit' in title_guard
+assert 'credit->get_name().get_cvalue().c_str()' in title_guard
+assert 'artist == target.display_artist' in title_guard
+assert 'DISCOGGER_NATIVE_REVIEW_II_BLOCK_A=PASS' in (root / 'track_matching_dialog.cpp').read_text(encoding='utf-8-sig')
 assert 'track->has_explicit_track_artists' in title_guard
 credit_parser = (root / 'discogs.cpp').read_text(encoding='utf-8-sig')
 assert 'track->has_explicit_track_artists = true;' in credit_parser
@@ -4739,6 +4742,8 @@ print("PASS: initial tracker selection consensus and native metadata QA wiring."
 # R36: short track titles need exact base spelling for negative version evidence.
 short_mix_frag=plan.split('inline bool explicit_track_version_conflict(',1)[1].split('inline bool release_title_fields_match(',1)[0]
 assert 'significant >= 3 || ascii_lower(file_base) == ascii_lower(release_base)' in short_mix_frag
+assert 'explicit_track_version(file_title)' in short_mix_frag
+assert 'explicit_release_version(file_title)' not in short_mix_frag
 assert "return ch != ' ';" in short_mix_frag
 assert 'if (needle.size() < 3) return false;' in plan.split('inline bool release_title_fields_match(',1)[1]
 assert '"Go (Radio Edit)", "Go (Extended Mix)"' in domain_qa

@@ -623,7 +623,8 @@ int main() {
     assert(!explicit_track_version_conflict("Song", "Song (Extended Mix)"));
     assert(!explicit_track_version_conflict("", "Song (Extended Mix)"));
     assert(!explicit_track_version_conflict("Different Song (Radio Edit)", "Song (Extended Mix)"));
-    assert(!explicit_track_version_conflict("Song (Live)", "Song (Extended Mix)"));
+    // DG-R2-F001 changes only explicit track identity, not discovery.
+    assert(explicit_track_version_conflict("Song (Live)", "Song (Extended Mix)"));
     assert(!explicit_track_version_conflict("Song Remix", "Song Remaster"));
     // Exact short base spelling is now sufficient for negative track evidence.
     assert(explicit_track_version_conflict("EP (Radio Edit)", "EP (Extended Mix)"));

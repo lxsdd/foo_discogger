@@ -329,7 +329,7 @@ bool TagWriter::conflicting_track_title_hints(const track_mappings_list_type& ma
     // Explicit, single track credits only. Album-level artists, aliases,
     // combined/hidden tracks and incomplete provider credits are not evidence.
     struct track_credit {
-        std::string title, artist, id;
+        std::string title, artist, display_artist, id;
     };
     std::vector<track_credit> credits;
     const auto exact_text = [](const char* text) {
@@ -353,6 +353,7 @@ bool TagWriter::conflicting_track_title_hints(const track_mappings_list_type& ma
                 const auto& credit = track->artists[0];
                 if (credit && !credit->anv.c_str()[0] && !credit->join.c_str()[0]) {
                     row.artist = exact_text(credit->name.c_str());
+                    row.display_artist = exact_text(credit->get_name().get_cvalue().c_str());
                     row.id = discogger_search::canonical_release_id(credit->id.c_str());
                     if (row.artist == "various" || row.artist == "unknown artist" ||
                         row.artist == "no artist") row.artist.clear();
@@ -378,6 +379,10 @@ bool TagWriter::conflicting_track_title_hints(const track_mappings_list_type& ma
         // A duplicate title can still contradict the assigned row when the
         // complete local TITLE + ARTIST pair identifies a different explicit
         // track credit. This is negative evidence only, never a tie-breaker.
+        // Compare both raw and actual configured display names: disambiguation
+        // suffixes may be removed by the standard writer. A historical local
+        // ARTIST_ID can be an inherited or custom-mapped credit; it is not
+        // standalone track provenance and cannot grant or deny authority.
         if (!local || info.meta_get_count_by_name("ARTIST") != 1) continue;
         const char* local_artist = info.meta_get("ARTIST", 0);
         if (!local_artist) continue;
@@ -385,19 +390,21 @@ bool TagWriter::conflicting_track_title_hints(const track_mappings_list_type& ma
         if (target.title.empty() || target.artist.empty() || target.id.empty() ||
             exact_text(local) != target.title) continue;
         const auto artist = exact_text(local_artist);
-        if (artist.empty() || artist == target.artist) continue;
-        size_t alternatives = 0;
+        if (artist.empty() || artist == target.artist || artist == target.display_artist) continue;
+        bool alternative_credit = false;
         bool complete = true;
         for (size_t j = 0; j < credits.size(); ++j) {
             if (j == assigned || credits[j].title != target.title) continue;
             const auto& other = credits[j];
             if (other.artist.empty() || other.id.empty()) { complete = false; break; }
-            if (other.artist != artist) continue;
+            if (other.artist != artist && other.display_artist != artist) continue;
             // Another spelling of the same Discogs artist is not a conflict.
             if (other.id == target.id) { complete = false; break; }
-            ++alternatives;
+            alternative_credit = true;
         }
-        if (complete && alternatives == 1) return true;
+        // Multiple matching alternatives cannot justify the assigned artist.
+        // Do not choose among them; require review of the entire candidate.
+        if (complete && alternative_credit) return true;
     }
     return false;
 }
