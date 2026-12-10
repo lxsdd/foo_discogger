@@ -1,6 +1,7 @@
 """Input sequencing and Unicode payloads, with synthetic native input edges."""
 import unittest
-from mapping_upgrade_picker_input import click_exact, type_exact, keyboard_events, unicode_units
+from types import SimpleNamespace
+from mapping_upgrade_picker_input import click_exact, type_exact, keyboard_events, unicode_units, NativePickerInput
 
 
 class FakeInput:
@@ -64,5 +65,63 @@ class InputTests(unittest.TestCase):
         api=FakeInput('send')
         with self.assertRaisesRegex(RuntimeError,'partial input'):type_exact(api,7,'Ω.tm',api.guard)
         self.assertEqual(api.actions.count('click'),1)
+
+class FakeNativePoint:
+    """Synthetic Win32 observation edge; actual point and click methods."""
+    point = NativePickerInput.point
+    _point = NativePickerInput._point
+    def __init__(self, hits, *, identity_failure=None):
+        self.p = self.d = self.u = self
+        self.picker, self.last_target = 1, SimpleNamespace(edit=7)
+        self.hits, self.actions = iter(hits), []
+        self.identities, self.identity_failure = 0, identity_failure
+    def identity(self):
+        self.identities += 1
+        if self.identities == self.identity_failure:
+            raise RuntimeError('identity changed')
+    def owned(self, hwnd): return hwnd in (7, 8)
+    def live_child(self, hwnd): return self.owned(hwnd)
+    def check_edit(self, hwnd, *, require_ready): return hwnd == 7
+    def IsWindowVisible(self, hwnd): return True
+    def IsWindowEnabled(self, hwnd): return True
+    def GetWindowRect(self, hwnd, out):
+        r = out._obj
+        r.left, r.top, r.right, r.bottom = (0,0,100,100) if hwnd == 1 else (0,10,20,30)
+        return True
+    def WindowFromPoint(self, pt): return next(self.hits)
+    def wait(self, test, label, timeout):
+        if timeout != 3: raise AssertionError('unexpected readiness bound')
+        for _ in range(3):
+            result = test()
+            if result: return result
+        raise RuntimeError('native mapping timeout: ' + label)
+    def guard(self): pass
+    def move(self, point): self.actions.append(('move', point))
+    def cursor(self): return (10,20)
+    def mouse_click(self): self.actions.append('click')
+
+
+class NativePointTests(unittest.TestCase):
+    def test_transient_filename_hit_after_move(self):
+        api = FakeNativePoint([7,99,7]); click_exact(api,7,api.guard)
+        self.assertEqual(api.actions,[('move',(10,20)),'click'])
+        self.assertEqual(api.identities,3)
+    def test_persistent_filename_hit_blocks_click(self):
+        api = FakeNativePoint([7,99,99,99])
+        with self.assertRaisesRegex(RuntimeError,'native filename click readiness'): click_exact(api,7,api.guard)
+        self.assertEqual(api.actions,[('move',(10,20))])
+    def test_identity_loss_during_hit_wait_blocks_click(self):
+        api = FakeNativePoint([7,99,7],identity_failure=3)
+        with self.assertRaisesRegex(RuntimeError,'identity changed'): click_exact(api,7,api.guard)
+        self.assertEqual(api.actions,[('move',(10,20))])
+    def test_confirmation_hit_mismatch_stays_terminal(self):
+        api = FakeNativePoint([8,99])
+        with self.assertRaisesRegex(RuntimeError,'picker input hit-test mismatch'): click_exact(api,8,api.guard)
+        self.assertEqual(api.actions,[('move',(10,20))])
+    def test_initial_hit_never_safe_blocks_move(self):
+        api = FakeNativePoint([99,99,99])
+        with self.assertRaisesRegex(RuntimeError,'native filename click readiness'): click_exact(api,7,api.guard)
+        self.assertEqual(api.actions,[])
+
 
 if __name__ == '__main__': unittest.main()

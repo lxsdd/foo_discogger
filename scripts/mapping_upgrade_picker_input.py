@@ -98,7 +98,14 @@ class NativePickerInput:
         require(bounds.left <= rect.left < rect.right <= bounds.right and bounds.top <= rect.top < rect.bottom <= bounds.bottom,
                 'picker input target outside dialog')
         x, y = (rect.left + rect.right)//2, (rect.top + rect.bottom)//2
-        require(self.u.WindowFromPoint(w.POINT(x,y)) == hwnd, 'picker input hit-test mismatch')
+        hit = self.u.WindowFromPoint(w.POINT(x,y))
+        # Before any click, the same validated filename edit may temporarily
+        # be covered (including after moving the cursor). Poll observation
+        # only within the existing readiness bound; never accept another HWND,
+        # move again, replay input, or relax the confirmation-button fence.
+        if filename and hit != hwnd:
+            return None
+        require(hit == hwnd, 'picker input hit-test mismatch')
         return x, y
 
     def move(self, point):
