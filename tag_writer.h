@@ -7,6 +7,7 @@
 #include "discogger_match_policy.h"
 #include <memory>
 #include <vector>
+#include <string>
 
 #define MATCH_NA       -1
 #define MATCH_SUCCESS   0
@@ -19,6 +20,7 @@ struct track_mapping
 	int discogs_disc;
 	int discogs_track;
 	t_size file_index;
+    discogger_match_policy::match_basis basis = discogger_match_policy::match_basis::none;
 
 public:
 
@@ -80,6 +82,8 @@ public:
 	bool Staging_Results();
 	void ResetMask();
 	bool ResultsReady() { return atm_tag_results_ready; }
+    discogger_match_policy::match_basis review_basis_for_pair(size_t file_index, int disc, int track) const;
+    pfc::string8 describe_match_review(size_t file_index, int disc, int track) const;
 
 private:
 
@@ -89,7 +93,7 @@ private:
 	const t_size get_artists_art_count();
 
     bool matching_release_tree_ready() const;
-    matching_file_snapshot capture_matching_files() const;
+    matching_file_snapshot capture_matching_files(const metadb_handle_list& items) const;
 	bool numbered_release_hints_match(const track_mappings_list_type& mappings, const matching_file_snapshot& snapshot);
     bool conflicting_track_version_hints(const track_mappings_list_type& mappings, const matching_file_snapshot& snapshot);
     bool conflicting_track_title_hints(const track_mappings_list_type& mappings, const matching_file_snapshot& snapshot);
@@ -120,6 +124,15 @@ public:
 private:
 
 	Release_ptr release;
+    // The automatic attempt is distinct from later manual list permutations.
+    struct match_review_record {
+        metadb_handle_ptr file;
+        ReleaseTrack_ptr target;
+        int disc = -1, track = -1;
+        discogger_match_policy::match_basis basis = discogger_match_policy::match_basis::none;
+    };
+    std::vector<match_review_record> m_match_review;
+    std::string m_match_review_release_id;
     // tag_result::tag_entry points here; never at a temporary cfg_objList snapshot.
     discogger_mapping::owned_snapshot<tag_mapping_entry> m_mapping_snapshot;
 

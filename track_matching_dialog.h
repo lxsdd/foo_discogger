@@ -105,6 +105,7 @@ public:
 		COMMAND_ID_HANDLER(IDC_BTN_BACK, OnButtonBack)
 		COMMAND_ID_HANDLER(IDC_BTN_WRITE_TAGS, OnButtonWriteTags)
 		COMMAND_ID_HANDLER(IDC_BTN_PREVIEW_TAGS, OnButtonPreviewTags)
+        COMMAND_ID_HANDLER(IDC_BTN_MATCH_REVIEW, OnButtonMatchReview)
 		COMMAND_ID_HANDLER(IDC_BTN_WRITE_ARTWORK, OnButtonWriteArtwork)
 
 		CHAIN_MSG_MAP(CDialogResize<CTrackMatchingDialog>)
@@ -121,7 +122,8 @@ public:
 		DLGRESIZE_CONTROL(IDC_UI_FILE_ARTWORK_LIST, DLSZ_SIZE_X)
 		END_DLGRESIZE_GROUP()
 		DLGRESIZE_CONTROL(IDC_STATIC_MATCH_TRACKING_REL_NAME, DLSZ_SIZE_X)
-		DLGRESIZE_CONTROL(IDC_STATIC_MATCH_TRACKS_MSG, DLSZ_MOVE_X | DLSZ_MOVE_Y)
+		DLGRESIZE_CONTROL(IDC_STATIC_MATCH_TRACKS_MSG, DLSZ_SIZE_X | DLSZ_MOVE_Y)
+        DLGRESIZE_CONTROL(IDC_BTN_MATCH_REVIEW, DLSZ_MOVE_X | DLSZ_MOVE_Y)
 		DLGRESIZE_CONTROL(IDC_BTN_WRITE_ARTWORK, DLSZ_MOVE_X)
 		DLGRESIZE_CONTROL(IDC_CHK_ARTWORK_FILEMATCH, DLSZ_MOVE_X)
 		DLGRESIZE_CONTROL(IDC_BTN_PREVIEW_TAGS, DLSZ_MOVE_X)
@@ -155,6 +157,7 @@ public:
 	LRESULT OnColorStatic(UINT /*uMsg*/, WPARAM wParam, LPARAM lParam, BOOL& /*bHandled*/);
 
 	LRESULT OnButtonPreviewTags(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
+    LRESULT OnButtonMatchReview(WORD, WORD, HWND, BOOL&);
 	LRESULT OnButtonBack(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
 	LRESULT OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
 	LRESULT OnButtonWriteArtwork(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/);
@@ -244,6 +247,7 @@ private:
 	void showtitle();
 
 	void generate_track_mappings(track_mappings_list_type& m_track_mappings);
+    pfc::string8 review_pair_message(size_t row);
 	bool generate_artwork_guids(pfc::array_t<GUID>& my_album_art_ids, bool cfg_default);
 
 	bool context_menu_form(HWND wnd, LPARAM coords);

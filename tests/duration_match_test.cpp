@@ -122,6 +122,27 @@ void joint_assignment_cases() {
 }
 
 int main() {
+    using discogger_match_policy::match_basis;
+    using discogger_match_policy::basis_label;
+    using discogger_match_policy::action;
+    using discogger_match_policy::for_status;
+    struct basis_case { match_basis basis; const char* label; };
+    const basis_case bases[] = {
+        {match_basis::none, "No recorded automatic evidence for this pair"},
+        {match_basis::number, "Track/disc numbering"},
+        {match_basis::number_duration, "Numbering and duration"},
+        {match_basis::duration, "Unique duration assignment"},
+        {match_basis::duration_title, "Duration tie resolved by exact title"},
+        {match_basis::joint_title_duration, "Joint exact title and duration assignment"},
+        {match_basis::joint_title_artist, "Joint title, explicit artist and duration assignment"},
+        {match_basis::assumed_order, "Assumed list order (not a verified match)"},
+        {static_cast<match_basis>(999), "No recorded automatic evidence for this pair"}
+    };
+    for (const auto& test : bases) assert(std::string_view(basis_label(test.basis)) == test.label);
+    assert(for_status(0,0,2) == action::preserve);
+    assert(for_status(2,0,2) == action::assume);
+    assert(for_status(1,0,2) == action::disable);
+    assert(for_status(-1,0,2) == action::disable);
     joint_assignment_cases();
     per_track_duration_cases();
     numbering_parser_cases();

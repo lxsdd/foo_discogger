@@ -817,6 +817,19 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
                 (expected != MATCH_FAIL && (mapping.discogs_disc != 0 ||
                  mapping.discogs_track != static_cast<int>(reversed ? 1 - i : i))))
                 throw std::runtime_error("Native duration domain lost candidate identity or approvals");
+            using discogger_match_policy::match_basis;
+            const auto basis = writer.review_basis_for_pair(i, mapping.discogs_disc, mapping.discogs_track);
+            if ((expected == MATCH_FAIL && basis != match_basis::none) ||
+                (expected == MATCH_ASSUME && basis != match_basis::assumed_order) ||
+                (expected == MATCH_SUCCESS && (basis == match_basis::none || basis == match_basis::assumed_order)) ||
+                (expected != MATCH_FAIL && writer.review_basis_for_pair(i, 0, 1 - mapping.discogs_track) != match_basis::none))
+                throw std::runtime_error("Native per-track automatic evidence lost or attached to wrong pair");
+        }
+        if (a == 120 && b == 120 && main_a == 120 && main_b == 120 && !hidden_a && !hidden_b) {
+            const std::string review(writer.describe_match_review(0, 0, 0).c_str());
+            if (review.find("not ranked or approved") == std::string::npos ||
+                review.find("Disc 1, row 2") == std::string::npos)
+                throw std::runtime_error("Native equal-duration alternative not displayed as review only");
         }
     };
     const int max = (std::numeric_limits<int>::max)();
@@ -2259,6 +2272,16 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 throw std::runtime_error("Second-disc fallback row lost resolved remix identity");
         };
         check(true);
+        // Use the original visible row coordinates rather than the stored
+        // ordinal; this fixture deliberately maps row zero to track two.
+        {
+            const std::string review(dialog.review_pair_message(0).c_str());
+            if (!::IsWindow(dialog.GetDlgItem(IDC_BTN_MATCH_REVIEW)) ||
+                review.find("No recorded automatic evidence for this pair") == std::string::npos ||
+                review.find("Second synthetic track") == std::string::npos ||
+                !dialog.review_pair_message(1).equals("Select one row with both a Discogs track and a local file."))
+                throw std::runtime_error("Native visible match review lost manual or unavailable pair identity");
+        }
         // Exercise the real status HWND, not a duplicate caption renderer.
         {
             using discogger_match_policy::review_reason;
@@ -3152,6 +3175,7 @@ LRESULT CTrackMatchingDialog::OnCheckManageArtwork(WORD wNotifyCode, WORD wID, H
 			}
 
 			m_coord.SetMode(bmanaged ? lsmode::art : lsmode::tracks_ui);
+            ::EnableWindow(uGetDlgItem(IDC_BTN_MATCH_REVIEW), !bmanaged && is_enabled());
 
 			bool bfirstrun = m_coord.Show();
 
@@ -3344,6 +3368,33 @@ LRESULT CTrackMatchingDialog::OnColorStatic(UINT /*uMsg*/, WPARAM wParam, LPARAM
 		return FALSE;
 	}
 }
+pfc::string8 CTrackMatchingDialog::review_pair_message(size_t row) {
+    if (!m_tag_writer || row >= m_coord.GetDiscogsTrackUiLvSize() ||
+        row >= m_coord.GetFileTrackUiLvSize())
+        return "Select one row with both a Discogs track and a local file.";
+    track_it remote;
+    file_it local;
+    const size_t remote_index = m_coord.GetDiscogsTrackUiAtLvPos(row, remote);
+    const size_t file_index = m_coord.GetFileTrackUiAtLvPos(row, local);
+    if (remote_index == pfc_infinite || file_index == pfc_infinite)
+        return "The displayed pair is no longer available. Review the current track lists.";
+    return m_tag_writer->describe_match_review(file_index, remote->second.disc, remote->second.track);
+}
+
+LRESULT CTrackMatchingDialog::OnButtonMatchReview(WORD, WORD, HWND, BOOL&) {
+    if (get_mode() != lsmode::tracks_ui || !is_enabled()) return TRUE;
+    const size_t remote = m_idc_list.GetSingleSel();
+    const size_t local = m_ifile_list.GetSingleSel();
+    pfc::string8 message;
+    if (m_idc_list.GetSelectedCount() > 1 || m_ifile_list.GetSelectedCount() > 1 ||
+        (remote != pfc_infinite && local != pfc_infinite && remote != local))
+        message = "Select one row in either track list (or the same row in both lists).";
+    else
+        message = review_pair_message(local != pfc_infinite ? local : remote);
+    uMessageBox(m_hWnd, message.c_str(), "Review track match", MB_OK | MB_ICONINFORMATION);
+    return TRUE;
+}
+
 void CTrackMatchingDialog::generate_track_mappings(track_mappings_list_type &track_mappings) {
 
 	track_mappings.force_reset();
@@ -4565,6 +4616,7 @@ void CTrackMatchingDialog::enable(bool is_enabled) {
 	::uEnableWindow(GetDlgItem(IDC_BTN_TAG_MAPPINGS), is_enabled);
 	::uEnableWindow(GetDlgItem(IDC_CHK_REPLACE_ANV), is_enabled);
 	::uEnableWindow(GetDlgItem(IDC_BTN_PREVIEW_TAGS), is_enabled);
+    ::uEnableWindow(GetDlgItem(IDC_BTN_MATCH_REVIEW), is_enabled && get_mode() == lsmode::tracks_ui);
 	::uEnableWindow(GetDlgItem(IDC_CHK_MNG_ARTWORK), is_enabled);
 }
 
