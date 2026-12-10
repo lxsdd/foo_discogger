@@ -968,6 +968,20 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         check(120, 120, 120, 120, 0, 0, MATCH_FAIL, true, true, true,
               "Song (Radio Edit)", "Song (Radio Edit)", nullptr, nullptr, "2junk", nullptr,
               true, review_reason::numbering, "Song (Extended Mix)", "Song (Extended Mix)");
+        // DG-R2-F002: independent numbering plus complete titles and
+        // admissible duration evidence can identify a unique non-nearest row.
+        check(301, 300, 300, 301, 0, 0, MATCH_SUCCESS, false, true, true,
+              "Alpha", "Alpha", nullptr, nullptr, "1", "2", true,
+              review_reason::none, "Beta", "Beta");
+        check(301, 300, 300, 301, 0, 0, MATCH_SUCCESS, false, true, true,
+              "Alpha", "Alpha", nullptr, nullptr, "1", nullptr, true,
+              review_reason::none, "Beta", "Beta");
+        check(301, 300, 301, 300, 0, 0, MATCH_SUCCESS, true, true, true,
+              "Alpha", "Alpha", nullptr, nullptr, "2", "1", true,
+              review_reason::none, "Beta", "Beta");
+        check(306, 300, 300, 301, 0, 0, MATCH_FAIL, false, true, true,
+              "Alpha", "Alpha", nullptr, nullptr, "1", "2", true,
+              review_reason::duration, "Beta", "Beta");
         // A title must not justify choosing the more distant remaining row.
         check(120, 120, 120, 122, 0, 0, MATCH_FAIL, false, true, true,
               "Other", "Other", nullptr, nullptr, nullptr, nullptr, false,
@@ -1035,6 +1049,16 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
                   "Shared Title", "Shared Title", nullptr, nullptr, nullptr, first, second, extra);
         };
         credit_case("Alpha", "Beta", MATCH_SUCCESS);
+        // Same-title compilation rows: known explicit single track credits
+        // distinguish otherwise equal duration candidates.
+        check(300, 300, 300, 300, 0, 0, MATCH_SUCCESS, false, true, true,
+              "Shared Title", "Shared Title", nullptr, nullptr, nullptr, nullptr,
+              false, review_reason::none, "Shared Title", "Shared Title",
+              nullptr, nullptr, nullptr, "Alpha", "Beta");
+        check(301, 300, 300, 301, 0, 0, MATCH_SUCCESS, false, true, true,
+              "Shared Title", "Shared Title", nullptr, nullptr, nullptr, nullptr,
+              false, review_reason::none, "Shared Title", "Shared Title",
+              nullptr, nullptr, nullptr, "Alpha", "Beta");
         credit_case("Beta", "Alpha", MATCH_FAIL);
         credit_case("Beta", "Alpha", MATCH_FAIL, 1);
         credit_case("Beta", "Alpha", MATCH_FAIL, 2);
@@ -1058,6 +1082,13 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         CONF.discard_numeric_suffix = true;
         credit_a->name = "Echo"; credit_b->name = "Echo (2)";
         credit_case("Echo", "Echo", MATCH_SUCCESS, 1);
+        // Same displayed artist, same title, same duration: no independent
+        // identity evidence, hence no automatic selection.
+        check(300, 300, 300, 300, 0, 0, MATCH_FAIL, false, true, true,
+              "Shared Title", "Shared Title", nullptr, nullptr, nullptr, nullptr,
+              false, review_reason::duration, "Shared Title", "Shared Title",
+              nullptr, nullptr, nullptr, "Echo", "Echo");
+        log_msg("DISCOGGER_NATIVE_REVIEW_II_F002_JOINT=PASS");
         CONF.discard_numeric_suffix = false;
         credit_case("Echo", "Echo", MATCH_FAIL, 1);
         credit_a->name = "Alpha"; credit_b->name = "Beta";

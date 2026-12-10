@@ -522,6 +522,121 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
     if (!discogger_matching::duration_budget(citems, max_delta)) return MATCH_FAIL;
     std::vector<bool> claimed(ctracks, false);
     const discogger_search::track_title_identity_index title_identity(track_titles);
+    // DG-R2-F002: when complete exact titles and independent numbered or
+    // explicit artist evidence are available, solve the whole candidate
+    // graph. A closer duration is not a veto against a different, uniquely
+    // identified track within the existing per-track tolerance.
+    const auto joint = [&]() {
+        using namespace discogger_matching;
+        if (citems > joint_assignment_limit) return joint_assignment_result::unavailable;
+        const auto normalized = [](const char* value) {
+            return discogger_search::ascii_lower(discogger_search::trim_copy(value));
+        };
+        struct explicit_credit { std::string raw, display, id; };
+        std::vector<explicit_credit> credits(citems);
+        std::vector<std::string> exact_titles, folded_titles;
+        exact_titles.reserve(citems);
+        folded_titles.reserve(citems);
+        for (size_t j = 0; j < citems; ++j) {
+            const auto& track = release->discs[positions[j].first]->tracks[positions[j].second];
+            exact_titles.push_back(normalized(track->title.c_str()));
+            folded_titles.push_back(discogger_search::fold_title_words(exact_titles.back()));
+            if (folded_titles.back().empty()) return joint_assignment_result::unavailable;
+            if (!release->loaded || !track->has_explicit_track_artists ||
+                track->artists.get_count() != 1 || track->hidden_tracks.get_count()) continue;
+            const auto& credit = track->artists[0];
+            if (!credit || credit->anv.c_str()[0] || credit->join.c_str()[0]) continue;
+            auto raw = normalized(credit->name.c_str());
+            auto id = discogger_search::canonical_release_id(credit->id.c_str());
+            if (raw.empty() || id.empty() || raw == "various" || raw == "unknown artist" ||
+                raw == "no artist") continue;
+            credits[j] = {std::move(raw), normalized(credit->get_name().get_cvalue().c_str()), std::move(id)};
+        }
+        std::vector<std::vector<size_t>> edges(citems);
+        bool independent_evidence = numbered;
+        track_mappings_list_type single;
+        single.set_size(1);
+        for (size_t i = 0; i < citems; ++i) {
+            const auto& captured = snapshot[i];
+            int file_length = 0;
+            if (!captured || !rounded_duration(captured->get_length(), file_length) ||
+                captured->meta_get_count_by_name("TITLE") != 1)
+                return joint_assignment_result::unavailable;
+            const char* local_title = captured->meta_get("TITLE", 0);
+            if (!local_title) return joint_assignment_result::unavailable;
+            const auto title = normalized(local_title);
+            const auto folded = discogger_search::fold_title_words(title);
+            if (folded.empty()) return joint_assignment_result::unavailable;
+            const size_t exact = title_identity.unique_exact(local_title);
+            bool duplicate_credit = exact == static_cast<size_t>(-1);
+            std::string artist;
+            if (duplicate_credit) {
+                // Only exact duplicate titles with complete explicit credits
+                // can use the artist constraint. Prefix/fold collisions,
+                // aliases and inherited album credits cannot supply authority.
+                if (captured->meta_get_count_by_name("ARTIST") != 1)
+                    return joint_assignment_result::unavailable;
+                const char* local_artist = captured->meta_get("ARTIST", 0);
+                if (!local_artist || (artist = normalized(local_artist)).empty())
+                    return joint_assignment_result::unavailable;
+                std::set<std::string> duplicate_ids;
+                const auto prefix = [](const std::string& a, const std::string& b) {
+                    return a.size() < b.size() && b.compare(0, a.size(), a) == 0 && b[a.size()] == ' ';
+                };
+                for (size_t j = 0; j < citems; ++j) {
+                    if (folded_titles[j] != folded && !prefix(folded_titles[j], folded) &&
+                        !prefix(folded, folded_titles[j])) continue;
+                    // Alternate spellings of a single Discogs identity
+                    // are not distinct credits. Require separate identities.
+                    if (exact_titles[j] != title || credits[j].id.empty() ||
+                        !duplicate_ids.insert(credits[j].id).second)
+                        return joint_assignment_result::unavailable;
+                }
+                if (duplicate_ids.size() < 2) return joint_assignment_result::unavailable;
+                // Require a genuine distinguishing artist, not merely an
+                // identical display spelling on every duplicate row.
+                bool agrees = false, differs = false;
+                for (size_t j = 0; j < citems; ++j) {
+                    if (exact_titles[j] != title) continue;
+                    const bool same = artist == credits[j].raw || artist == credits[j].display;
+                    agrees = agrees || same;
+                    differs = differs || !same;
+                }
+                if (!agrees || !differs) return joint_assignment_result::unavailable;
+                independent_evidence = true;
+            }
+            for (size_t j = 0; j < citems; ++j) {
+                if (duplicate_credit) {
+                    if (exact_titles[j] != title ||
+                        (credits[j].raw != artist && credits[j].display != artist)) continue;
+                } else if (j != exact) continue;
+                if (!track_duration_admissible(file_length, track_lengths[j]) ||
+                    discogger_search::explicit_track_version_conflict(local_title, track_titles[j])) continue;
+                auto& edge = single[0];
+                edge.file_index = i;
+                edge.enabled = true;
+                edge.discogs_disc = static_cast<int>(positions[j].first);
+                edge.discogs_track = static_cast<int>(positions[j].second);
+                if (CONF.match_tracks_using_number && !numbered_release_hints_match(single, snapshot)) continue;
+                edges[i].push_back(j);
+            }
+        }
+        if (!independent_evidence) return joint_assignment_result::unavailable;
+        std::vector<size_t> assignment;
+        const auto result = unique_complete_assignment(edges, assignment);
+        if (result == joint_assignment_result::unique) {
+            for (size_t i = 0; i < citems; ++i) {
+                mappings[i].enabled = true;
+                mappings[i].discogs_disc = static_cast<int>(positions[assignment[i]].first);
+                mappings[i].discogs_track = static_cast<int>(positions[assignment[i]].second);
+            }
+        }
+        return result;
+    }();
+    if (joint == discogger_matching::joint_assignment_result::unique) return MATCH_SUCCESS;
+    if (joint == discogger_matching::joint_assignment_result::ambiguous) return MATCH_FAIL;
+    // Unavailable or incompatible stronger evidence retains the existing
+    // conservative route and its established final conflict diagnostics.
     for (size_t i = 0; i < citems; ++i) {
         const auto& captured = snapshot[i];
         int file_length = 0;

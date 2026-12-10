@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 #include <vector>
+#include <utility>
 
 // Automatic duration matching is safe only with a uniquely closest,
 // unclaimed Discogs track. Claimed tracks with an equal/better score make
@@ -142,5 +143,69 @@ inline std::size_t numbered_nearest(const std::vector<int>& deltas,
     for (const int delta : deltas)
         if (delta < 0 || delta < score) return none;
     return target;
+}
+// A complete bipartite assignment is authoritative only if it is unique.
+// Find a perfect matching using bounded iterative augmenting paths, then
+// reject any alternating cycle (which would supply another perfect matching).
+// No score optimization, recursion, partial output or first-hit authority.
+inline constexpr std::size_t joint_assignment_limit = 256;
+enum class joint_assignment_result { unavailable, none, ambiguous, unique };
+inline joint_assignment_result unique_complete_assignment(
+    const std::vector<std::vector<std::size_t>>& edges,
+    std::vector<std::size_t>& output) {
+    const std::size_t n = edges.size(), missing = static_cast<std::size_t>(-1);
+    if (!n || n > joint_assignment_limit) return joint_assignment_result::unavailable;
+    for (const auto& row : edges) {
+        if (row.empty()) return joint_assignment_result::none;
+        std::vector<bool> seen(n, false);
+        for (auto col : row) {
+            if (col >= n || seen[col]) return joint_assignment_result::unavailable;
+            seen[col] = true;
+        }
+    }
+    std::vector<std::size_t> owner(n, missing), assignment(n, missing);
+    for (std::size_t start = 0; start < n; ++start) {
+        std::vector<std::size_t> parent(n, missing), queue{start};
+        std::vector<bool> reached(n, false);
+        reached[start] = true;
+        std::size_t free_col = missing;
+        for (std::size_t q = 0; q < queue.size() && free_col == missing; ++q) {
+            const auto row = queue[q];
+            for (auto col : edges[row]) {
+                if (parent[col] != missing) continue;
+                parent[col] = row;
+                if (owner[col] == missing) { free_col = col; break; }
+                if (!reached[owner[col]]) {
+                    reached[owner[col]] = true;
+                    queue.push_back(owner[col]);
+                }
+            }
+        }
+        if (free_col == missing) return joint_assignment_result::none;
+        while (free_col != missing) {
+            const auto row = parent[free_col];
+            const auto previous = assignment[row];
+            owner[free_col] = row;
+            assignment[row] = free_col;
+            free_col = previous;
+        }
+    }
+    // Every nonmatching edge row->col induces row->owner[col].
+    // The matching is unique precisely when this directed graph is acyclic.
+    std::vector<std::size_t> indegree(n, 0), queue;
+    for (std::size_t row = 0; row < n; ++row)
+        for (auto col : edges[row])
+            if (col != assignment[row]) ++indegree[owner[col]];
+    for (std::size_t row = 0; row < n; ++row)
+        if (!indegree[row]) queue.push_back(row);
+    for (std::size_t q = 0; q < queue.size(); ++q) {
+        const auto row = queue[q];
+        for (auto col : edges[row])
+            if (col != assignment[row] && --indegree[owner[col]] == 0)
+                queue.push_back(owner[col]);
+    }
+    if (queue.size() != n) return joint_assignment_result::ambiguous;
+    output = std::move(assignment);
+    return joint_assignment_result::unique;
 }
 } // namespace discogger_matching

@@ -4,6 +4,7 @@
 #include <string_view>
 #include <cassert>
 #include <cstddef>
+#include <algorithm>
 // A single mismatched mix cannot borrow unused tolerance from other tracks.
 void per_track_duration_cases() {
     using namespace discogger_matching;
@@ -80,7 +81,48 @@ void numbering_parser_cases() {
     }
 }
 
+void joint_assignment_cases() {
+    using namespace discogger_matching;
+    using result = joint_assignment_result;
+    // Independent exhaustive enumeration of all 3x3 bipartite graphs,
+    // including disconnected rows, Hall failures and alternating cycles.
+    for (unsigned mask = 0; mask < 512; ++mask) {
+        std::vector<std::vector<std::size_t>> edges(3);
+        for (unsigned i = 0; i < 3; ++i)
+            for (unsigned j = 0; j < 3; ++j)
+                if (mask & (1u << (i * 3 + j))) edges[i].push_back(j);
+        std::vector<std::size_t> permutation{0, 1, 2}, winner;
+        unsigned solutions = 0;
+        do {
+            bool valid = true;
+            for (unsigned i = 0; i < 3; ++i)
+                if (!(mask & (1u << (i * 3 + permutation[i])))) valid = false;
+            if (valid) { ++solutions; winner = permutation; }
+        } while (std::next_permutation(permutation.begin(), permutation.end()));
+        std::vector<std::size_t> actual{99};
+        const auto found = unique_complete_assignment(edges, actual);
+        assert(found == (solutions == 0 ? result::none :
+            solutions == 1 ? result::unique : result::ambiguous));
+        assert(actual == (solutions == 1 ? winner : std::vector<std::size_t>{99}));
+        // Reversed candidate ordering cannot affect the solution/ambiguity.
+        for (auto& row : edges) std::reverse(row.begin(), row.end());
+        actual = {99};
+        assert(unique_complete_assignment(edges, actual) == found);
+        assert(actual == (solutions == 1 ? winner : std::vector<std::size_t>{99}));
+    }
+    std::vector<std::size_t> output{99};
+    assert(unique_complete_assignment({{1, 0}, {1}}, output) == result::unique);
+    assert((output == std::vector<std::size_t>{0, 1}));
+    assert(unique_complete_assignment({{0, 0}}, output) == result::unavailable);
+    assert(unique_complete_assignment({{1}}, output) == result::unavailable);
+    assert(unique_complete_assignment({}, output) == result::unavailable);
+    std::vector<std::vector<std::size_t>> large(joint_assignment_limit + 1);
+    assert(unique_complete_assignment(large, output) == result::unavailable);
+    assert((output == std::vector<std::size_t>{0, 1}));
+}
+
 int main() {
+    joint_assignment_cases();
     per_track_duration_cases();
     numbering_parser_cases();
     using discogger_number_matching::matches_position;

@@ -4850,3 +4850,22 @@ assert "discogs_search_http_error_message(ex.get_status())" in r70_preview
 assert "catch (const exception_aborted&)" in r70_preview
 assert "pai.catch_artists.insert(" not in r70_preview
 print("PASS: preview cache admission uses completed loader and artist-enrichment failure cannot silently erase original candidates.")
+
+# R71: the shared solver grants no approval without a unique full assignment;
+# existing final number/version/edition/title vetoes remain authoritative.
+r71_route = (root / "tag_writer.cpp").read_text(encoding="utf-8-sig").split(
+    "int TagWriter::order_tracks_by_duration(", 1)[1].split(
+    "int TagWriter::order_tracks_by_number(", 1)[0]
+assert "unique_complete_assignment(edges, assignment)" in r71_route
+assert "if (joint == discogger_matching::joint_assignment_result::unique) return MATCH_SUCCESS;" in r71_route
+assert "if (joint == discogger_matching::joint_assignment_result::ambiguous) return MATCH_FAIL;" in r71_route
+assert "if (!independent_evidence) return joint_assignment_result::unavailable;" in r71_route
+assert "duplicate_ids.insert(credits[j].id).second" in r71_route
+assert "track_duration_admissible(file_length, track_lengths[j])" in r71_route
+assert "numbered_release_hints_match(single, snapshot)" in r71_route
+assert "explicit_track_version_conflict(local_title, track_titles[j])" in r71_route
+assert r71_route.index("unique_complete_assignment(edges, assignment)") < r71_route.index("mappings[i].enabled = true;")
+assert "joint_assignment_cases();" in (root / "tests/duration_match_test.cpp").read_text(encoding="utf-8-sig")
+assert 'check(301, 300, 300, 301, 0, 0, MATCH_SUCCESS' in domain_qa
+assert 'DISCOGGER_NATIVE_REVIEW_II_F002_JOINT=PASS' in domain_qa
+print("PASS: bounded joint matching admits only unique complete assignments with strong identity evidence and existing hard vetoes.")
