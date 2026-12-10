@@ -328,6 +328,28 @@ void DiscogsInterface::process_amt_parsed_fake_artist(Artist_ptr fakeArtist, par
 	ukmArtist->loaded_preview = true;
 	ukmArtist->loaded_releases = false;
 
+    const auto load_required_artist_profile = [&](const Artist_ptr& artist) {
+        if (artist->loaded) return;
+        try {
+            // Keep the original typed HTTP error, not a string-wrapped
+            // provider exception that obscures authorization/rate limits.
+            artist->load_mem_only(p_status, p_abort, true);
+            p_abort.check();
+            if (!artist->loaded)
+                throw foo_discogs_exception("Artist profile did not finish loading.");
+        } catch (const exception_aborted&) {
+            throw;
+        } catch (const http_exception& ex) {
+            p_abort.check();
+            throw foo_discogs_exception(
+                discogger_net::discogs_search_http_error_message(ex.get_status()));
+        } catch (const foo_discogs_exception&) {
+            p_abort.check();
+            throw foo_discogs_exception(
+                "Discogs artist profile unavailable; search incomplete. Retry the search.");
+        }
+    };
+
 	for (MasterRelease_ptr mr : fakeArtist->master_releases) {
         if (!mr || !discogger_search::valid_release_id(mr->id.c_str())) continue;
 
@@ -412,26 +434,10 @@ void DiscogsInterface::process_amt_parsed_fake_artist(Artist_ptr fakeArtist, par
 					tmpArtist->search_order_master.add_item(true);
 				}
 
-				if (!tmpArtist->loaded) {
-
-					try {
-
-						//* * * * * * * *
-
-						tmpArtist->load_mem_only(p_status, p_abort, false);
-
-						//* * * * * * * *
-
-					}
-					catch (foo_discogs_exception ex) {
-						pfc::string8 msg(ex.what());
-						if (msg.find_first("404") != ~0 || msg.find_first("500") != ~0) {
-							pai.catch_artists.insert(tmpArtist->id.c_str());
-						}
-						log_msg(msg);
-						continue;
-					}
-				}
+                // Discovery has already identified this candidate. An
+                // enrichment failure must not silently erase it and publish
+                // a successful but incomplete original search.
+                load_required_artist_profile(tmpArtist);
 
 				a->full_artist = tmpArtist;
 
@@ -500,12 +506,13 @@ void DiscogsInterface::process_amt_parsed_fake_artist(Artist_ptr fakeArtist, par
 			continue;
 		}
 
+        bool standalone_preview_loaded = false;
         if (load_release_preview) {
             --va_res_cap.second;
             ++va_done_cap.second; // processed row, not request budget
             try {
                 if (!r->artists.get_count()) {
-                    preview_budget.try_load(false, r->id.c_str(), [&] {
+                    standalone_preview_loaded = preview_budget.try_load(false, r->id.c_str(), [&] {
                         pfc::string8 msg(PFC_string_formatter() << "loading non-master release " << r->id << "...");
                         p_status.set_item(msg);
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
@@ -569,36 +576,10 @@ void DiscogsInterface::process_amt_parsed_fake_artist(Artist_ptr fakeArtist, par
 					tmpArtist->search_order_master.add_item(false);
 				}
 
-				// load artist
-
-				if (pai.catch_artists.find(tmpArtist->id.c_str()) != pai.catch_artists.end()) {
-
-					continue;
-
-				}
-				
-				if (!tmpArtist->loaded) {
-
-					try {
-
-						//* * * * * * * *
-
-                        tmpArtist->load_mem_only(p_status, p_abort, false);
-
-						//* * * * * * * *
-
-					}
-					catch (foo_discogs_exception ex) {
-						pfc::string8 msg;
-						msg << "Artist Id:" << tmpArtist->id << ", Release Id:" << r->id;
-						msg << " - " << ex.what();
-						if (msg.find_first("404") != ~0 || msg.find_first("500") != ~0) {
-							pai.catch_artists.insert(tmpArtist->id.c_str());
-						}
-						log_msg(msg);
-						continue;
-					}
-				}
+                // Discovery has already identified this candidate. An
+                // enrichment failure must not silently erase it and publish
+                // a successful but incomplete original search.
+                load_required_artist_profile(tmpArtist);
 
 				a->full_artist = tmpArtist;
 
@@ -643,7 +624,8 @@ void DiscogsInterface::process_amt_parsed_fake_artist(Artist_ptr fakeArtist, par
 			no_checkArtist->releases.add_item(r);
 			no_checkArtist->search_order_master.add_item(false);
 
-			if (!bskip_preview_and_stats) {
+			// Cache only a standalone preview actually loaded in this pass.
+			if (standalone_preview_loaded) {
 				unsigned long ca = 0, ci = 0;
                 if (discogger_search::parse_preview_cache_ids(
                         no_checkArtist->id.c_str(), r->id.c_str(), true, ca, ci))

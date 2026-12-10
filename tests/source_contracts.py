@@ -4833,3 +4833,20 @@ assert "m_p_artist_exact_matches, m_p_artist_other_matches, m_append, m_out_va_c
 assert 'Search incomplete: broader Discogs search exceeded its result limit' in completion_dialog
 assert "Native optional search limit status lost completeness information." in completion_dialog
 print("PASS: optional result limit survives original search and request-bound native presentation.")
+
+# R70: original native coordinator must not reference the removed R69
+# budget flag or publish a silently incomplete artist-enrichment result.
+r70_preview = (root / "discogs_interface.cpp").read_text(encoding="utf-8-sig").split(
+    "void DiscogsInterface::process_amt_parsed_fake_artist(", 1)[1].split(
+    "void DiscogsInterface::parse_amt_page(", 1)[0]
+assert "bskip_preview_and_stats" not in r70_preview
+assert "bool standalone_preview_loaded = false;" in r70_preview
+assert "standalone_preview_loaded = preview_budget.try_load(false, r->id.c_str(), [&]" in r70_preview
+assert "if (standalone_preview_loaded)" in r70_preview
+assert r70_preview.count("load_required_artist_profile(tmpArtist);") == 2
+assert r70_preview.count("artist->load_mem_only(p_status, p_abort, true);") == 1
+assert "Discogs artist profile unavailable; search incomplete." in r70_preview
+assert "discogs_search_http_error_message(ex.get_status())" in r70_preview
+assert "catch (const exception_aborted&)" in r70_preview
+assert "pai.catch_artists.insert(" not in r70_preview
+print("PASS: preview cache admission uses completed loader and artist-enrichment failure cannot silently erase original candidates.")
