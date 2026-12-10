@@ -11,7 +11,7 @@ class FakeInput:
     def guard(self):
         self.guards += 1
         if self.fault == ('guard', self.guards): raise RuntimeError('identity changed')
-    def point(self,h):
+    def point(self,h, *, expected_point=None):
         self.calls += 1
         return (10,20) if self.fault != ('point',self.calls) else (11,20)
     def move(self,point): self.actions.append(('move',point))
@@ -119,9 +119,27 @@ class NativePointTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'picker input hit-test mismatch'): click_exact(api,8,api.guard)
         self.assertEqual(api.actions,[('move',(10,20))])
     def test_initial_hit_never_safe_blocks_move(self):
-        api = FakeNativePoint([99,99,99])
-        with self.assertRaisesRegex(RuntimeError,'native filename click readiness'): click_exact(api,7,api.guard)
+        api = FakeNativePoint([99,7])
+        with self.assertRaisesRegex(RuntimeError,'picker input hit-test mismatch'): click_exact(api,7,api.guard)
         self.assertEqual(api.actions,[])
+        self.assertEqual(api.identities,1)
+
+    def test_geometry_change_during_hit_wait(self):
+        api = FakeNativePoint([7,99,7])
+        original = api.GetWindowRect
+        def changed(hwnd, out):
+            result = original(hwnd, out)
+            if hwnd == 7 and api.identities == 3:
+                out._obj.left += 2; out._obj.right += 2
+            return result
+        api.GetWindowRect = changed
+        with self.assertRaisesRegex(RuntimeError,'picker click target changed'): click_exact(api,7,api.guard)
+        self.assertEqual(api.actions,[('move',(10,20))])
+
+    def test_cursor_change_after_hit_wait(self):
+        api = FakeNativePoint([7,99,7]); api.cursor = lambda: (11,20)
+        with self.assertRaisesRegex(RuntimeError,'picker click target changed'): click_exact(api,7,api.guard)
+        self.assertEqual(api.actions,[('move',(10,20))])
 
 
 if __name__ == '__main__': unittest.main()

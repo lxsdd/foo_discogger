@@ -93,7 +93,7 @@ class FocusInput:
     """Only the Win32 input boundary is synthetic; picker/fences stay original."""
     def __init__(self, windows, on_focus):
         self.u, self.on_focus = windows, on_focus
-    def point(self, h): return (10, 20)
+    def point(self, h, *, expected_point=None): return (10, 20)
     def move(self, point): pass
     def cursor(self): return (10, 20)
     def mouse_click(self): self.u.actions.append(('focus-click', 7))
@@ -490,6 +490,27 @@ class ChurnTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'hit-test mismatch'):
             self.actual_click(lambda n: setattr(self.u, 'hit', 99),
                               lambda: self.fail('hit-test failure retried'))
+        self.assertEqual(self.clicks, [])
+
+    def test_click_post_move_hit_transient_exact_recovery(self):
+        self.assertEqual(self.actual_click(
+            lambda n: setattr(self.u, 'hit', 99) if n == 2 else None,
+            lambda: setattr(self.u, 'hit', 7)), [7])
+        self.assertEqual(len(self.click_waits), 2)
+
+    def test_click_post_move_hit_persistent_no_input(self):
+        with self.assertRaisesRegex(RuntimeError, 'native filename click readiness'):
+            self.actual_click(lambda n: setattr(self.u, 'hit', 99) if n == 2 else None,
+                              lambda: None)
+        self.assertEqual(self.clicks, [])
+
+    def test_click_post_move_geometry_change_during_hit_wait_no_input(self):
+        def recover():
+            self.u.hit = 7
+            self.u.rect = (11,20,31,40)
+        with self.assertRaisesRegex(RuntimeError, 'click target changed'):
+            self.actual_click(lambda n: setattr(self.u, 'hit', 99) if n == 2 else None,
+                              recover)
         self.assertEqual(self.clicks, [])
 
     def test_click_geometry_change_no_input(self):
