@@ -43,6 +43,9 @@ public:
 	void load_column_layout();
 	bool build_current_cfg(int& out);
 	void pushcfg();
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+    static void runner_qa_layout();
+#endif
 
 #pragma warning( push )
 #pragma warning( disable : 26454 )
@@ -119,7 +122,8 @@ private:
 
 private:
 
-	pfc::array_t<tab_entry> m_tab_table;
+	int m_layout_dpi_x = 96;
+    pfc::array_t<tab_entry> m_tab_table;
 	CListControlOwnerData m_ui_list;
 
 	PreView m_parent_preview_mode;

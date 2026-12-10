@@ -32,6 +32,9 @@ public:
 	void SetResults(const std::weak_ptr<void>& tag_writer, PreView preview_mode, std::vector<preview_stats> m_vstats);
 	pfc::string8 GetListRow(size_t row, PreView mode);
 	bool is_result_editable(size_t item);
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+    static void runner_qa_stale_rows();
+#endif
 
 private:
 
@@ -55,7 +58,8 @@ private:
 
 	bool listEditCanAdvanceHere(ctx_t, size_t item, size_t subItem, uint32_t whatHappened) override;
 
-	TagWriter_ptr m_tag_writer;
+	tag_result_ptr current_result(size_t item) const;
+    TagWriter_ptr m_tag_writer;
 	PreView m_preview_mode = PreView::Undef;
 	std::vector<preview_stats> m_v_stats;
 
