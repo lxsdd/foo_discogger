@@ -24,6 +24,7 @@ entry=method(a.entry_source.read_text(encoding='utf-8-sig'),'void TagWriter::mat
 helper=method(a.helper_source.read_text(encoding='utf-8-sig'),'bool TagWriter::conflicting_track_title_hints(')
 capture=method((ROOT/'tag_writer.cpp').read_text(encoding='utf-8-sig'),'matching_file_snapshot TagWriter::capture_matching_files(')
 topology=method((ROOT/'tag_writer.cpp').read_text(encoding='utf-8-sig'),'bool TagWriter::matching_release_tree_ready() const')
+version_body=method((ROOT/'tag_writer.cpp').read_text(encoding='utf-8-sig'),'bool TagWriter::conflicting_track_version_hints(').replace('TagWriter::conflicting_track_version_hints(', 'TagWriter::actual_version_hints(', 1)
 helper_snapshot='const matching_file_snapshot& snapshot' in helper
 location=method((ROOT/'tag_writer.cpp').read_text(encoding='utf-8-sig'),'bool valid_enabled_track_mapping(')
 count=method((ROOT/'discogs.h').read_text(encoding='utf-8-sig'),'size_t get_total_track_count() const')
@@ -40,7 +41,11 @@ harness=r'''
 #include <vector>
 using discogger_match_policy::review_reason;
 template<class T> struct list:std::vector<T>{using std::vector<T>::vector;size_t get_count()const{return this->size();}size_t get_size()const{return this->size();}void force_reset(){this->clear();}};
-struct Credit{std::string id,name,anv,join;};
+struct Credit{
+ std::string id,name,anv,join,display;
+ struct Encoded{std::string value;const std::string& get_cvalue()const{return value;}};
+ Encoded get_name()const{return {display.empty()?name:display};}
+};
 struct Track{std::string title;bool has_explicit_track_artists=false;list<std::shared_ptr<Credit>> artists{};list<std::shared_ptr<Track>> hidden_tracks{};};
 struct Disc{list<std::shared_ptr<Track>> tracks;};
 struct Release{list<std::shared_ptr<Disc>> discs; bool loaded=true; COUNT };
@@ -82,7 +87,8 @@ struct TagWriter{
  bool numbered_release_hints_match(const track_mappings_list_type&){return numbers;}
  bool numbered_release_hints_match(const track_mappings_list_type& mappings,const matching_file_snapshot&){return numbered_release_hints_match(mappings);}
  bool conflicting_track_version_hints(const track_mappings_list_type&){return version;}
- bool conflicting_track_version_hints(const track_mappings_list_type& mappings,const matching_file_snapshot&){return conflicting_track_version_hints(mappings);}
+ bool actual_version_hints(const track_mappings_list_type&,const matching_file_snapshot&);
+ bool conflicting_track_version_hints(const track_mappings_list_type& mappings,const matching_file_snapshot& snapshot){return conflicting_track_version_hints(mappings)||actual_version_hints(mappings,snapshot);}
  bool compatible_local_release_hints(const track_mappings_list_type&,review_reason& reason){if(!edition)reason=review_reason::release_id;return edition;}
  bool compatible_local_release_hints(const track_mappings_list_type& mappings,review_reason& reason,const matching_file_snapshot&){return compatible_local_release_hints(mappings,reason);}
  void match_tracks();
@@ -92,6 +98,7 @@ TOPOLOGY
 CAPTURE
 ENTRY
 HELPER
+VERSION_BODY
 TagWriter fixture(std::vector<std::string> remote={"Sunrise","Sunset"},std::vector<std::string> local={"Sunrise","Sunset"}){
  TagWriter w;auto disc=std::make_shared<Disc>();
  for(size_t n=0;n<remote.size();++n){disc->tracks.push_back(std::make_shared<Track>(Track{remote[n]}));}
@@ -229,9 +236,35 @@ int main(int argc,char** argv){
  {auto w=compilation();w.m_finfo_manager->items[0]->info.artists={"Unknown"};w.m_finfo_manager->items[1]->info.artists={"Other"};outcome(w,MATCH_SUCCESS,review_reason::none);++cases;}
  {auto w=compilation();w.release->loaded=false;outcome(w,MATCH_SUCCESS,review_reason::none);++cases;}
  {auto w=compilation();w.release->discs[0]->tracks[1]->has_explicit_track_artists=false;outcome(w,MATCH_SUCCESS,review_reason::none);++cases;}
- assert(cases==65);std::cout<<"TITLE_VETO_ORIGINAL_PASS cases="<<cases<<'\n';
+ // DG-R2-F001 exercises the actual final version veto and publication.
+ for(const auto& versions:std::vector<std::pair<std::string,std::string>>{
+  {"Aurora (Instrumental)","Aurora (Vocal Mix)"},{"Aurora (Dub)","Aurora (Vocal Mix)"},
+  {"Aurora (Live)","Aurora (Original Mix)"},{"Aurora (2011 Remastered)","Aurora (2020 Remastered)"}}){
+  for(int route:{MATCH_SUCCESS,MATCH_ASSUME}){
+   auto w=fixture({versions.second},{versions.first});w.route_status=route;
+   outcome(w,MATCH_FAIL,review_reason::version);++cases;
+  }
+ }
+ {auto w=fixture({"Aurora (Live)"},{"Aurora (Live)"});outcome(w,MATCH_SUCCESS,review_reason::none);++cases;}
+ {auto w=fixture({"Aurora (Original Mix)"},{"Aurora Live"});outcome(w,MATCH_SUCCESS,review_reason::none);++cases;}
+ // DG-R2-F012: ambiguity among different rows does not cancel negative evidence.
+ {auto w=compilation();auto third=std::make_shared<Track>(*w.release->discs[0]->tracks[1]);
+  w.release->discs[0]->tracks.push_back(third);
+  auto item=std::make_shared<Item>();item->info.titles={"Shared Title"};item->info.artists={"Beta"};
+  w.m_finfo_manager->items.push_back(item);w.route_candidate.push_back({true,0,2,2});
+  w.m_finfo_manager->items[1]->info.artists={"Beta"};
+  outcome(w,MATCH_FAIL,review_reason::title);++cases;
+  w.route_status=MATCH_ASSUME;outcome(w,MATCH_FAIL,review_reason::title);++cases;
+  w.m_finfo_manager->items[0]->info.artists={"Alpha"};outcome(w,MATCH_ASSUME,review_reason::none);++cases;}
+ // DG-R2-F003: formatted spelling is not an explicit contradiction.
+ {auto w=compilation();auto a=w.release->discs[0]->tracks[0]->artists[0];auto b=w.release->discs[0]->tracks[1]->artists[0];
+  a->name="Echo";b->name="Echo (2)";b->display="Echo";
+  w.m_finfo_manager->items[0]->info.artists={"Echo"};w.m_finfo_manager->items[1]->info.artists={"Echo"};
+  outcome(w,MATCH_SUCCESS,review_reason::none);++cases;
+  b->display="Echo (2)";outcome(w,MATCH_FAIL,review_reason::title);++cases;}
+ assert(cases==80);std::cout<<"TITLE_VETO_ORIGINAL_PASS cases="<<cases<<'\n';
 }
-'''.replace('COUNT',count).replace('LOCATION',location).replace('ENTRY',entry).replace('HELPER',helper).replace('CAPTURE',capture).replace('\nTOPOLOGY\n','\n'+topology+'\n').replace('TITLE_DECL',
+'''.replace('COUNT',count).replace('LOCATION',location).replace('ENTRY',entry).replace('HELPER',helper).replace('VERSION_BODY',version_body).replace('CAPTURE',capture).replace('\nTOPOLOGY\n','\n'+topology+'\n').replace('TITLE_DECL',
  'bool conflicting_track_title_hints(const track_mappings_list_type&,const matching_file_snapshot&); bool conflicting_track_title_hints(const track_mappings_list_type& m){return conflicting_track_title_hints(m,capture_matching_files());}'
  if helper_snapshot else
  'bool conflicting_track_title_hints(const track_mappings_list_type&); bool conflicting_track_title_hints(const track_mappings_list_type& m,const matching_file_snapshot&){return conflicting_track_title_hints(m);}')

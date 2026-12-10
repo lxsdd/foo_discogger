@@ -13,6 +13,7 @@
 #include "find_artist_list.h"
 #include "find_artist_list_ILO.h"
 #include "discogger_search_request.h"
+#include "discogger_search_transaction.h"
 #include "discogger_version_requests.h"
 
 class expand_master_release_process_callback;
@@ -583,10 +584,12 @@ private:
 	// artist get/search service callbacks
 
 	void on_get_artist_done(cupdRelSrc updsrc, Artist_ptr& artist);
-	void on_search_artist_done(const pfc::array_t<Artist_ptr>& p_artist_exact_matches, const pfc::array_t<Artist_ptr>& p_artist_other_matches, bool append, std::pair<size_t, size_t>& out_va_cap);
+	void on_search_artist_done(const pfc::array_t<Artist_ptr>& p_artist_exact_matches, const pfc::array_t<Artist_ptr>& p_artist_other_matches, bool append, std::pair<size_t, size_t>& out_va_cap,
+        discogger_search::optional_search_limit optional_limit = {});
     bool on_search_artist_done_if_current(std::uint64_t ticket,
         const pfc::array_t<Artist_ptr>& exact, const pfc::array_t<Artist_ptr>& other,
-        bool append, std::pair<size_t, size_t>& cap);
+        bool append, std::pair<size_t, size_t>& cap,
+        discogger_search::optional_search_limit optional_limit = {});
     bool on_search_artist_done_if_current(std::uint64_t ticket,
         const pfc::array_t<Artist_ptr>& exact, const pfc::array_t<Artist_ptr>& other,
         bool append) {

@@ -2975,7 +2975,7 @@ for callback in ("get_artist_process_callback::on_success",
                  "on_get_artist_done_process_callback::on_success"):
     block = search_tasks_cpp.split(f"void {callback}(", 1)[1].split("\nvoid ", 1)[0]
     assert "is_current_search_request(m_search_ticket)" in block, callback
-assert "res_cap, m_search_ticket);" in search_tasks_cpp
+assert "res_cap, m_search_ticket, m_optional_limit);" in search_tasks_cpp
 assert "on_search_artist_done_if_current(m_search_ticket" in search_tasks_cpp
 for test_runner in (".github/workflows/validation.yml", "scripts/run-msvc-unit-tests.ps1"):
     assert "search_request_epoch_test.cpp" in (root / test_runner).read_text(encoding="utf-8-sig")
@@ -4317,7 +4317,10 @@ title_guard = matching.split('bool TagWriter::conflicting_track_title_hints(', 1
 assert 'get_total_track_count()' not in title_guard
 assert 'if (!disc) return true;' in title_guard
 assert 'info.meta_get_count_by_name("ARTIST") != 1' in title_guard
-assert 'other.id == target.id' in title_guard and 'complete && alternatives == 1' in title_guard
+assert 'other.id == target.id' in title_guard and 'complete && alternative_credit' in title_guard
+assert 'credit->get_name().get_cvalue().c_str()' in title_guard
+assert 'artist == target.display_artist' in title_guard
+assert 'DISCOGGER_NATIVE_REVIEW_II_BLOCK_A=PASS' in (root / 'track_matching_dialog.cpp').read_text(encoding='utf-8-sig')
 assert 'track->has_explicit_track_artists' in title_guard
 credit_parser = (root / 'discogs.cpp').read_text(encoding='utf-8-sig')
 assert 'track->has_explicit_track_artists = true;' in credit_parser
@@ -4739,6 +4742,8 @@ print("PASS: initial tracker selection consensus and native metadata QA wiring."
 # R36: short track titles need exact base spelling for negative version evidence.
 short_mix_frag=plan.split('inline bool explicit_track_version_conflict(',1)[1].split('inline bool release_title_fields_match(',1)[0]
 assert 'significant >= 3 || ascii_lower(file_base) == ascii_lower(release_base)' in short_mix_frag
+assert 'explicit_track_version(file_title)' in short_mix_frag
+assert 'explicit_release_version(file_title)' not in short_mix_frag
 assert "return ch != ' ';" in short_mix_frag
 assert 'if (needle.size() < 3) return false;' in plan.split('inline bool release_title_fields_match(',1)[1]
 assert '"Go (Radio Edit)", "Go (Extended Mix)"' in domain_qa
@@ -4799,3 +4804,124 @@ assert "GetObjectW(bitmap, sizeof(info), &info) != 0" in preview_dialog_source
 assert "!GdiFlush() || !control_live || !control_deleted || bitmap_is_live(control_bitmap)" in preview_dialog_source
 assert "!GdiFlush() || bitmap_is_live(bitmap)" in preview_dialog_source
 print("PASS: typed preview resource cleanup and explicit presenter ownership transfer.")
+
+# Review II discovery: one attempt budget owns both original and optional
+# coordinator phases; test the actual helper in the collaboration suite.
+r69_preview = (root / "discogs_interface.cpp").read_text(encoding="utf-8-sig").split(
+    "void DiscogsInterface::process_amt_parsed_fake_artist(", 1)[1].split(
+    "void DiscogsInterface::parse_amt_page(", 1)[0]
+assert "preview_budget.try_load(true, mr->id.c_str(), [&]" in r69_preview
+assert "preview_budget.try_load(false, r->id.c_str(), [&]" in r69_preview
+assert "discogger_search::preview_load_budget preview_budget(" in advanced
+assert "va_res_cap, va_done_cap, preview_budget, p_status, p_abort);" in advanced
+assert "fallback_res_cap, fallback_done_cap, preview_budget, p_status, p_abort);" in advanced
+print("PASS: original/fallback preview attempt budget is shared and reserved before loader calls.")
+
+# The optional result-limit status is published with the same current search.
+assert "staged_limit.reported_total = fallback_max;" in advanced
+assert advanced.index("staged_matches.publish(exact_matches, other_matches);") < advanced.rindex("if (limit_out) *limit_out = staged_limit;")
+assert "m_optional_limit" in (root / "tasks.h").read_text(encoding="utf-8-sig")
+assert "m_p_artist_exact_matches, m_p_artist_other_matches, m_append, m_out_va_cap, m_optional_limit);" in tasks_implementation
+assert 'Search incomplete: ' in completion_dialog and 'broader Discogs search exceeded its result limit' in completion_dialog
+assert "Native optional search limit status lost completeness information." in completion_dialog
+print("PASS: optional result limit survives original search and request-bound native presentation.")
+
+# R70: original native coordinator must not reference the removed R69
+# budget flag or publish a silently incomplete artist-enrichment result.
+r70_preview = (root / "discogs_interface.cpp").read_text(encoding="utf-8-sig").split(
+    "void DiscogsInterface::process_amt_parsed_fake_artist(", 1)[1].split(
+    "void DiscogsInterface::parse_amt_page(", 1)[0]
+assert "bskip_preview_and_stats" not in r70_preview
+assert "bool standalone_preview_loaded = false;" in r70_preview
+assert "standalone_preview_loaded = preview_budget.try_load(false, r->id.c_str(), [&]" in r70_preview
+assert "if (standalone_preview_loaded)" in r70_preview
+assert r70_preview.count("load_required_artist_profile(tmpArtist);") == 2
+assert r70_preview.count("artist->load_mem_only(p_status, p_abort, true);") == 1
+assert "Discogs artist profile unavailable; search incomplete." in r70_preview
+assert "discogs_search_http_error_message(ex.get_status())" in r70_preview
+assert "catch (const exception_aborted&)" in r70_preview
+assert "pai.catch_artists.insert(" not in r70_preview
+print("PASS: preview cache admission uses completed loader and artist-enrichment failure cannot silently erase original candidates.")
+
+# R71: the shared solver grants no approval without a unique full assignment;
+# existing final number/version/edition/title vetoes remain authoritative.
+r71_route = (root / "tag_writer.cpp").read_text(encoding="utf-8-sig").split(
+    "int TagWriter::order_tracks_by_duration(", 1)[1].split(
+    "int TagWriter::order_tracks_by_number(", 1)[0]
+assert "unique_complete_assignment(edges, assignment)" in r71_route
+assert "if (joint == discogger_matching::joint_assignment_result::unique) return MATCH_SUCCESS;" in r71_route
+assert "if (joint == discogger_matching::joint_assignment_result::ambiguous) return MATCH_FAIL;" in r71_route
+assert "if (!independent_evidence) return joint_assignment_result::unavailable;" in r71_route
+assert "duplicate_ids.insert(credits[j].id).second" in r71_route
+assert "track_duration_admissible(file_length, track_lengths[j])" in r71_route
+assert "numbered_release_hints_match(single, snapshot)" in r71_route
+assert "explicit_track_version_conflict(local_title, track_titles[j])" in r71_route
+assert r71_route.index("unique_complete_assignment(edges, assignment)") < r71_route.index("mappings[i].enabled = true;")
+assert "joint_assignment_cases();" in (root / "tests/duration_match_test.cpp").read_text(encoding="utf-8-sig")
+assert 'check(301, 300, 300, 301, 0, 0, MATCH_SUCCESS' in domain_qa
+assert 'DISCOGGER_NATIVE_REVIEW_II_F002_JOINT=PASS' in domain_qa
+print("PASS: bounded joint matching admits only unique complete assignments with strong identity evidence and existing hard vetoes.")
+
+# R72: child-level provenance is independent of master dedup and optional
+# preview/profile enrichment. Failure/limit state is sent with the same ticket.
+r72_search = (root / "discogs_interface.cpp").read_text(encoding="utf-8-sig")
+r72_optional = r72_search.split("if (used_broad_fallback) {", 1)[1].split(
+    "discogger_live_search_qa::worker_phase.store(6);", 1)[0]
+assert "remember_original_master(provenance, master)" in r72_optional
+assert r72_optional.index("collect_review_only_editions(provenance, master, append_edition)") < r72_optional.index(
+    "process_amt_parsed_fake_artist(fallback_artist, fallback_pai")
+assert r72_optional.index("if (fallback_ready)") < r72_optional.index("staged_matches.other.append_single(review);")
+assert "review->search_order_master.append_single(false);" in r72_optional
+assert r72_search.index("staged_limit.discovery_failed = fallback_outcome.failed;") < r72_search.index(
+    "staged_matches.publish(exact_matches, other_matches);")
+assert "staged_limit.http_status = e.get_status();" in r72_search
+r72_transaction = (root / "discogger_search_transaction.h").read_text(encoding="utf-8-sig")
+assert 'origin.remember_original(false, master->main_release_id.c_str());' in r72_transaction
+assert 'same_positive_discogs_id(master->id.c_str(), child->master_id.c_str())' in r72_transaction
+assert 'origin.allow_suggestion(false, child->id.c_str())' in r72_transaction
+assert "optional_limit.reached() || optional_limit.discovery_failed" in completion_dialog
+assert "DISCOGGER_NATIVE_REVIEW_II_F004_EDITION=PASS" in completion_dialog
+assert "DISCOGGER_NATIVE_REVIEW_II_F004_PARSER=PASS" in completion_dialog
+assert "DISCOGGER_NATIVE_REVIEW_II_PARTIAL_STATUS=PASS" in completion_dialog
+assert "on_search_artist_done_if_current(obsolete, changed_artists, exact, false, cap, denied)" in completion_dialog
+assert "on_search_artist_done_if_current(latest, changed_artists, exact, false, cap, capped_rate)" in completion_dialog
+print("PASS: known-master editions survive independent optional preview failure; distinct partial-result status remains request-bound.")
+
+# R73: change built-in presets only. Keep the existing persisted-profile
+# initialization and explicit update/delete approval paths unchanged.
+r73_tags = (root / "tags.cpp").read_text(encoding="utf-8-sig")
+r73_default = r73_tags.split("static tag_mapping_entry default_tag_mappings[]", 1)[1].split(
+    "static tag_mapping_entry ID3_FrameDefs_MS[]", 1)[0]
+r73_id3 = r73_tags.split("static tag_mapping_entry ID3_FrameDefs_MS[]", 1)[1].split("struct ID3_FrameDef", 1)[0]
+assert '"TOTALTRACKS", true, false, false, false, false, "%DISC_TOTAL_TRACKS%"' in r73_default
+assert '"DISCOGS_MEMBERS_HAVE", false, false, false, false, false, "[%RELEASE_DISCOGS_USERS_HAVE%]"' in r73_default
+assert '"DISCOGS_MEMBERS_WANT", false, false, false, false, false, "[%RELEASE_DISCOGS_USERS_WANT%]"' in r73_default
+assert '$ifequal(%DISC_TOTAL_TRACKS%,0,,/$num(%DISC_TOTAL_TRACKS%,1))' in r73_id3
+assert '%RELEASE_TOTAL_TRACKS%' not in r73_id3
+assert '"Original release date", true,  false, false, false, false, "$ifgreater(%MASTER_RELEASE_ID%,0,$ifgreater(%MASTER_RELEASE_YEAR%,0,%MASTER_RELEASE_YEAR%,),)"' in r73_id3
+assert '$if2(%MASTER_RELEASE_YEAR%,%RELEASE_YEAR%)' not in r73_id3
+r73_init = r73_tags.split("void init_tag_mappings()", 1)[1].split("void init_with_default_tag_mappings()", 1)[0]
+assert 'entry.formatting_script =' not in r73_init
+r73_qa = (root / "tests/native-media-writer-qa.inc").read_text(encoding="utf-8-sig")
+assert 'run_metadata_preset_qa();' in r73_qa
+assert 'entry.formatting_script->run_hook(location, &local, &hook, output, nullptr);' in r73_qa
+assert 'DISCOGGER_NATIVE_REVIEW_II_METADATA_PRESETS=PASS' in r73_qa
+print("PASS: built-in metadata preset semantics and original native formatter regressions.")
+
+# R74: preserve existing final cancellation contract AND classified optional
+# failure. HTTP exceptions derive from foo_discogs_exception; catch order
+# must not erase the status before the native completion message.
+r74_commit = advanced.split("if (fallback_outcome.requires_error(completed_candidates))", 1)[1]
+assert r74_commit.index("staged_limit.discovery_failed = fallback_outcome.failed;") < r74_commit.index(
+    "p_abort.check();\n    staged_matches.publish(")
+assert "throw http_exception(ex.get_status()," in r70_preview
+r74_profile = r70_preview.split("const auto load_required_artist_profile", 1)[1].split(
+    "for (MasterRelease_ptr mr", 1)[0]
+assert r74_profile.index("catch (const exception_aborted&)") < r74_profile.index(
+    "catch (const http_exception& ex)") < r74_profile.index("catch (const foo_discogs_exception&)")
+assert "discogger_net::discogs_search_http_error_message(ex.get_status())" in r74_profile
+r74_optional_enrichment = r72_optional.split("bool fallback_ready = true;", 1)[1].split("if (fallback_ready)", 1)[0]
+assert r74_optional_enrichment.index("catch (const exception_aborted&)") < r74_optional_enrichment.index(
+    "catch (const http_exception& ex)") < r74_optional_enrichment.index("catch (const foo_discogs_exception&)")
+assert "staged_limit.http_status = ex.get_status();" in r74_optional_enrichment
+print("PASS: optional HTTP classification precedes base exception; final cancellation remains adjacent to publication.")

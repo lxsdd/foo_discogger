@@ -442,17 +442,62 @@ inline std::string explicit_release_version(std::string_view title) {
     const auto base = without_terminal_mix_suffix(clean);
     return fold_title_words(std::string_view(clean).substr(base.size()));
 }
+// Track identity has its own explicit-label grammar. Discovery must NOT
+// strip these additional recording descriptors or change its search budget.
+inline bool track_year_remaster(std::string_view label) {
+    if (label.size() < 5 || label[4] != ' ') return false;
+    for (std::size_t i = 0; i < 4; ++i)
+        if (label[i] < '0' || label[i] > '9') return false;
+    return label.substr(5) == "remaster" || label.substr(5) == "remastered";
+}
+inline bool recognized_track_version(std::string_view label, bool bracketed) {
+    return recognized_terminal_version(label, bracketed) ||
+        track_year_remaster(label) ||
+        (bracketed && (label == "instrumental" || label == "dub" || label == "live"));
+}
+struct track_version_identity {
+    std::string base, version;
+};
+inline track_version_identity explicit_track_version(std::string_view title) {
+    track_version_identity result{trim_copy(title), {}};
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        const auto lower = ascii_lower(result.base);
+        std::size_t at = std::string_view::npos;
+        std::string_view label;
+        const auto open = terminal_version_group(lower);
+        if (open != std::string_view::npos && open > 0) {
+            const auto inner = std::string_view(lower).substr(open + 2, lower.size() - open - 3);
+            if (recognized_track_version(inner, true)) { at = open; label = inner; }
+        }
+        if (at == std::string_view::npos) {
+            const auto dash = release_dash_boundary(lower, true);
+            if (dash.at != std::string_view::npos && dash.at > 0) {
+                const auto tail = std::string_view(lower).substr(dash.at + dash.size);
+                if (recognized_track_version(tail, false)) { at = dash.at; label = tail; }
+            }
+        }
+        if (at == std::string_view::npos) break;
+        auto base = trim_copy(std::string_view(result.base).substr(0, at));
+        if (base.empty()) break;
+        auto canonical = fold_title_words(label);
+        if (canonical == "instrumental" || canonical == "dub") canonical += " mix";
+        if (track_year_remaster(label)) canonical = std::string(label.substr(0,4)) + " remaster";
+        result.version = canonical + (result.version.empty() ? "" : " " + result.version);
+        result.base.swap(base);
+    }
+    return result;
+}
 // Negative track evidence only. Both titles must explicitly name different
 // recognized versions of the same normalized base. Missing or unrelated
 // titles remain outside this veto; equal versions never approve a mapping.
 inline bool explicit_track_version_conflict(std::string_view file_title,
         std::string_view release_title) {
-    const auto file_version = explicit_release_version(file_title);
-    const auto release_version = explicit_release_version(release_title);
-    if (file_version.empty() || release_version.empty() || file_version == release_version)
+    const auto file = explicit_track_version(file_title);
+    const auto release = explicit_track_version(release_title);
+    if (file.version.empty() || release.version.empty() || file.version == release.version)
         return false;
-    const auto file_base = without_terminal_mix_suffix(file_title);
-    const auto release_base = without_terminal_mix_suffix(release_title);
+    const auto& file_base = file.base;
+    const auto& release_base = release.base;
     const auto folded = fold_title_words(file_base);
     if (folded.empty() || folded != fold_title_words(release_base)) return false;
     // The discovery minimum is not a track-identity requirement. For a

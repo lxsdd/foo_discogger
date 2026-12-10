@@ -290,6 +290,120 @@ std::size_t run_persistent_store_qa() {
     return checks;
 }
 
+// Evaluate the actual built-in preset copies through the real foobar2000
+// titleformat engine and Discogger hook/getters, without media or API I/O.
+void run_metadata_preset_qa() {
+    const auto saved = cfg_tag_mappings.get();
+    tag_mapping_list_type defaults, id3;
+    copy_default_tag_mappings(&defaults);
+    copy_id3_default_tag_mappings(&id3, false, false);
+    const auto lookup = [](const tag_mapping_list_type& rows, const char* name) -> tag_mapping_entry {
+        for (size_t i = 0; i < rows.get_count(); ++i)
+            if (rows.get_item(i).tag_name.equals(name)) return rows.get_item(i);
+        throw std::runtime_error(std::string("Native metadata preset missing: ") + name);
+    };
+    const auto total = lookup(defaults, "TOTALTRACKS");
+    const auto trackno = lookup(defaults, "TRACKNUMBER");
+    const auto have = lookup(defaults, "DISCOGS_MEMBERS_HAVE");
+    const auto want = lookup(defaults, "DISCOGS_MEMBERS_WANT");
+    const auto id3_track = lookup(id3, "Tracknumber");
+    const auto original_date = lookup(id3, "Original release date");
+    const auto edition_date = lookup(id3, "Date");
+    if (have.enable_write || have.enable_update || want.enable_write || want.enable_update ||
+        original_date.enable_update || !original_date.enable_write)
+        throw std::runtime_error("Metadata preset unexpectedly changed write/update policy.");
+
+    auto release = std::make_shared<Release>("410801");
+    release->loaded = release->loaded_preview = true;
+    release->release_year = "2020";
+    release->members_have = "17";
+    release->members_want = "29";
+    auto master = std::make_shared<MasterRelease>("410800");
+    master->loaded = master->loaded_preview = true;
+    master->release_year = "1994";
+    release->master_id = master->id;
+    for (int d = 0, absolute = 0; d < 2; ++d) {
+        auto disc = std::make_shared<ReleaseDisc>();
+        disc->disc_number = d + 1;
+        disc->format = d ? "Vinyl" : "CD";
+        for (int i = 0; i < (d ? 2 : 3); ++i) {
+            auto track = std::make_shared<ReleaseTrack>();
+            track->track_number = ++absolute;
+            track->disc_track_number = i + 1;
+            if (d) track->discogs_track_number = i ? "B1" : "A1";
+            disc->tracks.append_single(track);
+        }
+        release->discs.append_single(disc);
+    }
+    file_info_impl local;
+    local.meta_set("Original release date", "1988");
+    playable_location_impl location("file://discogger-metadata-preset-qa", 0);
+    titleformat_hook_impl_multiformat hook(&release);
+    hook.set_master(&master);
+    const auto expect = [&](const tag_mapping_entry& entry, const char* expected) {
+        pfc::string8 output;
+        entry.formatting_script->run_hook(location, &local, &hook, output, nullptr);
+        if (!output.equals(expected))
+            throw std::runtime_error(std::string("Native metadata preset value mismatch: ") +
+                entry.tag_name.c_str() + " expected=" + expected + " actual=" + output.c_str());
+    };
+    for (size_t d = 0; d < 2; ++d) {
+        const auto disc = release->discs[d];
+        hook.set_disc(&disc);
+        for (size_t i = 0; i < disc->tracks.get_count(); ++i) {
+            const auto track = disc->tracks[i];
+            hook.set_track(&track);
+            const auto number = std::to_string(i + 1);
+            const auto count = std::to_string(disc->tracks.get_count());
+            expect(trackno, ("0" + number).c_str());
+            expect(total, count.c_str());
+            expect(id3_track, (number + "/" + count).c_str());
+        }
+        hook.set_track(nullptr);
+        hook.set_disc(nullptr);
+    }
+    // A selected subset is not the numbering domain; the same disc still
+    // has all of its tracks even if only one file is being formatted.
+    const auto second_disc = release->discs[1];
+    const auto last_track = second_disc->tracks[1];
+    hook.set_disc(&second_disc);
+    hook.set_track(&last_track);
+    expect(total, "2");
+    expect(id3_track, "2/2");
+    expect(have, "17"); expect(want, "29");
+    release->members_have = "0"; release->members_want = "0";
+    expect(have, "0"); expect(want, "0");
+    release->members_have = ""; release->members_want = "";
+    expect(have, ""); expect(want, "");
+    release->members_have = release->members_want = "17";
+    expect(have, "17"); expect(want, "17");
+    expect(edition_date, "2020");
+    expect(original_date, "1994");
+    master->release_year = "2020"; expect(original_date, "2020");
+    master->release_year = ""; expect(original_date, "");
+    master->release_year = "0"; expect(original_date, "");
+    master = std::make_shared<MasterRelease>("0");
+    master->loaded = master->loaded_preview = true;
+    master->release_year = "1994"; expect(original_date, "");
+    master.reset(); expect(original_date, "");
+    if (local.meta_get_count_by_name("Original release date") != 1 ||
+        std::strcmp(local.meta_get("Original release date", 0), "1988"))
+        throw std::runtime_error("Native metadata preset preview changed existing source metadata.");
+
+    // Loading the corrected default presets must not silently migrate a
+    // persisted user mapping, even if it happens to contain an old script.
+    const auto current = cfg_tag_mappings.get();
+    if (current.size() != saved.size())
+        throw std::runtime_error("Native metadata preset changed saved mappings.");
+    for (size_t i = 0; i < current.size(); ++i) {
+        auto old_entry = saved[i];
+        if (!old_entry.equals(current[i]) ||
+            old_entry.is_multival_meta != current[i].is_multival_meta)
+            throw std::runtime_error("Native metadata preset changed saved mapping content.");
+    }
+    log_msg("DISCOGGER_NATIVE_REVIEW_II_METADATA_PRESETS=PASS");
+}
+
 std::size_t run_formatter_bounds_qa() {
     std::size_t checks=0;
     const auto check=[&](bool ok) {
@@ -897,6 +1011,7 @@ void run_populated_search_gui_qa() {
     try {
         store_checks = run_persistent_store_qa();
         if (store_checks != 11) throw std::runtime_error("Missing original persistent store checks");
+        run_metadata_preset_qa();
         formatter_bounds_checks = run_formatter_bounds_qa();
         if (formatter_bounds_checks != 23) throw std::runtime_error("Missing original titleformat boundary checks");
         formatter_arithmetic_checks = run_formatter_arithmetic_qa();

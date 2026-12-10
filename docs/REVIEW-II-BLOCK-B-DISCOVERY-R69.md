@@ -1,0 +1,11 @@
+# Review II — Block B / R69 discovery budget and limit status
+
+2026-12-10; exact parent f1788a4c959e75452e6d52f6232efb3d74dca342, peer f81d36eaeadae5490b1b0e01dfe0818b76263e73. Parent push #48532508604 and peer #48425368126 independently observed terminal success, five mandatory jobs, ten SDK hard gates, zero artifacts, protected live skipped.
+
+DG-R2-F007 partial: one per-search preview-load budget shared across original and fallback phases. Separate canonical master/release lanes, reserved before the loader, no refill on failure, no duplicate attempt for padded aliases, cached standalone releases do not consume network-loader slots. Existing configured per-kind ceilings retained; existing HTTP fetcher retries unchanged. Attempt/completed/failed/skipped counts are distinct from legacy row-processing statistics. Actual HTTP request counts, profile and page aggregate costs, successful payload reuse beyond avoiding duplicate attempts, RSS and elapsed time remain NOT_MEASURED/OPEN.
+
+DG-R2-F005 partial: optional provider result-limit refusal is carried separately from preview counts through worker/presentation ticket into actual native result status. Empty bounded response no longer masquerades as a genuinely empty search; available candidates retain their existing original/review-only roles. Existing original-limit and error paths remain distinct; no budget increase or new query. Full typed provider-error outcome and native worker-to-dialog synthetic scenarios remain OPEN.
+
+Portable helper extracted with original canonical-ID routines: isolated GCC/Clang C++17 ASan/UBSan tests PASS, leak detection disabled in local sandbox; not full repository or Windows qualification. Existing collaboration regression extended for successful/404/500 loader counts, shared lanes, alias, invalid ID, cached skip and zero budget. Existing native status QA covers limited empty, limited partial and truly empty messages. Exact recipient CI pending at preparation. Independent follow-up review OPEN. No product release/merge, live OAuth, real media write, workflow relaxation or protected companion repin.
+
+Remaining Block B: F002 unique full matching, F003 ID provenance, F004 new edition under existing master, F006 profile enrichment failure, remaining F005/F007 integration/measurement, F011 concrete review evidence. No duplicate Block A changes.

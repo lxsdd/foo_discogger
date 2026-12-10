@@ -302,10 +302,9 @@ void DiscogsInterface::search_artist(const pfc::string8 &query, pfc::array_t<Art
 }
 
 void DiscogsInterface::process_amt_parsed_fake_artist(Artist_ptr fakeArtist, parse_amt_info& pai, bool load_master_preview, bool load_release_preview,
-	std::pair<size_t, size_t>& va_res_cap, std::pair<size_t, size_t>& va_done_cap, threaded_process_status& p_status, abort_callback& p_abort) {
-
-	const size_t k_limit_master_traffic = LOWORD(CONF.query_max);
-	const size_t k_limit_release_traffic = LOWORD(CONF.query_max);
+	std::pair<size_t, size_t>& va_res_cap, std::pair<size_t, size_t>& va_done_cap,
+    discogger_search::preview_load_budget& preview_budget,
+    threaded_process_status& p_status, abort_callback& p_abort) {
 
 	size_t ctraffic = 0;
 
@@ -329,56 +328,56 @@ void DiscogsInterface::process_amt_parsed_fake_artist(Artist_ptr fakeArtist, par
 	ukmArtist->loaded_preview = true;
 	ukmArtist->loaded_releases = false;
 
+    const auto load_required_artist_profile = [&](const Artist_ptr& artist) {
+        if (artist->loaded) return;
+        try {
+            // Keep the original typed HTTP error, not a string-wrapped
+            // provider exception that obscures authorization/rate limits.
+            artist->load_mem_only(p_status, p_abort, true);
+            p_abort.check();
+            if (!artist->loaded)
+                throw foo_discogs_exception("Artist profile did not finish loading.");
+        } catch (const exception_aborted&) {
+            throw;
+        } catch (const http_exception& ex) {
+            p_abort.check();
+            // Retain the numeric status for optional discovery containment,
+            // but never forward raw provider text or signed request details.
+            throw http_exception(ex.get_status(),
+                discogger_net::discogs_search_http_error_message(ex.get_status()));
+        } catch (const foo_discogs_exception&) {
+            p_abort.check();
+            throw foo_discogs_exception(
+                "Discogs artist profile unavailable; search incomplete. Retry the search.");
+        }
+    };
+
 	for (MasterRelease_ptr mr : fakeArtist->master_releases) {
         if (!mr || !discogger_search::valid_release_id(mr->id.c_str())) continue;
 
-		bool bskip_preview_and_stats = false;
-
-		if (va_done_cap.first >= k_limit_master_traffic) {
-
-			--va_res_cap.first;
-			++va_done_cap.first;
-
-			bskip_preview_and_stats = true;
-		}
-
-		if (load_master_preview && !bskip_preview_and_stats) {
-
-			try {
-
-				--va_res_cap.first;
-
-				//missing main_release_id
-
-				pfc::string8 msg(PFC_string_formatter() << "loading master preview " << mr->id << "...");
-				p_status.set_item(msg);
-
-				//* * * * * * * *
-
+        p_abort.check();
+        if (load_master_preview) {
+            --va_res_cap.first;
+            ++va_done_cap.first; // processed row, independently of loader success
+            try {
+                preview_budget.try_load(true, mr->id.c_str(), [&] {
+                    pfc::string8 msg(PFC_string_formatter() << "loading master preview " << mr->id << "...");
+                    p_status.set_item(msg);
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
-                discogger_live_search_qa::preview_attempts.fetch_add(1);
+                    discogger_live_search_qa::preview_attempts.fetch_add(1);
 #endif
-				mr->load_preview(p_status, p_abort, false);
+                    mr->load_preview(p_status, p_abort, false);
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
-                discogger_live_search_qa::preview_successes.fetch_add(1);
+                    discogger_live_search_qa::preview_successes.fetch_add(1);
 #endif
-
-				//* * * * * * * *
-
-				++va_done_cap.first; // not counting E500, E404...
-
-			}
-			catch (foo_discogs_exception ex) {
-
-				bool b500, b404;
-				if (b500 = (pfc::string8(ex.what()).find_first("500") == ~0) && (b404 = pfc::string8(ex.what()).find_first("404") == ~0)) {
-					throw ex;
-				}
-				else {
-					log_msg(PFC_string_formatter() << "E500/E404 Master: " << mr->title);
-				}
-			}
-		} 
+                });
+            } catch (const foo_discogs_exception& ex) {
+                const pfc::string8 message(ex.what());
+                if (message.find_first("500") == ~0 && message.find_first("404") == ~0)
+                    throw;
+                log_msg(PFC_string_formatter() << "E500/E404 Master: " << mr->title);
+            }
+        }
 
 		if (mr->artists.get_count()) {
 
@@ -437,26 +436,10 @@ void DiscogsInterface::process_amt_parsed_fake_artist(Artist_ptr fakeArtist, par
 					tmpArtist->search_order_master.add_item(true);
 				}
 
-				if (!tmpArtist->loaded) {
-
-					try {
-
-						//* * * * * * * *
-
-						tmpArtist->load_mem_only(p_status, p_abort, false);
-
-						//* * * * * * * *
-
-					}
-					catch (foo_discogs_exception ex) {
-						pfc::string8 msg(ex.what());
-						if (msg.find_first("404") != ~0 || msg.find_first("500") != ~0) {
-							pai.catch_artists.insert(tmpArtist->id.c_str());
-						}
-						log_msg(msg);
-						continue;
-					}
-				}
+                // Discovery has already identified this candidate. An
+                // enrichment failure must not silently erase it and publish
+                // a successful but incomplete original search.
+                load_required_artist_profile(tmpArtist);
 
 				a->full_artist = tmpArtist;
 
@@ -516,8 +499,7 @@ void DiscogsInterface::process_amt_parsed_fake_artist(Artist_ptr fakeArtist, par
 	for (Release_ptr r : fakeArtist->releases) {
         if (!r || !discogger_search::valid_release_id(r->id.c_str())) continue;
 
-		bool bskip_preview_and_stats = false;
-
+        p_abort.check();
 		bool has_master = false;
         if (!discogger_search::parse_master_link(r->master_id.c_str(), has_master) ||
             has_master) {
@@ -526,69 +508,36 @@ void DiscogsInterface::process_amt_parsed_fake_artist(Artist_ptr fakeArtist, par
 			continue;
 		}
 
-		if (va_done_cap.second >= k_limit_release_traffic) {
-
-			// add it to unknown
-
-			--va_res_cap.second;
-			++va_done_cap.second;
-
-			bskip_preview_and_stats = true;
-		}
-
-
-		if (load_master_preview && !bskip_preview_and_stats) {
-
-		try {
-
-			if (!r->artists.get_count()) {
-
-				if (va_done_cap.second < k_limit_release_traffic) {
-
-					// Preserve the parsed title if the forced preview fails.
-
-
-					--va_res_cap.second;
-
-					pfc::string8 msg(PFC_string_formatter() << "loading non-master release " << r->id << "...");
-					p_status.set_item(msg);
-
-					//* * * * * * * *
-
+        bool standalone_preview_loaded = false;
+        if (load_release_preview) {
+            --va_res_cap.second;
+            ++va_done_cap.second; // processed row, not request budget
+            try {
+                if (!r->artists.get_count()) {
+                    standalone_preview_loaded = preview_budget.try_load(false, r->id.c_str(), [&] {
+                        pfc::string8 msg(PFC_string_formatter() << "loading non-master release " << r->id << "...");
+                        p_status.set_item(msg);
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
-                    discogger_live_search_qa::preview_attempts.fetch_add(1);
+                        discogger_live_search_qa::preview_attempts.fetch_add(1);
 #endif
-                    discogger_preview::refresh_search_preview_title(r->title, [&] {
-                        r->load_preview(p_status, p_abort, false);
+                        discogger_preview::refresh_search_preview_title(r->title, [&] {
+                            r->load_preview(p_status, p_abort, false);
+                        });
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+                        discogger_live_search_qa::preview_successes.fetch_add(1);
+#endif
                     });
-#if defined(DISCOGGER_RUNNER_MEDIA_QA)
-                    discogger_live_search_qa::preview_successes.fetch_add(1);
-#endif
-
-					//* * * * * * * *
-
-					++va_done_cap.second;
-				}
-			}
-			else {
-			
-				--va_res_cap.second;
-				++va_done_cap.second;
-			}
-
-		}
-		catch (foo_discogs_exception ex) {
-			//titleformat in the tree won't be happy
-			bool b500, b404;
-			if (b500 = (pfc::string8(ex.what()).find_first("500") == ~0) && (b404 = pfc::string8(ex.what()).find_first("404") == ~0)) {
-				throw ex;
-			}
-			else {
-				log_msg(PFC_string_formatter() << "E500/E404 r: " << r->title);
-				continue;
-			}
-		}
-		} //end skip stats
+                } else {
+                    preview_budget.skip(false); // already has parsed credits
+                }
+            } catch (const foo_discogs_exception& ex) {
+                const pfc::string8 message(ex.what());
+                if (message.find_first("500") == ~0 && message.find_first("404") == ~0)
+                    throw;
+                log_msg(PFC_string_formatter() << "E500/E404 r: " << r->title);
+                continue; // retain existing failure handling; F006 is separate
+            }
+        }
 
 		if (r->artists.get_count()) {
 
@@ -629,36 +578,10 @@ void DiscogsInterface::process_amt_parsed_fake_artist(Artist_ptr fakeArtist, par
 					tmpArtist->search_order_master.add_item(false);
 				}
 
-				// load artist
-
-				if (pai.catch_artists.find(tmpArtist->id.c_str()) != pai.catch_artists.end()) {
-
-					continue;
-
-				}
-				
-				if (!tmpArtist->loaded) {
-
-					try {
-
-						//* * * * * * * *
-
-                        tmpArtist->load_mem_only(p_status, p_abort, false);
-
-						//* * * * * * * *
-
-					}
-					catch (foo_discogs_exception ex) {
-						pfc::string8 msg;
-						msg << "Artist Id:" << tmpArtist->id << ", Release Id:" << r->id;
-						msg << " - " << ex.what();
-						if (msg.find_first("404") != ~0 || msg.find_first("500") != ~0) {
-							pai.catch_artists.insert(tmpArtist->id.c_str());
-						}
-						log_msg(msg);
-						continue;
-					}
-				}
+                // Discovery has already identified this candidate. An
+                // enrichment failure must not silently erase it and publish
+                // a successful but incomplete original search.
+                load_required_artist_profile(tmpArtist);
 
 				a->full_artist = tmpArtist;
 
@@ -703,7 +626,8 @@ void DiscogsInterface::process_amt_parsed_fake_artist(Artist_ptr fakeArtist, par
 			no_checkArtist->releases.add_item(r);
 			no_checkArtist->search_order_master.add_item(false);
 
-			if (!bskip_preview_and_stats) {
+			// Cache only a standalone preview actually loaded in this pass.
+			if (standalone_preview_loaded) {
 				unsigned long ca = 0, ci = 0;
                 if (discogger_search::parse_preview_cache_ids(
                         no_checkArtist->id.c_str(), r->id.c_str(), true, ca, ci))
@@ -732,10 +656,13 @@ void DiscogsInterface::parse_amt_page(Artist_ptr fakeArtist, JSONParser_ptr jp, 
 	return;
 }
 
-rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const QueryDefMap qdm_search_query, pfc::array_t<Artist_ptr>& exact_matches, pfc::array_t<Artist_ptr>& other_matches, threaded_process_status& p_status, abort_callback& p_abort) {
+rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const QueryDefMap qdm_search_query, pfc::array_t<Artist_ptr>& exact_matches, pfc::array_t<Artist_ptr>& other_matches, threaded_process_status& p_status, abort_callback& p_abort,
+    discogger_search::optional_search_limit* limit_out) {
+    discogger_search::optional_search_limit staged_limit;
 
 	if (!search_query::IsMinimal(qdm_search_query)) {
 		//..
+        if (limit_out) *limit_out = staged_limit;
 		return rppair_t({ 0,0 }, { 0,0 });
 		//..
 	}
@@ -768,6 +695,7 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
             discogger_live_search_qa::query_limit.fetch_add(1);
 #endif
+            if (limit_out) *limit_out = staged_limit;
 			return rppair_t({ out_max_to_abort,out_max_to_abort }, { 0,0 });
 		}
 
@@ -935,6 +863,7 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
             }
             catch (const http_exception& e) {
                 fallback_outcome.record_failure();
+                staged_limit.http_status = e.get_status();
                 // A failed optional discovery is never worth another query
                 // when authorization is denied or Discogs is rate-limiting.
                 // Keep original results; preserve cancellation and stop the
@@ -960,6 +889,7 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
                 continue;
             }
             if (fallback_max > max_to_abort) {
+                staged_limit.reported_total = fallback_max;
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
                 discogger_live_search_qa::query_limit.fetch_add(1);
 #endif
@@ -1035,47 +965,55 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
     discogger_live_search_qa::worker_phase.store(5);
 #endif
+    discogger_search::preview_load_budget preview_budget(
+        LOWORD(CONF.query_max), LOWORD(CONF.query_max));
     process_amt_parsed_fake_artist(fake_artist, pai, true, true,
-        va_res_cap, va_done_cap, p_status, p_abort);
+        va_res_cap, va_done_cap, preview_budget, p_status, p_abort);
 
     if (used_broad_fallback) {
+        discogger_search::review_only_identity_filter provenance;
+        for (const auto& master : fake_artist->master_releases)
+            discogger_search::remember_original_master(provenance, master);
+        for (const auto& release : fake_artist->releases)
+            if (release) provenance.remember_original(false, release->id.c_str());
+
+        // Preserve concrete editions of already-known masters from the
+        // completed optional search pages, before profile/preview enrichment.
+        // Present them as individual review-only release rows; the original
+        // master and its exact/other role remain unchanged.
+        Artist_ptr review = std::make_shared<Artist>("0");
+        review->name = discogger_search::review_only_group_name.data();
+        review->loaded = true;
+        review->loaded_preview = true;
+        review->loaded_releases = true;
+        const auto append_edition = [&](const Release_ptr& release) {
+            review->releases.append_single(release);
+            review->search_order_master.append_single(false);
+        };
+        for (const auto& master : fallback_artist->master_releases) {
+            p_abort.check();
+            discogger_search::collect_review_only_editions(provenance, master, append_edition);
+        }
         std::pair<size_t, size_t> fallback_res_cap(0, 0);
         std::pair<size_t, size_t> fallback_done_cap(0, 0);
         bool fallback_ready = true;
         try {
             process_amt_parsed_fake_artist(fallback_artist, fallback_pai, true, true,
-                fallback_res_cap, fallback_done_cap, p_status, p_abort);
+                fallback_res_cap, fallback_done_cap, preview_budget, p_status, p_abort);
         } catch (const exception_aborted&) {
             throw;
-        } catch (const foo_discogs_exception&) {
-                fallback_outcome.record_failure();
+        } catch (const http_exception& ex) {
+            // HTTP errors derive from foo_discogs_exception: classify first.
+            fallback_outcome.record_failure();
+            staged_limit.http_status = ex.get_status();
             p_abort.check();
             fallback_ready = false;
-        } catch (const http_exception&) {
+        } catch (const foo_discogs_exception&) {
             fallback_outcome.record_failure();
             p_abort.check();
             fallback_ready = false;
         }
         if (fallback_ready) {
-            discogger_search::review_only_identity_filter provenance;
-            for (const auto& master : fake_artist->master_releases) {
-                if (!master) continue;
-                provenance.remember_original(true, master->id.c_str());
-                if (master->main_release)
-                    provenance.remember_original(false, master->main_release->id.c_str());
-                for (const auto& child : master->sub_releases)
-                    if (child) provenance.remember_original(false, child->id.c_str());
-            }
-            for (const auto& release : fake_artist->releases)
-                if (release) provenance.remember_original(false, release->id.c_str());
-
-            // Synthetic review-only group prevents fallback payload from
-            // merging into an original exact artist of the same Discogs ID.
-            Artist_ptr review = std::make_shared<Artist>("0");
-            review->name = discogger_search::review_only_group_name.data();
-            review->loaded = true;
-            review->loaded_preview = true;
-            review->loaded_releases = true;
             const auto collect = [&](const pfc::array_t<Artist_ptr>& rows) {
                 for (const auto& source : rows) {
                     if (!source) continue;
@@ -1096,15 +1034,18 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
             collect(fallback_exact);
             collect(fallback_other);
             if (review->master_releases.get_count() || review->releases.get_count()) {
-                staged_matches.other.append_single(review);
                 va_res_cap.first += fallback_res_cap.first;
                 va_res_cap.second += fallback_res_cap.second;
                 va_done_cap.first += fallback_done_cap.first;
                 va_done_cap.second += fallback_done_cap.second;
             }
         } else {
-            p_status.set_item("Optional Discogs preview unavailable; preserving original results.");
+            p_status.set_item("Optional Discogs preview unavailable; preserving discovered editions and original results.");
         }
+        // Completed search-page editions do not depend on optional artist
+        // profile enrichment. An aborted search still publishes nothing.
+        if (review->master_releases.get_count() || review->releases.get_count())
+            staged_matches.other.append_single(review);
     }
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
     discogger_live_search_qa::worker_phase.store(6);
@@ -1150,8 +1091,11 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
     if (fallback_outcome.requires_error(completed_candidates))
         throw foo_discogs_exception(
             "Optional Discogs discovery failed without complete candidates; retry.");
+    staged_limit.discovery_failed = fallback_outcome.failed;
+    // Keep cancellation adjacent to the single publication boundary.
     p_abort.check();
     staged_matches.publish(exact_matches, other_matches);
+    if (limit_out) *limit_out = staged_limit;
 
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
     discogger_live_search_qa::worker_phase.store(7);

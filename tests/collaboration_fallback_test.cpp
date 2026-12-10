@@ -1,12 +1,93 @@
 #include "../discogger_search_fallback.h"
 #include "../discogger_search_transaction.h"
 #include <cassert>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
 int main() {
     using namespace discogger_search;
+    {
+        // Review II F007: failed calls consume the same per-kind budget as
+        // successful calls. The instance is shared by original/fallback phases.
+        for (int failure : {0, 404, 500}) {
+            preview_load_budget preview(10, 10);
+            int calls = 0;
+            for (int i = 1; i <= 30; ++i) {
+                try {
+                    preview.try_load(true, std::to_string(i), [&] {
+                        ++calls;
+                        if (failure) throw failure;
+                    });
+                } catch (int status) { assert(status == failure); }
+            }
+            assert(calls == 10);
+            assert(preview.counts(true).attempted == 10);
+            assert(preview.counts(true).completed == (failure ? 0u : 10u));
+            assert(preview.counts(true).failed == (failure ? 10u : 0u));
+            assert(preview.counts(true).skipped == 20);
+            assert(preview.counts(false).attempted == 0);
+        }
+        preview_load_budget shared(2, 1);
+        int calls = 0;
+        auto load = [&] { ++calls; };
+        assert(shared.try_load(true, "000101", load));
+        assert(!shared.try_load(true, "101", load));
+        assert(!shared.try_load(true, "0", load));
+        assert(shared.try_load(false, "101", load));
+        assert(!shared.try_load(false, "102", load));
+        assert(shared.try_load(true, "102", load));
+        assert(!shared.try_load(true, "103", load));
+        assert(calls == 3);
+        shared.skip(false);
+        assert(shared.counts(false).skipped == 2);
+        preview_load_budget none(0, 0);
+        assert(!none.try_load(true, "1", load));
+        assert(!none.try_load(false, "1", load));
+        assert(calls == 3);
+        optional_search_limit limit{};
+        assert(!limit.reached());
+        limit.reported_total = 1001;
+        assert(limit.reached() && limit.reported_total == 1001);
+    }
+    {
+        // DG-R2-F004: the exact original object is never mutated. A new
+        // concrete version under an existing master remains discoverable.
+        struct edition { std::string id, master_id; };
+        using child_ptr = std::shared_ptr<edition>;
+        struct master { std::string id, main_release_id; child_ptr main_release;
+            std::vector<child_ptr> sub_releases; };
+        const auto child = [](const char* id, const char* parent) {
+            return std::make_shared<edition>(edition{id, parent});
+        };
+        auto original = std::make_shared<master>(master{"100", "201", nullptr,
+            {child("202", "100")}});
+        auto new_child = child("203", "000100");
+        auto broad = std::make_shared<master>(master{"000100", "204", child("204", "100"),
+            {child("0201", "100"), child("0202", "100"), new_child,
+             child("0203", "100"), child("205", "101"), child("0", "100"),
+             child("206", ""), nullptr, child("100", "100")}});
+        review_only_identity_filter filter;
+        remember_original_master(filter, original);
+        std::vector<child_ptr> emitted;
+        const auto emit = [&](const child_ptr& value) { emitted.push_back(value); };
+        collect_review_only_editions(filter, broad, emit);
+        collect_review_only_editions(filter, broad, emit);
+        assert(emitted.size() == 2 && emitted[0] == new_child && emitted[1]->id == "100");
+        assert(original->sub_releases.size() == 1 && original->sub_releases[0]->id == "202");
+        assert(new_child->master_id == "000100");
+        assert(!filter.allow_suggestion(true, "000100"));
+        assert(filter.allow_suggestion(false, "204")); // preview-only main not emitted
+        assert(filter.allow_suggestion(false, "205")); // mismatched parent did not reserve
+        auto unrelated = std::make_shared<master>(master{"900", "", nullptr, {child("901", "900")}});
+        collect_review_only_editions(filter, unrelated, emit);
+        assert(emitted.size() == 2 && filter.allow_suggestion(true, "900"));
+        optional_search_limit failed{0, true, 403};
+        optional_search_limit capped_and_failed{1001, true, 429};
+        assert(!failed.reached() && failed.discovery_failed && failed.http_status == 403);
+        assert(capped_and_failed.reached() && capped_and_failed.discovery_failed);
+    }
     assert(compatible_edition_scalar("Germany", 0, nullptr));
     assert(compatible_edition_scalar("Germany", 1, " germany "));
     assert(!compatible_edition_scalar("Germany", 1, "US"));
@@ -623,7 +704,8 @@ int main() {
     assert(!explicit_track_version_conflict("Song", "Song (Extended Mix)"));
     assert(!explicit_track_version_conflict("", "Song (Extended Mix)"));
     assert(!explicit_track_version_conflict("Different Song (Radio Edit)", "Song (Extended Mix)"));
-    assert(!explicit_track_version_conflict("Song (Live)", "Song (Extended Mix)"));
+    // DG-R2-F001 changes only explicit track identity, not discovery.
+    assert(explicit_track_version_conflict("Song (Live)", "Song (Extended Mix)"));
     assert(!explicit_track_version_conflict("Song Remix", "Song Remaster"));
     // Exact short base spelling is now sufficient for negative track evidence.
     assert(explicit_track_version_conflict("EP (Radio Edit)", "EP (Extended Mix)"));
