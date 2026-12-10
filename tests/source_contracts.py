@@ -4830,7 +4830,7 @@ assert "staged_limit.reported_total = fallback_max;" in advanced
 assert advanced.index("staged_matches.publish(exact_matches, other_matches);") < advanced.rindex("if (limit_out) *limit_out = staged_limit;")
 assert "m_optional_limit" in (root / "tasks.h").read_text(encoding="utf-8-sig")
 assert "m_p_artist_exact_matches, m_p_artist_other_matches, m_append, m_out_va_cap, m_optional_limit);" in tasks_implementation
-assert 'Search incomplete: broader Discogs search exceeded its result limit' in completion_dialog
+assert 'Search incomplete: ' in completion_dialog and 'broader Discogs search exceeded its result limit' in completion_dialog
 assert "Native optional search limit status lost completeness information." in completion_dialog
 print("PASS: optional result limit survives original search and request-bound native presentation.")
 
@@ -4869,3 +4869,28 @@ assert "joint_assignment_cases();" in (root / "tests/duration_match_test.cpp").r
 assert 'check(301, 300, 300, 301, 0, 0, MATCH_SUCCESS' in domain_qa
 assert 'DISCOGGER_NATIVE_REVIEW_II_F002_JOINT=PASS' in domain_qa
 print("PASS: bounded joint matching admits only unique complete assignments with strong identity evidence and existing hard vetoes.")
+
+# R72: child-level provenance is independent of master dedup and optional
+# preview/profile enrichment. Failure/limit state is sent with the same ticket.
+r72_search = (root / "discogs_interface.cpp").read_text(encoding="utf-8-sig")
+r72_optional = r72_search.split("if (used_broad_fallback) {", 1)[1].split(
+    "discogger_live_search_qa::worker_phase.store(6);", 1)[0]
+assert "remember_original_master(provenance, master)" in r72_optional
+assert r72_optional.index("collect_review_only_editions(provenance, master, append_edition)") < r72_optional.index(
+    "process_amt_parsed_fake_artist(fallback_artist, fallback_pai")
+assert r72_optional.index("if (fallback_ready)") < r72_optional.index("staged_matches.other.append_single(review);")
+assert "review->search_order_master.append_single(false);" in r72_optional
+assert r72_search.index("staged_limit.discovery_failed = fallback_outcome.failed;") < r72_search.index(
+    "staged_matches.publish(exact_matches, other_matches);")
+assert "staged_limit.http_status = e.get_status();" in r72_search
+r72_transaction = (root / "discogger_search_transaction.h").read_text(encoding="utf-8-sig")
+assert 'origin.remember_original(false, master->main_release_id.c_str());' in r72_transaction
+assert 'same_positive_discogs_id(master->id.c_str(), child->master_id.c_str())' in r72_transaction
+assert 'origin.allow_suggestion(false, child->id.c_str())' in r72_transaction
+assert "optional_limit.reached() || optional_limit.discovery_failed" in completion_dialog
+assert "DISCOGGER_NATIVE_REVIEW_II_F004_EDITION=PASS" in completion_dialog
+assert "DISCOGGER_NATIVE_REVIEW_II_F004_PARSER=PASS" in completion_dialog
+assert "DISCOGGER_NATIVE_REVIEW_II_PARTIAL_STATUS=PASS" in completion_dialog
+assert "on_search_artist_done_if_current(obsolete, changed_artists, exact, false, cap, denied)" in completion_dialog
+assert "on_search_artist_done_if_current(latest, changed_artists, exact, false, cap, capped_rate)" in completion_dialog
+print("PASS: known-master editions survive independent optional preview failure; distinct partial-result status remains request-bound.")

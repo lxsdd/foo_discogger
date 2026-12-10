@@ -24,6 +24,11 @@ public:
         const auto key = canonical_release_id(id);
         if (!key.empty()) (master ? original_masters_ : original_releases_).insert(key);
     }
+    bool is_original(bool master, std::string_view id) const {
+        const auto key = canonical_release_id(id);
+        const auto& original = master ? original_masters_ : original_releases_;
+        return !key.empty() && original.find(key) != original.end();
+    }
     bool allow_suggestion(bool master, std::string_view id) {
         const auto key = canonical_release_id(id);
         if (key.empty()) return false;
@@ -32,6 +37,34 @@ public:
         return original.find(key) == original.end() && emitted.insert(key).second;
     }
 };
+// Original master identity and every already visible concrete edition are
+// reserved independently; the main-release ID can exist without a pointer.
+template <typename MasterPtr>
+void remember_original_master(review_only_identity_filter& origin, const MasterPtr& master) {
+    if (!master) return;
+    origin.remember_original(true, master->id.c_str());
+    origin.remember_original(false, master->main_release_id.c_str());
+    if (master->main_release)
+        origin.remember_original(false, master->main_release->id.c_str());
+    for (const auto& child : master->sub_releases)
+        if (child) origin.remember_original(false, child->id.c_str());
+}
+
+// A duplicate master is not a duplicate edition. Only children actually
+// returned by search, with a matching concrete master link, may enter the
+// separate review bucket. Never mutate the original or emit a master as a
+// release, and never manufacture a candidate from preview main_release.
+template <typename MasterPtr, typename Emit>
+void collect_review_only_editions(review_only_identity_filter& origin,
+        const MasterPtr& master, Emit&& emit) {
+    if (!master || !origin.is_original(true, master->id.c_str())) return;
+    for (const auto& child : master->sub_releases) {
+        if (child &&
+            same_positive_discogs_id(master->id.c_str(), child->master_id.c_str()) &&
+            origin.allow_suggestion(false, child->id.c_str()))
+            emit(child);
+    }
+}
 // A single search owns both preview lanes across original and fallback
 // discovery. Reserve a typed canonical ID before invoking the loader;
 // neither a failure nor a duplicate can replenish the budget.
@@ -73,11 +106,13 @@ public:
         return true;
     }
 };
-// Separate provider result limits from legacy preview/statistics counts.
-// A zero value means no optional result-limit refusal was observed, not
-// that every optional provider phase necessarily succeeded.
+// Request-specific optional discovery status, distinct from legacy
+// preview/statistics counters. Preserve the existing limit field and
+// type name for callers. Failure is independent of a provider result cap.
 struct optional_search_limit {
     std::size_t reported_total = 0;
+    bool discovery_failed = false;
+    int http_status = 0; // classified HTTP response only, never raw error text
     bool reached() const noexcept { return reported_total != 0; }
 };
 template <typename Array>

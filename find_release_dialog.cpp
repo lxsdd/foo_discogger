@@ -1267,10 +1267,23 @@ pfc::string8 search_query_run_message(const QueryDefMap qdm_search_query, const 
     discogger_search::optional_search_limit optional_limit = {}) {
 
 	pfc::string8 msg;
-    if (optional_limit.reached()) {
-        msg = "Search incomplete: broader Discogs search exceeded its result limit (";
-        msg << optional_limit.reported_total << "). ";
-        msg << (no_matches ? "Refine the search." :
+    if (optional_limit.reached() || optional_limit.discovery_failed) {
+        msg = "Search incomplete: ";
+        if (optional_limit.reached()) {
+            msg << "broader Discogs search exceeded its result limit (";
+            msg << optional_limit.reported_total << "). ";
+        }
+        if (optional_limit.discovery_failed) {
+            switch (optional_limit.http_status) {
+            case 401: msg << "Discogs authorization failed (HTTP 401). "; break;
+            case 403: msg << "Discogs access denied (HTTP 403). "; break;
+            case 429: msg << "Discogs rate limit (HTTP 429); retry later. "; break;
+            case 500: case 502: case 503: case 504:
+                msg << "Discogs server unavailable. "; break;
+            default: msg << "Optional Discogs discovery unavailable. "; break;
+            }
+        }
+        msg << (no_matches ? "Refine the search or retry." :
             "Showing available results; refine the search for more.");
         return msg;
     }
@@ -2233,6 +2246,35 @@ static void runner_qa_native_search_preview_fields() {
             "", "Compilation", grouped_master->title.c_str(),
             grouped_master->sub_releases, grouped_title))
         throw std::runtime_error("Native concrete edition discovery gate failed.");
+    // DG-R2-F004: use the actual parser and independent search graphs,
+    // not only a manually assembled master fixture. The second query
+    // returns the same master, an existing edition alias and a new one.
+    Artist_ptr broader = std::make_shared<Artist>("0");
+    std::map<std::string, MasterRelease_ptr> broader_masters;
+    root = parse(R"GROUP({"results":[{"type":"master","id":"991995","title":"Compilation","role":"Main"},{"type":"release","id":"000991996","title":"A New Day (Extended Mix)","master_id":"991995"},{"type":"release","id":"992010","title":"A New Day (Radio Edit)","master_id":"991995"},{"type":"release","id":"000992010","title":"Duplicate new edition","master_id":"991995"}]})GROUP");
+    try {
+        Discogs::parseArtistReleases(root, broader.get(), SearchMode::AT, broader_masters);
+    } catch (...) {
+        json_decref(root);
+        throw;
+    }
+    json_decref(root);
+    if (broader->master_releases.get_count() != 1 ||
+        broader->master_releases[0] == grouped_master)
+        throw std::runtime_error("Native fallback parser did not isolate master graphs.");
+    discogger_search::review_only_identity_filter edition_origin;
+    discogger_search::remember_original_master(edition_origin, grouped_master);
+    std::vector<Release_ptr> new_editions;
+    const auto emit_new_edition = [&](const Release_ptr& value) { new_editions.push_back(value); };
+    discogger_search::collect_review_only_editions(edition_origin, broader->master_releases[0], emit_new_edition);
+    discogger_search::collect_review_only_editions(edition_origin, broader->master_releases[0], emit_new_edition);
+    if (new_editions.size() != 1 || new_editions[0]->id != "992010" ||
+        new_editions[0]->master_id != "991995" ||
+        grouped_master->sub_releases.get_count() != 1 ||
+        grouped_master->sub_releases[0]->id != "991996" ||
+        grouped_master->search_role != "Other")
+        throw std::runtime_error("Native parsed fallback editions lost concrete identity or original provenance.");
+    log_msg("DISCOGGER_NATIVE_REVIEW_II_F004_PARSER=PASS");
     // Malformed provider identities must be rejected before cache lookups:
     // no phantom master, child, or standalone release may reach the UI.
     Artist_ptr invalid_artist = std::make_shared<Artist>("991997");
@@ -3096,6 +3138,74 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
         throw std::runtime_error("Native original/fallback provenance or review visibility failed.");
     log_msg("DISCOGGER_NATIVE_FALLBACK_PROVENANCE_QA=PASS");
 
+    // DG-R2-F004: a search-returned new edition under an already known
+    // master must remain a separate selectable review candidate. Exercise
+    // the same provenance collector and real native preview/artist controls.
+    {
+        auto original_master = std::make_shared<MasterRelease>("410700");
+        original_master->title = "Synthetic original master";
+        original_master->loaded_preview = true;
+        original_master->main_release_id = "410701";
+        auto old_child = std::make_shared<Release>("410702");
+        old_child->master_id = original_master->id;
+        old_child->title = "Original edition";
+        old_child->loaded_preview = true;
+        original_master->sub_releases.append_single(old_child);
+        auto broader_master = std::make_shared<MasterRelease>("000410700");
+        auto new_child = std::make_shared<Release>("410703");
+        new_child->master_id = "410700";
+        new_child->title = "Different edition";
+        new_child->loaded_preview = true;
+        broader_master->sub_releases.append_single(new_child);
+        for (const char* alias_id : {"000410703", "000410702", "410701", "0"}) {
+            auto duplicate = std::make_shared<Release>(alias_id);
+            duplicate->master_id = "410700";
+            broader_master->sub_releases.append_single(duplicate);
+        }
+        auto wrong_parent = std::make_shared<Release>("410704");
+        wrong_parent->master_id = "410705";
+        broader_master->sub_releases.append_single(wrong_parent);
+        discogger_search::review_only_identity_filter provenance;
+        discogger_search::remember_original_master(provenance, original_master);
+        auto exact_artist = std::make_shared<Artist>("410710");
+        exact_artist->name = "Synthetic exact artist";
+        exact_artist->loaded_preview = exact_artist->loaded_releases = true;
+        exact_artist->master_releases.append_single(original_master);
+        exact_artist->search_order_master.append_single(true);
+        auto broader_artist = std::make_shared<Artist>("0");
+        broader_artist->name = discogger_search::review_only_group_name.data();
+        broader_artist->loaded_preview = broader_artist->loaded_releases = true;
+        const auto emit = [&](const Release_ptr& edition) {
+            broader_artist->releases.append_single(edition);
+            broader_artist->search_order_master.append_single(false);
+        };
+        discogger_search::collect_review_only_editions(provenance, broader_master, emit);
+        discogger_search::collect_review_only_editions(provenance, broader_master, emit);
+        pfc::array_t<Artist_ptr> exact_edition, other_edition, both;
+        exact_edition.append_single(exact_artist);
+        other_edition.append_single(broader_artist);
+        both.append_single(exact_artist);
+        both.append_single(broader_artist);
+        const auto combined = combined_advanced_search_preview(both);
+        if (combined->master_releases.get_count() != 1 ||
+            combined->master_releases[0] != original_master ||
+            combined->releases.get_count() != 1 ||
+            combined->releases[0] != new_child ||
+            new_child->master_id != "410700" ||
+            original_master->sub_releases.get_count() != 1 ||
+            original_master->sub_releases[0] != old_child)
+            throw std::runtime_error("Native known-master edition projection failed.");
+        CheckDlgButton(IDC_CHK_ONLY_EXACT_MATCHES, BST_CHECKED);
+        on_search_artist_done(exact_edition, other_edition, false);
+        if (m_alist.Get_Artists().get_count() != 2 || m_dctree.Get_Size() < 2 ||
+            IsDlgButtonChecked(IDC_CHK_ONLY_EXACT_MATCHES) != BST_UNCHECKED)
+            throw std::runtime_error("Native known-master edition visibility failed.");
+        ShowArtistSearchResults(broader_artist);
+        if (m_dctree.Get_Size() != 1)
+            throw std::runtime_error("Native known-master edition was not selectable separately.");
+        log_msg("DISCOGGER_NATIVE_REVIEW_II_F004_EDITION=PASS");
+    }
+
     // Preserve the five cross-provider identities from the original fixture.
     Artist_ptr artist = std::make_shared<Artist>("0");
     artist->name = "Discogger synthetic search results";
@@ -3522,15 +3632,29 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
         partial_limit.find_first("Showing available results") == ~0 ||
         genuinely_empty.find_first("no entries found.") != 0)
         throw std::runtime_error("Native optional search limit status lost completeness information.");
+    const discogger_search::optional_search_limit denied{0, true, 403};
+    const discogger_search::optional_search_limit capped_rate{1001, true, 429};
+    const discogger_search::optional_search_limit failed_preview{0, true, 0};
+    const auto denied_status = search_query_run_message({}, SearchMode::AT, empty_stats, false, denied);
+    const auto capped_rate_status = search_query_run_message({}, SearchMode::AT, empty_stats, false, capped_rate);
+    const auto failed_preview_status = search_query_run_message({}, SearchMode::AT, empty_stats, true, failed_preview);
+    if (denied_status.find_first("HTTP 403") == ~0 ||
+        denied_status.find_first("Showing available results") == ~0 ||
+        capped_rate_status.find_first("1001") == ~0 ||
+        capped_rate_status.find_first("HTTP 429") == ~0 ||
+        failed_preview_status.find_first("Search incomplete:") != 0 ||
+        failed_preview_status.find_first("no entries found.") != ~0)
+        throw std::runtime_error("Native optional discovery failure status lost partial-result evidence.");
+    log_msg("DISCOGGER_NATIVE_REVIEW_II_PARTIAL_STATUS=PASS");
     const auto obsolete = m_search_request_epoch.begin();
     const auto latest = m_search_request_epoch.begin();
     std::pair<size_t, size_t> cap{0, 0};
-    if (on_search_artist_done_if_current(obsolete, changed_artists, exact, false, cap) ||
+    if (on_search_artist_done_if_current(obsolete, changed_artists, exact, false, cap, denied) ||
         m_alist.Get_Artists().get_count() != 1 ||
         !m_alist.Get_Artists()[0]->id.equals("0") ||
         m_dctree.Get_Size() != 5)
         throw std::runtime_error("Native stale search completion overwrote newer GUI results.");
-    if (!on_search_artist_done_if_current(latest, changed_artists, exact, false, cap) ||
+    if (!on_search_artist_done_if_current(latest, changed_artists, exact, false, cap, capped_rate) ||
         m_dctree.Get_Size() != 1)
         throw std::runtime_error("Native current search completion was incorrectly discarded.");
     on_search_artist_done(exact, alternatives, false);

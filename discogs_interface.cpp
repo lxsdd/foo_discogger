@@ -861,6 +861,7 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
             }
             catch (const http_exception& e) {
                 fallback_outcome.record_failure();
+                staged_limit.http_status = e.get_status();
                 // A failed optional discovery is never worth another query
                 // when authorization is denied or Discogs is rate-limiting.
                 // Keep original results; preserve cancellation and stop the
@@ -968,6 +969,29 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
         va_res_cap, va_done_cap, preview_budget, p_status, p_abort);
 
     if (used_broad_fallback) {
+        discogger_search::review_only_identity_filter provenance;
+        for (const auto& master : fake_artist->master_releases)
+            discogger_search::remember_original_master(provenance, master);
+        for (const auto& release : fake_artist->releases)
+            if (release) provenance.remember_original(false, release->id.c_str());
+
+        // Preserve concrete editions of already-known masters from the
+        // completed optional search pages, before profile/preview enrichment.
+        // Present them as individual review-only release rows; the original
+        // master and its exact/other role remain unchanged.
+        Artist_ptr review = std::make_shared<Artist>("0");
+        review->name = discogger_search::review_only_group_name.data();
+        review->loaded = true;
+        review->loaded_preview = true;
+        review->loaded_releases = true;
+        const auto append_edition = [&](const Release_ptr& release) {
+            review->releases.append_single(release);
+            review->search_order_master.append_single(false);
+        };
+        for (const auto& master : fallback_artist->master_releases) {
+            p_abort.check();
+            discogger_search::collect_review_only_editions(provenance, master, append_edition);
+        }
         std::pair<size_t, size_t> fallback_res_cap(0, 0);
         std::pair<size_t, size_t> fallback_done_cap(0, 0);
         bool fallback_ready = true;
@@ -980,31 +1004,13 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
                 fallback_outcome.record_failure();
             p_abort.check();
             fallback_ready = false;
-        } catch (const http_exception&) {
+        } catch (const http_exception& ex) {
             fallback_outcome.record_failure();
+            staged_limit.http_status = ex.get_status();
             p_abort.check();
             fallback_ready = false;
         }
         if (fallback_ready) {
-            discogger_search::review_only_identity_filter provenance;
-            for (const auto& master : fake_artist->master_releases) {
-                if (!master) continue;
-                provenance.remember_original(true, master->id.c_str());
-                if (master->main_release)
-                    provenance.remember_original(false, master->main_release->id.c_str());
-                for (const auto& child : master->sub_releases)
-                    if (child) provenance.remember_original(false, child->id.c_str());
-            }
-            for (const auto& release : fake_artist->releases)
-                if (release) provenance.remember_original(false, release->id.c_str());
-
-            // Synthetic review-only group prevents fallback payload from
-            // merging into an original exact artist of the same Discogs ID.
-            Artist_ptr review = std::make_shared<Artist>("0");
-            review->name = discogger_search::review_only_group_name.data();
-            review->loaded = true;
-            review->loaded_preview = true;
-            review->loaded_releases = true;
             const auto collect = [&](const pfc::array_t<Artist_ptr>& rows) {
                 for (const auto& source : rows) {
                     if (!source) continue;
@@ -1025,15 +1031,18 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
             collect(fallback_exact);
             collect(fallback_other);
             if (review->master_releases.get_count() || review->releases.get_count()) {
-                staged_matches.other.append_single(review);
                 va_res_cap.first += fallback_res_cap.first;
                 va_res_cap.second += fallback_res_cap.second;
                 va_done_cap.first += fallback_done_cap.first;
                 va_done_cap.second += fallback_done_cap.second;
             }
         } else {
-            p_status.set_item("Optional Discogs preview unavailable; preserving original results.");
+            p_status.set_item("Optional Discogs preview unavailable; preserving discovered editions and original results.");
         }
+        // Completed search-page editions do not depend on optional artist
+        // profile enrichment. An aborted search still publishes nothing.
+        if (review->master_releases.get_count() || review->releases.get_count())
+            staged_matches.other.append_single(review);
     }
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
     discogger_live_search_qa::worker_phase.store(6);
@@ -1080,6 +1089,7 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
         throw foo_discogs_exception(
             "Optional Discogs discovery failed without complete candidates; retry.");
     p_abort.check();
+    staged_limit.discovery_failed = fallback_outcome.failed;
     staged_matches.publish(exact_matches, other_matches);
     if (limit_out) *limit_out = staged_limit;
 
