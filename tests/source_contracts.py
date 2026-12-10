@@ -4915,3 +4915,21 @@ assert 'run_metadata_preset_qa();' in r73_qa
 assert 'entry.formatting_script->run_hook(location, &local, &hook, output, nullptr);' in r73_qa
 assert 'DISCOGGER_NATIVE_REVIEW_II_METADATA_PRESETS=PASS' in r73_qa
 print("PASS: built-in metadata preset semantics and original native formatter regressions.")
+
+# R74: preserve existing final cancellation contract AND classified optional
+# failure. HTTP exceptions derive from foo_discogs_exception; catch order
+# must not erase the status before the native completion message.
+r74_commit = advanced.split("if (fallback_outcome.requires_error(completed_candidates))", 1)[1]
+assert r74_commit.index("staged_limit.discovery_failed = fallback_outcome.failed;") < r74_commit.index(
+    "p_abort.check();\n    staged_matches.publish(")
+assert "throw http_exception(ex.get_status()," in r70_preview
+r74_profile = r70_preview.split("const auto load_required_artist_profile", 1)[1].split(
+    "for (MasterRelease_ptr mr", 1)[0]
+assert r74_profile.index("catch (const exception_aborted&)") < r74_profile.index(
+    "catch (const http_exception& ex)") < r74_profile.index("catch (const foo_discogs_exception&)")
+assert "discogger_net::discogs_search_http_error_message(ex.get_status())" in r74_profile
+r74_optional_enrichment = r72_optional.split("bool fallback_ready = true;", 1)[1].split("if (fallback_ready)", 1)[0]
+assert r74_optional_enrichment.index("catch (const exception_aborted&)") < r74_optional_enrichment.index(
+    "catch (const http_exception& ex)") < r74_optional_enrichment.index("catch (const foo_discogs_exception&)")
+assert "staged_limit.http_status = ex.get_status();" in r74_optional_enrichment
+print("PASS: optional HTTP classification precedes base exception; final cancellation remains adjacent to publication.")

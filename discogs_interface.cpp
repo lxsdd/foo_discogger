@@ -341,7 +341,9 @@ void DiscogsInterface::process_amt_parsed_fake_artist(Artist_ptr fakeArtist, par
             throw;
         } catch (const http_exception& ex) {
             p_abort.check();
-            throw foo_discogs_exception(
+            // Retain the numeric status for optional discovery containment,
+            // but never forward raw provider text or signed request details.
+            throw http_exception(ex.get_status(),
                 discogger_net::discogs_search_http_error_message(ex.get_status()));
         } catch (const foo_discogs_exception&) {
             p_abort.check();
@@ -1000,13 +1002,14 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
                 fallback_res_cap, fallback_done_cap, preview_budget, p_status, p_abort);
         } catch (const exception_aborted&) {
             throw;
-        } catch (const foo_discogs_exception&) {
-                fallback_outcome.record_failure();
-            p_abort.check();
-            fallback_ready = false;
         } catch (const http_exception& ex) {
+            // HTTP errors derive from foo_discogs_exception: classify first.
             fallback_outcome.record_failure();
             staged_limit.http_status = ex.get_status();
+            p_abort.check();
+            fallback_ready = false;
+        } catch (const foo_discogs_exception&) {
+            fallback_outcome.record_failure();
             p_abort.check();
             fallback_ready = false;
         }
@@ -1088,8 +1091,9 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
     if (fallback_outcome.requires_error(completed_candidates))
         throw foo_discogs_exception(
             "Optional Discogs discovery failed without complete candidates; retry.");
-    p_abort.check();
     staged_limit.discovery_failed = fallback_outcome.failed;
+    // Keep cancellation adjacent to the single publication boundary.
+    p_abort.check();
     staged_matches.publish(exact_matches, other_matches);
     if (limit_out) *limit_out = staged_limit;
 
