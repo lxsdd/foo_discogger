@@ -1692,6 +1692,82 @@ std::string review_position(size_t disc, size_t track, const ReleaseTrack_ptr& i
         result += " [position " + review_display_text(item->discogs_track_number.c_str()) + "]";
     return result;
 }
+
+const char* review_single_value(const file_info_impl& info, const char* name) {
+    return info.meta_get_count_by_name(name) == 1 ? info.meta_get(name, 0) : nullptr;
+}
+std::string review_local_value(const file_info_impl& info, const char* name) {
+    if (info.meta_get_count_by_name(name) > 1) return "(multiple values)";
+    return review_display_text(review_single_value(info, name));
+}
+bool review_exact_text(const char* local, const char* remote) {
+    if (!local || !remote) return false;
+    const auto left = discogger_search::ascii_lower(discogger_search::trim_copy(local));
+    return !left.empty() && left == discogger_search::ascii_lower(discogger_search::trim_copy(remote));
+}
+const char* review_explicit_artist(bool loaded, const ReleaseTrack_ptr& item) {
+    // Matcher's explicit-credit boundary; never present inherited album
+    // credits, combined tracks, aliases or joined credits as track evidence.
+    if (!loaded || !item->has_explicit_track_artists || item->artists.get_count() != 1 ||
+        item->hidden_tracks.get_count()) return nullptr;
+    const auto& credit = item->artists[0];
+    if (!credit || credit->anv.c_str()[0] || credit->join.c_str()[0] ||
+        discogger_search::canonical_release_id(credit->id.c_str()).empty()) return nullptr;
+    const auto raw = discogger_search::ascii_lower(discogger_search::trim_copy(credit->name.c_str()));
+    if (raw.empty() || raw == "various" || raw == "unknown artist" || raw == "no artist") return nullptr;
+    return credit->name.c_str();
+}
+struct review_observation {
+    int length = 0, difference = 0;
+    bool duration_known = false, near_duration = false;
+    bool title_known = false, exact_title = false, version_conflict = false;
+    bool position_known = false, position = false;
+    const char* explicit_artist = nullptr;
+    bool artist_agrees = false, artist_known = false;
+};
+review_observation observe_review_track(const file_info_impl& info, int seconds,
+    bool loaded, const ReleaseDisc_ptr& cd, const ReleaseTrack_ptr& item, size_t absolute) {
+    review_observation out;
+    if (!item->try_duration_seconds(out.length)) out.length = 0;
+    const int length = out.length;
+    out.duration_known = seconds > 0 && length > 0 &&
+        discogger_matching::duration_difference(seconds, length, out.difference);
+    out.near_duration = discogger_matching::track_duration_admissible(seconds, length);
+    const char* title = review_single_value(info, "TITLE");
+    out.title_known = title && !discogger_search::trim_copy(title).empty() &&
+        !discogger_search::trim_copy(item->title.c_str()).empty();
+    out.exact_title = out.title_known && review_exact_text(title, item->title.c_str());
+    out.version_conflict = out.title_known &&
+        discogger_search::explicit_track_version_conflict(title, item->title.c_str());
+    const char* track_value = review_single_value(info, "TRACKNUMBER");
+    const char* disc_value = review_single_value(info, "DISCNUMBER");
+    int track_number = 0, disc_number = 0;
+    // Show position agreement, not uniqueness or validity of edition totals.
+    out.position_known = absolute != 0 &&
+        discogger_number_matching::parse_number(track_value, track_number) &&
+        (info.meta_get_count_by_name("DISCNUMBER") == 0 ||
+            discogger_number_matching::parse_number(disc_value, disc_number));
+    if (out.position_known)
+        out.position = discogger_number_matching::matches_position(disc_number, track_number,
+            cd->disc_number, item->track_number, item->disc_track_number, absolute);
+    out.explicit_artist = review_explicit_artist(loaded, item);
+    const char* artist = review_single_value(info, "ARTIST");
+    out.artist_known = artist && !discogger_search::trim_copy(artist).empty() && out.explicit_artist;
+    out.artist_agrees = out.artist_known && review_exact_text(artist, out.explicit_artist);
+    return out;
+}
+std::string review_observation_text(const review_observation& e) {
+    std::string text = !e.title_known ? "title not compared" :
+        e.exact_title ? "exact title" : "no exact title agreement";
+    if (e.version_conflict) text += "; mix conflict";
+    if (e.position_known) text += e.position ? "; position agrees" : "; position differs";
+    else text += "; position not compared";
+    if (e.duration_known) text += "; duration difference " + std::to_string(e.difference) + " s";
+    else text += "; duration unknown";
+    if (e.artist_known) text += e.artist_agrees ? "; raw explicit artist agrees" : "; raw explicit artist differs";
+    else text += "; explicit artist not compared";
+    return text;
+}
 }
 
 pfc::string8 TagWriter::describe_match_review(size_t file_index, int disc, int track) const {
@@ -1703,13 +1779,15 @@ pfc::string8 TagWriter::describe_match_review(size_t file_index, int disc, int t
         !valid_enabled_track_mapping(release, pair, m_finfo_manager->items.get_count()) ||
         !m_finfo_manager->items[file_index])
         return "The displayed pair is no longer available. Review the current track lists.";
-    const auto& target = release->discs[disc]->tracks[track];
+    const auto& target_disc = release->discs[disc];
+    const auto& target = target_disc->tracks[track];
     std::string text = "Last automatic match basis for this pair: ";
     text += discogger_match_policy::basis_label(review_basis_for_pair(file_index, disc, track));
     text += "\r\nHistorical evidence, not a new verification or write approval.\r\n\r\n";
     text += "Current Discogs release: " + review_display_text(release->id.c_str()) +
         "\r\n" + review_position(disc, track, target) + "\r\nDiscogs title: " +
-        review_display_text(target->title.c_str());
+        review_display_text(target->title.c_str()) +
+        "\r\nExplicit track artist: " + review_display_text(review_explicit_artist(release->loaded, target));
     int target_seconds = 0;
     if (!target->try_duration_seconds(target_seconds)) target_seconds = 0;
     text += "\r\nDiscogs duration: " + review_duration(target_seconds);
@@ -1718,60 +1796,88 @@ pfc::string8 TagWriter::describe_match_review(size_t file_index, int disc, int t
         text += "\r\nCurrent local metadata unavailable. No alternatives evaluated.";
         return text.c_str();
     }
-    const char* title = info.meta_get_count_by_name("TITLE") == 1 ? info.meta_get("TITLE", 0) : nullptr;
     int seconds = 0;
     if (!discogger_matching::rounded_duration(info.get_length(), seconds)) seconds = 0;
-    text += "\r\nLocal title: " + review_display_text(title) +
-        "\r\nLocal duration: " + review_duration(seconds);
-    if (title && discogger_search::explicit_track_version_conflict(title, target->title.c_str()))
-        text += "\r\nExplicit mix/version conflict in current titles.";
-    text += "\r\n\r\nOther duration-near tracks (within 5 seconds; not ranked or approved):";
-    if (!seconds) {
-        text += "\r\nUnavailable: local duration unknown.";
-        return text.c_str();
-    }
+    text += "\r\nLocal title: " + review_local_value(info, "TITLE") +
+        "\r\nLocal artist: " + review_local_value(info, "ARTIST") +
+        "\r\nLocal disc / track: " + review_local_value(info, "DISCNUMBER") + " / " +
+        review_local_value(info, "TRACKNUMBER") +
+        "\r\nLocal duration: " + review_duration(seconds) +
+        "\r\nLocal release ID: " + review_local_value(info, "DISCOGS_RELEASE_ID");
+    const char* local_id = review_single_value(info, "DISCOGS_RELEASE_ID");
+    const auto local_key = local_id ? discogger_search::canonical_release_id(local_id) : std::string{};
+    const auto remote_key = discogger_search::canonical_release_id(release->id.c_str());
+    if (!local_key.empty() && !remote_key.empty())
+        text += local_key == remote_key ? " (same ID; edition not verified)" : " (different release ID; review edition)";
+    else text += " (not compared)";
     // Explicit, bounded review only; never fetch or rescore during owner-data paint.
     // Avoid partially reported alternatives for oversized or incomplete track lists.
-    size_t total = 0;
-    if (release->discs.get_count() > discogger_matching::joint_assignment_limit) {
-        text += "\r\nNot scanned: release exceeds 256 track review limit.";
+    size_t total = 0, target_ordinal = 0;
+    bool complete = release->discs.get_count() <= discogger_matching::joint_assignment_limit;
+    bool oversized = !complete;
+    if (complete) {
+        for (size_t d = 0; d < release->discs.get_count(); ++d) {
+            const auto& cd = release->discs[d];
+            if (!cd) { complete = false; break; }
+            if (cd->tracks.get_count() > discogger_matching::joint_assignment_limit - total) {
+                complete = false; oversized = true; break;
+            }
+            if (d == static_cast<size_t>(disc)) target_ordinal = total + static_cast<size_t>(track) + 1;
+            total += cd->tracks.get_count();
+            for (const auto& candidate : cd->tracks) {
+                if (!candidate) { complete = false; break; }
+            }
+            if (!complete) break;
+        }
+    }
+    const auto observed = observe_review_track(info, seconds, release->loaded,
+        target_disc, target, complete ? target_ordinal : 0);
+    text += "\r\nCurrent comparison: " + review_observation_text(observed);
+    text += "\r\n\r\nOther tracks for manual comparison (not ranked or approved):";
+    if (!complete) {
+        text += oversized ? "\r\nNot scanned: release exceeds 256 track review limit." :
+            "\r\nUnavailable: incomplete track list.";
         return text.c_str();
     }
-    for (const auto& cd : release->discs) {
-        if (!cd) {
-            text += "\r\nUnavailable: incomplete track list.";
-            return text.c_str();
-        }
-        if (cd->tracks.get_count() > discogger_matching::joint_assignment_limit - total) {
-            text += "\r\nNot scanned: release exceeds 256 track review limit.";
-            return text.c_str();
-        }
-        total += cd->tracks.get_count();
-        for (const auto& candidate : cd->tracks) if (!candidate) {
-            text += "\r\nUnavailable: incomplete track list.";
-            return text.c_str();
-        }
-    }
-    size_t count = 0;
+    using discogger_match_policy::review_group;
+    // Keep at most four display rows per group while counting every observed
+    // candidate. Show stronger comparison clues before duration-only rows,
+    // preserving release order within each group. No matching decision uses this.
+    std::vector<std::string> groups[4];
+    size_t count = 0, absolute = 0;
     for (size_t d = 0; d < release->discs.get_count(); ++d) {
         const auto& cd = release->discs[d];
         for (size_t t = 0; t < cd->tracks.get_count(); ++t) {
+            ++absolute;
             if (d == static_cast<size_t>(disc) && t == static_cast<size_t>(track)) continue;
             const auto& candidate = cd->tracks[t];
-            int length = 0;
-            if (!candidate->try_duration_seconds(length) ||
-                !discogger_matching::track_duration_admissible(seconds, length)) continue;
+            const auto evidence = observe_review_track(info, seconds, release->loaded, cd, candidate, absolute);
+            const auto group = discogger_match_policy::alternative_group(evidence.exact_title,
+                evidence.position, evidence.near_duration, evidence.version_conflict);
+            if (group == review_group::none) continue;
             ++count;
-            if (count > 4) continue;
-            text += "\r\n" + review_position(d, t, candidate) + ": " +
-                review_display_text(candidate->title.c_str()) + " (" + review_duration(length) + ")";
-            if (title && discogger_search::explicit_track_version_conflict(title, candidate->title.c_str()))
-                text += " - mix conflict";
+            auto& rows = groups[static_cast<size_t>(group)];
+            if (rows.size() >= 4) continue;
+            std::string row = review_position(d, t, candidate) + ": " +
+                review_display_text(candidate->title.c_str()) + " (" +
+                (evidence.length > 0 ? review_duration(evidence.length) : "duration unknown") + ")";
+            if (evidence.explicit_artist) row += "; artist: " + review_display_text(evidence.explicit_artist);
+            rows.push_back(row + "\r\n  " + review_observation_text(evidence));
         }
     }
-    if (!count) text += "\r\nNone with known compatible duration.";
-    if (count > 4) text += "\r\n+" + std::to_string(count - 4) + " more";
-    text += "\r\nDuration alone cannot establish identity. Check numbers, titles, artists, mix and edition before changing the pairing.";
+    size_t shown = 0;
+    for (const auto group : {review_group::identity, review_group::version, review_group::duration}) {
+        for (const auto& row : groups[static_cast<size_t>(group)]) {
+            if (shown >= 4) break;
+            text += "\r\n" + row;
+            ++shown;
+        }
+        if (shown >= 4) break;
+    }
+    if (!count) text += "\r\nNone with an observed exact title, matching position, explicit mix conflict or known duration within 5 seconds.";
+    if (count > shown) text += "\r\n+" + std::to_string(count - shown) + " more";
+    text += "\r\nDisplay order: title/position, explicit mix conflict, then duration; release order within each group.";
+    text += "\r\nRaw comparisons do not verify unique identity, totals, artist aliases or edition. Review before changing the pairing.";
     return text.c_str();
 }
 

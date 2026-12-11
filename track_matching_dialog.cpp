@@ -1026,6 +1026,35 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
               "Sunrise", "Sunrise", nullptr, nullptr, nullptr, nullptr, false,
               review_reason::none, "Sunset", "Sunset");
+        // R85: a late same-title alternative with unknown duration must
+        // precede unrelated equal-length rows; cap output and count omissions.
+        {
+            const auto other = disc->tracks[1];
+            const int saved_duration = other->discogs_duration_seconds;
+            const auto before = writer.m_track_mappings[0];
+            const auto previous_status = writer.m_match_status;
+            other->discogs_duration_seconds = 120;
+            for (size_t n = 0; n < 5; ++n) {
+                auto candidate = std::make_shared<ReleaseTrack>();
+                candidate->title = "Duration-only candidate";
+                candidate->discogs_duration_seconds = 120;
+                disc->tracks.append_single(candidate);
+            }
+            auto exact = std::make_shared<ReleaseTrack>();
+            exact->title = "Sunrise";
+            disc->tracks.append_single(exact);
+            const std::string review(writer.describe_match_review(0, 0, 0).c_str());
+            disc->tracks.set_size(2);
+            other->discogs_duration_seconds = saved_duration;
+            const auto identity_row = review.find("Disc 1, row 8: Sunrise (duration unknown)");
+            const auto duration_row = review.find("Disc 1, row 2");
+            if (identity_row == std::string::npos || duration_row == std::string::npos ||
+                identity_row >= duration_row || review.find("Disc 1, row 5") != std::string::npos ||
+                review.find("+3 more") == std::string::npos ||
+                writer.m_track_mappings[0] != before || writer.m_match_status != previous_status)
+                throw std::runtime_error("Native title-only alternative lost or review modified mapping");
+        }
+
         check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
               "Unrelated", "Sunrise", nullptr, nullptr, nullptr, nullptr, false,
               review_reason::none, nullptr, "Sunset");

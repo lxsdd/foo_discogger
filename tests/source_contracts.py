@@ -4976,10 +4976,24 @@ assert "record.file != m_finfo_manager->items[file_index]" in r81_writer
 assert "record.target != release->discs[disc]->tracks[track]" in r81_writer
 assert "m_match_review_release_id != release->id.c_str()" in r81_writer
 assert "track_duration_admissible(seconds, length)" in r81_writer
-assert "if (count > 4) continue;" in r81_writer
+assert "if (rows.size() >= 4) continue;" in r81_writer
+assert "if (shown >= 4) break;" in r81_writer
 assert "not ranked or approved" in r81_writer
 r81_ui = (root / "track_matching_dialog.cpp").read_text(encoding="utf-8-sig")
 assert "describe_match_review(file_index, remote->second.disc, remote->second.track)" in r81_ui
 assert "Native per-track automatic evidence lost or attached to wrong pair" in r81_ui
 assert "Native visible match review lost manual or unavailable pair identity" in r81_ui
 print("PASS: native matching review is observational, identity-bound and bounded.")
+
+# R85: comparisons remain separate from admission; show identity clues even
+# with unknown duration, preserve explicit-credit boundary and bounded rows.
+r85_review = r81_writer.split("struct review_observation", 1)[1]
+assert "discogger_number_matching::matches_position(disc_number, track_number," in r85_review
+assert "explicit_track_version_conflict(title, item->title.c_str())" in r85_review
+assert "track_duration_admissible(seconds, length)" in r85_review
+assert "alternative_group(evidence.exact_title," in r85_review
+assert "review_group::identity, review_group::version, review_group::duration" in r85_review
+assert "review_local_value(info, \"DISCOGS_RELEASE_ID\")" in r85_review
+assert "different release ID; review edition" in r85_review
+assert "Native title-only alternative lost or review modified mapping" in r81_ui
+print("PASS: expanded read-only matching comparison uses explicit cues and bounded display.")
