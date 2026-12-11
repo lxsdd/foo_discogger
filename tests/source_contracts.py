@@ -1231,7 +1231,9 @@ assert [(name, val) for name, val in assigned_ids if val in (2531, 2532)] == [
 ]
 assert [(name, val) for name, val in assigned_ids if val == 2533] == [("IDC_PREVIEW_LEADING_TAG_RULE", 2533)]
 assert "IDC_PREVIEW_LEADING_TAG_RULE" in resource_file
-assert re.search(r"^\s*#define\s+_APS_NEXT_CONTROL_VALUE\s+2534\s*$", resource_header, re.M)
+assert [(name, val) for name, val in assigned_ids if val == 2534] == [("IDC_BTN_MATCH_REVIEW", 2534)]
+assert "IDC_BTN_MATCH_REVIEW" in resource_file
+assert re.search(r"^\s*#define\s+_APS_NEXT_CONTROL_VALUE\s+2535\s*$", resource_header, re.M)
 print("PASS: all named native RC control IDs resolve; new history label ID is collision-free.")
 
 # RC resources: real PNG signatures may be stored in historical .bmp paths.
@@ -4342,14 +4344,14 @@ assert 'tm.discogs_disc = static_cast<int>(d);' in matching
 assert 'tm.discogs_track = static_cast<int>(t);' in matching
 
 # The current matching attempt owns read-only cached metadata, not disk-write receipts.
-matching_capture = matching.split('matching_file_snapshot TagWriter::capture_matching_files()', 1)[1].split('void TagWriter::match_tracks()', 1)[0]
+matching_capture = matching.split('matching_file_snapshot TagWriter::capture_matching_files(', 1)[1].split('void TagWriter::match_tracks()', 1)[0]
 assert 'item->get_info(*info)' in matching_capture
 assert 'if (!item || !item->get_info(*info)) info.reset();' in matching_capture
 assert 'snapshot.emplace_back(std::move(info));' in matching_capture
 matching_pipeline = matching.split('void TagWriter::match_tracks()', 1)[1].split('bool check_multiple_results(', 1)[0]
 assert '->get_info(' not in matching_pipeline
 assert 'item->get_length()' not in matching_pipeline
-assert 'const auto snapshot = capture_matching_files();' in match_entry
+assert 'const auto snapshot = capture_matching_files(matching_items);' in match_entry
 assert 'std::vector<std::unique_ptr<const file_info_impl>>' in (root / 'tag_writer.h').read_text(encoding='utf-8-sig')
 print('PASS: all automatic matching phases share one per-attempt local metadata snapshot; physical write guards remain independent.')
 
@@ -4390,12 +4392,12 @@ assert 'm_vec_ptr->clear(); m_cache_ptr->cache.clear();' in tree_header
 print('PASS: original cache lifetime regression runs with checked GCC and native MSVC iterators.')
 
 # Reject invalid topology and clear prior approval before evidence capture/routes.
-topology = matching.split('bool TagWriter::matching_release_tree_ready() const', 1)[1].split('matching_file_snapshot TagWriter::capture_matching_files()', 1)[0]
+topology = matching.split('bool TagWriter::matching_release_tree_ready() const', 1)[1].split('matching_file_snapshot TagWriter::capture_matching_files(', 1)[0]
 for required in ('if (!disc) return false;', 'if (!disc->tracks[t]) return false;',
                  'representable_track_coordinate(discs - 1)', 'representable_track_coordinate(tracks - 1)',
                  'std::numeric_limits<size_t>::max', '!m_finfo_manager->items.get_count()'):
     assert required in topology
-assert match_entry.index('m_track_mappings.force_reset();') < match_entry.index('if (!matching_release_tree_ready()) return;') < match_entry.index('const auto snapshot = capture_matching_files();') < match_entry.index('route_discogs_track_order(candidate, reason, snapshot)')
+assert match_entry.index('m_track_mappings.force_reset();') < match_entry.index('if (!matching_release_tree_ready()) return;') < match_entry.index('const auto snapshot = capture_matching_files(matching_items);') < match_entry.index('route_discogs_track_order(candidate, reason, snapshot)')
 assert 'Native matching retained invalid topology approval' in number_qa_source
 assert 'MATCHING_TOPOLOGY=PASS cases=4' in (root / 'tests/native-media-writer-qa.inc').read_text()
 assert "$evidence.Contains('MATCHING_TOPOLOGY=PASS cases=4')" in (root / 'scripts/host-discogger-gui.ps1').read_text()
@@ -4952,3 +4954,24 @@ assert "normal_tag_row_plan(*committed, item, visible_tracks, CONF.awt_get_alt_m
 assert "DISCOGGER_NATIVE_REVIEW_II_F011_COLUMNS=PASS" in r75_ilo
 assert "ILOD_preview_leading::runner_qa_review_columns();" in (root / "tests/native-media-writer-qa.inc").read_text(encoding="utf-8-sig")
 print("PASS: per-track native detail columns use shared unmasked decision; draft isolation and stale-binding checks wired.")
+
+# R81: provenance is recorded only after the actual matcher vetoes, and
+# compared with the current exact file/track pair, not a list ordinal.
+r81_writer = (root / "tag_writer.cpp").read_text(encoding="utf-8-sig")
+r81_attempt = r81_writer.split("void TagWriter::match_tracks()", 1)[1].split("bool TagWriter::numbered_release_hints_match(", 1)[0]
+assert r81_attempt.index("m_match_review.clear();") < r81_attempt.index("capture_matching_files(matching_items)")
+assert "const metadb_handle_list matching_items = m_finfo_manager->items;" in r81_attempt
+assert "record.file = matching_items[mapping.file_index];" in r81_attempt
+assert r81_attempt.index("conflicting_track_title_hints(candidate, snapshot)") < r81_attempt.index("m_match_review.swap(records);")
+assert "candidate[i].basis = discogger_match_policy::match_basis::none;" in r81_attempt
+assert "record.file != m_finfo_manager->items[file_index]" in r81_writer
+assert "record.target != release->discs[disc]->tracks[track]" in r81_writer
+assert "m_match_review_release_id != release->id.c_str()" in r81_writer
+assert "track_duration_admissible(seconds, length)" in r81_writer
+assert "if (count > 4) continue;" in r81_writer
+assert "not ranked or approved" in r81_writer
+r81_ui = (root / "track_matching_dialog.cpp").read_text(encoding="utf-8-sig")
+assert "describe_match_review(file_index, remote->second.disc, remote->second.track)" in r81_ui
+assert "Native per-track automatic evidence lost or attached to wrong pair" in r81_ui
+assert "Native visible match review lost manual or unavailable pair identity" in r81_ui
+print("PASS: native matching review is observational, identity-bound and bounded.")

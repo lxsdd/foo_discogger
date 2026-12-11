@@ -13,6 +13,8 @@
 #include "discogger_release_id.h"
 #include <set>
 #include <limits>
+#include <new>
+#include <cstring>
 
 
 namespace {
@@ -109,10 +111,8 @@ bool TagWriter::matching_release_tree_ready() const {
     return total != 0;
 }
 
-matching_file_snapshot TagWriter::capture_matching_files() const {
+matching_file_snapshot TagWriter::capture_matching_files(const metadb_handle_list& items) const {
     matching_file_snapshot snapshot;
-    if (!m_finfo_manager) return snapshot;
-    const auto& items = m_finfo_manager->items;
     const size_t count = items.get_count();
     snapshot.reserve(count);
     for (size_t i = 0; i < count; ++i) {
@@ -131,11 +131,15 @@ void TagWriter::match_tracks() {
     // Invalidate prior approvals even if capture/allocation/routing throws.
     m_match_status = MATCH_FAIL;
     m_match_review_reason = review_reason::insufficient;
+    m_match_review.clear();
+    m_match_review_release_id.clear();
     m_track_mappings.force_reset();
     if (!matching_release_tree_ready()) return;
     track_mappings_list_type candidate;
     auto reason = review_reason::none;
-    const auto snapshot = capture_matching_files();
+    // Keep the exact handles used by the same metadata snapshot for review.
+    const metadb_handle_list matching_items = m_finfo_manager->items;
+    const auto snapshot = capture_matching_files(matching_items);
     int status = route_discogs_track_order(candidate, reason, snapshot);
     const auto action = discogger_match_policy::for_status(status, MATCH_SUCCESS, MATCH_ASSUME);
     if (action == discogger_match_policy::action::assume) {
@@ -153,6 +157,7 @@ void TagWriter::match_tracks() {
                     }
                     auto& tm = candidate[ordinal++];
                     tm.enabled = true;
+                    tm.basis = discogger_match_policy::match_basis::assumed_order;
                     tm.discogs_disc = static_cast<int>(d);
                     tm.discogs_track = static_cast<int>(t);
                 }
@@ -186,7 +191,30 @@ void TagWriter::match_tracks() {
     }
     if (discogger_match_policy::for_status(status, MATCH_SUCCESS, MATCH_ASSUME) ==
         discogger_match_policy::action::disable) {
-        for (size_t i = 0; i < candidate.get_count(); ++i) candidate[i].enabled = false;
+        for (size_t i = 0; i < candidate.get_count(); ++i) {
+            candidate[i].enabled = false;
+            candidate[i].basis = discogger_match_policy::match_basis::none;
+        }
+    } else if (status == MATCH_SUCCESS || status == MATCH_ASSUME) {
+        // Record only the finally admitted pairing, after every veto.
+        // Lack of optional review storage must not grant or revoke matching.
+        try {
+            std::vector<match_review_record> records(snapshot.size());
+            for (const auto& mapping : candidate) {
+                if (!mapping.enabled || !valid_enabled_track_mapping(release, mapping, records.size())) continue;
+                auto& record = records[mapping.file_index];
+                record.file = matching_items[mapping.file_index];
+                record.target = release->discs[mapping.discogs_disc]->tracks[mapping.discogs_track];
+                record.disc = mapping.discogs_disc;
+                record.track = mapping.discogs_track;
+                record.basis = mapping.basis;
+            }
+            m_match_review_release_id = release->id.c_str();
+            m_match_review.swap(records);
+        } catch (const std::bad_alloc&) {
+            m_match_review.clear();
+            m_match_review_release_id.clear();
+        }
     }
     m_track_mappings = std::move(candidate);
     m_match_status = status;
@@ -553,6 +581,7 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
             credits[j] = {std::move(raw), normalized(credit->get_name().get_cvalue().c_str()), std::move(id)};
         }
         std::vector<std::vector<size_t>> edges(citems);
+        std::vector<discogger_match_policy::match_basis> joint_bases(citems);
         bool independent_evidence = numbered;
         track_mappings_list_type single;
         single.set_size(1);
@@ -605,6 +634,9 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
                 if (!agrees || !differs) return joint_assignment_result::unavailable;
                 independent_evidence = true;
             }
+            joint_bases[i] = duplicate_credit ?
+                discogger_match_policy::match_basis::joint_title_artist :
+                discogger_match_policy::match_basis::joint_title_duration;
             for (size_t j = 0; j < citems; ++j) {
                 if (duplicate_credit) {
                     if (exact_titles[j] != title ||
@@ -629,6 +661,7 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
                 mappings[i].enabled = true;
                 mappings[i].discogs_disc = static_cast<int>(positions[assignment[i]].first);
                 mappings[i].discogs_track = static_cast<int>(positions[assignment[i]].second);
+                mappings[i].basis = joint_bases[i];
             }
         }
         return result;
@@ -651,7 +684,9 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
             deltas.push_back(difference);
         }
         size_t selected = static_cast<size_t>(-1);
+        auto basis = discogger_match_policy::match_basis::duration;
         if (numbered && mappings[i].enabled) {
+            basis = discogger_match_policy::match_basis::number_duration;
             const auto& mapping = mappings[i];
             if (mapping.file_index != i ||
                 !valid_enabled_track_mapping(release, mapping, citems)) return MATCH_FAIL;
@@ -674,6 +709,8 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
                     if (title) {
                         const size_t exact = title_identity.unique_exact(title);
                         selected = discogger_matching::numbered_nearest(deltas, claimed, exact);
+                        if (selected != static_cast<size_t>(-1))
+                            basis = discogger_match_policy::match_basis::duration_title;
                     }
                 }
             }
@@ -689,6 +726,7 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
         mappings[i].enabled = true;
         mappings[i].discogs_disc = positions[selected].first;
         mappings[i].discogs_track = positions[selected].second;
+        mappings[i].basis = basis;
     }
     return MATCH_SUCCESS;
 }
@@ -756,6 +794,7 @@ int TagWriter::order_tracks_by_number(track_mappings_list_type &mappings, const 
         mappings[i].enabled = true;
         mappings[i].discogs_disc = disc_index;
         mappings[i].discogs_track = track_index;
+        mappings[i].basis = discogger_match_policy::match_basis::number;
         used.append_single(std::pair<size_t, size_t>(disc_index, track_index));
     }
     if (missing == citems) return MATCH_NA;
@@ -1616,3 +1655,123 @@ void TagWriter::write_tag(metadb_handle_ptr item, file_info &info, const tag_map
 		info.meta_remove_field(entry.tag_name);
 	}
 }
+
+
+discogger_match_policy::match_basis TagWriter::review_basis_for_pair(size_t file_index, int disc, int track) const {
+    using discogger_match_policy::match_basis;
+    if ((m_match_status != MATCH_SUCCESS && m_match_status != MATCH_ASSUME) ||
+        !m_finfo_manager || file_index >= m_match_review.size() ||
+        !release || m_match_review_release_id != release->id.c_str()) return match_basis::none;
+    track_mapping pair;
+    pair.file_index = file_index;
+    pair.discogs_disc = disc;
+    pair.discogs_track = track;
+    if (!valid_enabled_track_mapping(release, pair, m_finfo_manager->items.get_count())) return match_basis::none;
+    const auto& record = m_match_review[file_index];
+    if (!record.file || record.file != m_finfo_manager->items[file_index] ||
+        record.disc != disc || record.track != track ||
+        record.target != release->discs[disc]->tracks[track]) return match_basis::none;
+    return record.basis;
+}
+
+namespace {
+std::string review_display_text(const char* value) {
+    if (!value || !*value) return "(not available)";
+    if (std::strlen(value) > 240) return "(long value omitted)";
+    std::string result(value);
+    for (char& c : result) if (static_cast<unsigned char>(c) < 32) c = ' ';
+    return result;
+}
+std::string review_duration(int seconds) {
+    return seconds > 0 ? std::to_string(seconds / 60) + ":" +
+        (seconds % 60 < 10 ? "0" : "") + std::to_string(seconds % 60) : "(unknown)";
+}
+std::string review_position(size_t disc, size_t track, const ReleaseTrack_ptr& item) {
+    std::string result = "Disc " + std::to_string(disc + 1) + ", row " + std::to_string(track + 1);
+    if (item->discogs_track_number.get_length())
+        result += " [position " + review_display_text(item->discogs_track_number.c_str()) + "]";
+    return result;
+}
+}
+
+pfc::string8 TagWriter::describe_match_review(size_t file_index, int disc, int track) const {
+    track_mapping pair;
+    pair.file_index = file_index;
+    pair.discogs_disc = disc;
+    pair.discogs_track = track;
+    if (!m_finfo_manager ||
+        !valid_enabled_track_mapping(release, pair, m_finfo_manager->items.get_count()) ||
+        !m_finfo_manager->items[file_index])
+        return "The displayed pair is no longer available. Review the current track lists.";
+    const auto& target = release->discs[disc]->tracks[track];
+    std::string text = "Last automatic match basis for this pair: ";
+    text += discogger_match_policy::basis_label(review_basis_for_pair(file_index, disc, track));
+    text += "\r\nHistorical evidence, not a new verification or write approval.\r\n\r\n";
+    text += "Current Discogs release: " + review_display_text(release->id.c_str()) +
+        "\r\n" + review_position(disc, track, target) + "\r\nDiscogs title: " +
+        review_display_text(target->title.c_str());
+    int target_seconds = 0;
+    if (!target->try_duration_seconds(target_seconds)) target_seconds = 0;
+    text += "\r\nDiscogs duration: " + review_duration(target_seconds);
+    file_info_impl info;
+    if (!m_finfo_manager->items[file_index]->get_info(info)) {
+        text += "\r\nCurrent local metadata unavailable. No alternatives evaluated.";
+        return text.c_str();
+    }
+    const char* title = info.meta_get_count_by_name("TITLE") == 1 ? info.meta_get("TITLE", 0) : nullptr;
+    int seconds = 0;
+    if (!discogger_matching::rounded_duration(info.get_length(), seconds)) seconds = 0;
+    text += "\r\nLocal title: " + review_display_text(title) +
+        "\r\nLocal duration: " + review_duration(seconds);
+    if (title && discogger_search::explicit_track_version_conflict(title, target->title.c_str()))
+        text += "\r\nExplicit mix/version conflict in current titles.";
+    text += "\r\n\r\nOther duration-near tracks (within 5 seconds; not ranked or approved):";
+    if (!seconds) {
+        text += "\r\nUnavailable: local duration unknown.";
+        return text.c_str();
+    }
+    // Explicit, bounded review only; never fetch or rescore during owner-data paint.
+    // Avoid partially reported alternatives for oversized or incomplete track lists.
+    size_t total = 0;
+    if (release->discs.get_count() > discogger_matching::joint_assignment_limit) {
+        text += "\r\nNot scanned: release exceeds 256 track review limit.";
+        return text.c_str();
+    }
+    for (const auto& cd : release->discs) {
+        if (!cd) {
+            text += "\r\nUnavailable: incomplete track list.";
+            return text.c_str();
+        }
+        if (cd->tracks.get_count() > discogger_matching::joint_assignment_limit - total) {
+            text += "\r\nNot scanned: release exceeds 256 track review limit.";
+            return text.c_str();
+        }
+        total += cd->tracks.get_count();
+        for (const auto& candidate : cd->tracks) if (!candidate) {
+            text += "\r\nUnavailable: incomplete track list.";
+            return text.c_str();
+        }
+    }
+    size_t count = 0;
+    for (size_t d = 0; d < release->discs.get_count(); ++d) {
+        const auto& cd = release->discs[d];
+        for (size_t t = 0; t < cd->tracks.get_count(); ++t) {
+            if (d == static_cast<size_t>(disc) && t == static_cast<size_t>(track)) continue;
+            const auto& candidate = cd->tracks[t];
+            int length = 0;
+            if (!candidate->try_duration_seconds(length) ||
+                !discogger_matching::track_duration_admissible(seconds, length)) continue;
+            ++count;
+            if (count > 4) continue;
+            text += "\r\n" + review_position(d, t, candidate) + ": " +
+                review_display_text(candidate->title.c_str()) + " (" + review_duration(length) + ")";
+            if (title && discogger_search::explicit_track_version_conflict(title, candidate->title.c_str()))
+                text += " - mix conflict";
+        }
+    }
+    if (!count) text += "\r\nNone with known compatible duration.";
+    if (count > 4) text += "\r\n+" + std::to_string(count - 4) + " more";
+    text += "\r\nDuration alone cannot establish identity. Check numbers, titles, artists, mix and edition before changing the pairing.";
+    return text.c_str();
+}
+
