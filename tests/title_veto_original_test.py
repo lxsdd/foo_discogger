@@ -301,7 +301,10 @@ int main(int argc,char** argv){
  {auto w=fixture();w.match_tracks();w.m_finfo_manager->items[0]->info.titles={"Sunset"};
   w.match_tracks();assert(w.m_match_status==MATCH_FAIL&&w.m_match_review.empty()&&w.m_match_review_release_id.empty());
   assert(w.review_basis_for_pair(0,0,0)==match_basis::none);
-  for(const auto& row:w.m_track_mappings)assert(!row.enabled&&row.basis==match_basis::none);++cases;}
+  for(const auto& row:w.m_track_mappings){
+   assert(!row.enabled&&row.basis==match_basis::none);
+  }
+  ++cases;}
  {auto w=fixture();w.match_tracks();w.release->discs[0].reset();w.match_tracks();
   assert(w.m_match_review.empty()&&w.m_match_review_release_id.empty());
   assert(w.review_basis_for_pair(0,0,0)==match_basis::none);++cases;}
