@@ -246,7 +246,7 @@ private:
 	void pushcfg();
 	void showtitle();
 
-	void generate_track_mappings(track_mappings_list_type& m_track_mappings);
+	bool generate_track_mappings(track_mappings_list_type& m_track_mappings);
     pfc::string8 review_pair_message(size_t row);
 	bool generate_artwork_guids(pfc::array_t<GUID>& my_album_art_ids, bool cfg_default);
 

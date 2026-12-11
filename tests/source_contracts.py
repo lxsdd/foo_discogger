@@ -5015,3 +5015,20 @@ assert "ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL | WS_TABSTOP" i
 assert "Native match review select-all command failed" in r81_ui
 assert "Native match review snapshot or read-only control mismatch" in r81_ui
 print("PASS: scrollable native match review owns read-only snapshot and real-control QA.")
+
+# R88/R89: no processing task from a failed visible-row mapping transaction.
+r88_builder = r81_ui.split("bool CTrackMatchingDialog::generate_track_mappings(", 1)[1].split("LRESULT CTrackMatchingDialog::OnButtonBack", 1)[0]
+assert r88_builder.index("valid_presenter_row(res)") < r88_builder.index("track_match->second")
+assert r88_builder.index("valid_presenter_row(orig_file_index)") < r88_builder.index("mapping_file_index(")
+assert "track_mappings.force_reset();" in r88_builder
+assert "planned.append_single(track);" in r88_builder
+assert "track_mappings = std::move(planned);" in r88_builder
+assert "track_mappings.append_single(" not in r88_builder
+assert r81_ui.count("generate_track_mappings(m_tag_writer->m_track_mappings)") == 3
+assert r81_ui.count("if (!generate_track_mappings(m_tag_writer->m_track_mappings))") == 2
+assert r81_ui.count("if (generate_track_mappings(m_tag_writer->m_track_mappings))") == 1
+assert "DISCOGGER_NATIVE_MAPPING_ROW_TRANSACTION_QA=PASS" in r81_ui
+assert "reject_variant(remote, local);" in r81_ui and "reject_variant(local, remote);" in r81_ui
+assert "const HWND select_all = view.GetDlgItem(IDC_BTN_REVIEW_SELECT_ALL);" in r81_ui
+assert "reinterpret_cast<LPARAM>(select_all)" in r81_ui
+print("PASS: mapping transaction refuses invalid presenter rows before task dispatch; native fixture uses an explicit HWND.")

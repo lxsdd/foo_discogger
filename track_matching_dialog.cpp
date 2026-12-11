@@ -2353,6 +2353,51 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 throw std::runtime_error("Second-disc fallback row lost resolved remix identity");
         };
         check(true);
+        // Exercise the real mapping builder against the real presenter rows.
+        // Temporarily substitute the opposite variant without changing row
+        // counts. Restore the exact variant before any further GUI operation.
+        {
+            track_mappings_list_type rebuilt;
+            const auto verify_complete = [&] {
+                if (!dialog.generate_track_mappings(rebuilt) || rebuilt.get_count() != 3 ||
+                    !rebuilt[0].enabled || rebuilt[0].file_index != 0 ||
+                    rebuilt[0].discogs_disc != 0 || rebuilt[0].discogs_track != 1 ||
+                    rebuilt[1].enabled || rebuilt[2].enabled ||
+                    rebuilt[1].file_index != pfc_infinite ||
+                    rebuilt[2].file_index != pfc_infinite)
+                    throw std::runtime_error("Native mapping rebuild lost manual or deliberately unmatched rows");
+            };
+            verify_complete();
+            const auto reject_variant = [&](var_it_t destination, var_it_t replacement) {
+                const V saved = *destination;
+                *destination = *replacement;
+                bool accepted = false;
+                try {
+                    accepted = dialog.generate_track_mappings(rebuilt);
+                } catch (...) {
+                    *destination = saved;
+                    throw;
+                }
+                *destination = saved;
+                if (accepted || rebuilt.get_count() != 0)
+                    throw std::runtime_error("Native mapping rebuild published stale or partial rows");
+                verify_complete();
+            };
+            var_it_t local;
+            if (rows.Get_V_LvRow(lsmode::tracks_ui, false, 0, local) == pfc_infinite)
+                throw std::runtime_error("Native mapping fixture lost its local row");
+            for (size_t row = 0; row < 3; ++row) {
+                var_it_t remote;
+                if (rows.Get_V_LvRow(lsmode::tracks_ui, true, row, remote) == pfc_infinite)
+                    throw std::runtime_error("Native mapping fixture lost a Discogs row");
+                reject_variant(remote, local);
+            }
+            var_it_t remote;
+            if (rows.Get_V_LvRow(lsmode::tracks_ui, true, 0, remote) == pfc_infinite)
+                throw std::runtime_error("Native mapping fixture lost its first Discogs row");
+            reject_variant(local, remote);
+            log_msg("DISCOGGER_NATIVE_MAPPING_ROW_TRANSACTION_QA=PASS");
+        }
         // Use the original visible row coordinates rather than the stored
         // ordinal; this fixture deliberately maps row zero to track two.
         {
@@ -2377,9 +2422,12 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                         (ES_READONLY | ES_MULTILINE | WS_VSCROLL | WS_TABSTOP) ||
                     !rendered.equals(snapshot.c_str()))
                     throw std::runtime_error("Native match review snapshot or read-only control mismatch");
+                const HWND select_all = view.GetDlgItem(IDC_BTN_REVIEW_SELECT_ALL);
+                if (!::IsWindow(select_all))
+                    throw std::runtime_error("Native match review select-all control missing");
                 ::SendMessageW(view.m_hWnd, WM_COMMAND,
                     MAKEWPARAM(IDC_BTN_REVIEW_SELECT_ALL, BN_CLICKED),
-                    reinterpret_cast<LPARAM>(view.GetDlgItem(IDC_BTN_REVIEW_SELECT_ALL)));
+                    reinterpret_cast<LPARAM>(select_all));
                 DWORD first = 0, last = 0;
                 ::SendMessageW(edit, EM_GETSEL, reinterpret_cast<WPARAM>(&first),
                     reinterpret_cast<LPARAM>(&last));
@@ -3129,17 +3177,20 @@ LRESULT CTrackMatchingDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPA
 		}
 		if (m_tag_writer->m_match_status == MATCH_SUCCESS &&
 			(m_conf.skip_mng_flag & SkipMng::RELEASE_DLG_MATCHED)) {
-			bool show_preview = !(m_conf.skip_mng_flag & SkipMng::PREVIEW_DLG);
-			generate_track_mappings(m_tag_writer->m_track_mappings);
-			try {
-				service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, show_preview/*false*/);
-				task->start();
+			if (generate_track_mappings(m_tag_writer->m_track_mappings)) {
+				bool show_preview = !(m_conf.skip_mng_flag & SkipMng::PREVIEW_DLG);
+				try {
+					service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, show_preview/*false*/);
+					task->start();
+				}
+				catch (locked_task_exception e)
+				{
+					log_msg(e.what());
+				}
+				return FALSE;
 			}
-			catch (locked_task_exception e)
-			{
-				log_msg(e.what());
-			}
-			return FALSE;
+			// Failed mapping must not bypass the normal dialog.
+			uMessageBox(m_hWnd, "A track row is no longer available. Review or reopen the track lists before continuing.", "Track matching", MB_OK | MB_ICONWARNING);
 		}
 
 		HWND hwndControl = GetDlgItem(IDC_BTN_PREVIEW_TAGS);
@@ -3508,50 +3559,42 @@ LRESULT CTrackMatchingDialog::OnButtonMatchReview(WORD, WORD, HWND, BOOL&) {
     return TRUE;
 }
 
-void CTrackMatchingDialog::generate_track_mappings(track_mappings_list_type &track_mappings) {
-
+bool CTrackMatchingDialog::generate_track_mappings(track_mappings_list_type &track_mappings) {
+	// Never leave previously approved or partially constructed mappings after
+	// a failed visible-row lookup. A deliberately shorter local list is valid.
 	track_mappings.force_reset();
-
-	int file_index = -1;
-	int dc_track_index = -1;
-	int dc_disc_index = -1;
+	track_mappings_list_type planned;
 	const size_t count_d = m_coord.GetDiscogsTrackUiLvSize();
 	const size_t count_f = m_coord.GetFileTrackUiLvSize();
 
 	for (size_t i = 0; i < count_d; i++) {
-		file_index = -1; // A short file list must not reuse the preceding row.
-		dc_track_index = -1;
-		dc_disc_index = -1;
-		track_mapping track;
 		track_it track_match;
-		size_t res = m_coord.GetDiscogsTrackUiAtLvPos(i, track_match);
-		file_match_nfo match_nfo = track_match->second;
-		dc_track_index = match_nfo.track;
-		dc_disc_index = match_nfo.disc;
-
-		file_it file_match;
-		if (i >= count_f)
-		{
+		const size_t res = m_coord.GetDiscogsTrackUiAtLvPos(i, track_match);
+		if (!discogger_matching::valid_presenter_row(res)) return false;
+		const file_match_nfo match_nfo = track_match->second;
+		int file_index = -1;
+		int dc_track_index = match_nfo.track;
+		int dc_disc_index = match_nfo.disc;
+		if (i >= count_f) {
 			dc_track_index = -1;
 			dc_disc_index = -1;
+		} else {
+			file_it file_match;
+			const size_t orig_file_index = m_coord.GetFileTrackUiAtLvPos(i, file_match);
+			if (!discogger_matching::valid_presenter_row(orig_file_index)) return false;
+			file_index = discogger_matching::mapping_file_index(i, count_f, orig_file_index, pfc_infinite);
+			if (file_index == -1) return false;
 		}
-		else {
-			size_t orig_file_index;
-			if ((orig_file_index = m_coord.GetFileTrackUiAtLvPos(i, file_match)) != pfc_infinite) {
-				file_index = discogger_matching::mapping_file_index(i, count_f, orig_file_index, pfc_infinite);
-			}
-			else
-				file_index = -1;
-		}
-
+		track_mapping track;
 		track.enabled = (file_index != -1 && dc_track_index != -1 && dc_disc_index != -1);
-		track.discogs_disc = dc_disc_index; //DECODE_DISCOGS_DISK(dindex);
-		track.discogs_track = dc_track_index;  //DECODE_DISCOGS_TRACK(dindex);
+		track.discogs_disc = dc_disc_index;
+		track.discogs_track = dc_track_index;
 		track.file_index = file_index;
-		track_mappings.append_single(track);
+		planned.append_single(track);
 	}
+	track_mappings = std::move(planned);
+	return true;
 }
-
 LRESULT CTrackMatchingDialog::OnButtonBack(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
 
 	m_idc_list.TooltipRemove();
@@ -3743,8 +3786,11 @@ LRESULT CTrackMatchingDialog::OnButtonPreviewTags(WORD /*wNotifyCode*/, WORD wID
 			return FALSE;
 		}
 	}
+	if (!generate_track_mappings(m_tag_writer->m_track_mappings)) {
+		uMessageBox(m_hWnd, "A track row is no longer available. Review or reopen the track lists before continuing.", "Track matching", MB_OK | MB_ICONWARNING);
+		return TRUE;
+	}
 	pushcfg();
-	generate_track_mappings(m_tag_writer->m_track_mappings);
 
 	try {
 		service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, true);
@@ -3782,7 +3828,10 @@ LRESULT CTrackMatchingDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, 
 		}
 	}
 
-	generate_track_mappings(m_tag_writer->m_track_mappings);
+	if (!generate_track_mappings(m_tag_writer->m_track_mappings)) {
+		uMessageBox(m_hWnd, "A track row is no longer available. Review or reopen the track lists before continuing.", "Track matching", MB_OK | MB_ICONWARNING);
+		return TRUE;
+	}
 
 	try {
 		service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, false);
