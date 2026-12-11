@@ -18,6 +18,15 @@ constexpr const char* basis_label(match_basis basis) noexcept {
     default: return "No recorded automatic evidence for this pair";
     }
 }
+// Review display groups, not match scores or approval criteria.
+// Identity-related rows cannot be hidden behind unrelated equal lengths.
+enum class review_group { none, duration, version, identity };
+constexpr review_group alternative_group(bool exact_title, bool position,
+    bool near_duration, bool explicit_version_conflict) noexcept {
+    return exact_title || position ? review_group::identity :
+        explicit_version_conflict ? review_group::version :
+        near_duration ? review_group::duration : review_group::none;
+}
 // A final candidate veto carries one bounded, privacy-safe reason. Never
 // retain it across a fresh matching attempt or treat it as an approval.
 enum class review_reason { none, numbering, version, release_id, duration, insufficient, edition, title };

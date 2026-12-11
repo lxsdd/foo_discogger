@@ -1233,7 +1233,14 @@ assert [(name, val) for name, val in assigned_ids if val == 2533] == [("IDC_PREV
 assert "IDC_PREVIEW_LEADING_TAG_RULE" in resource_file
 assert [(name, val) for name, val in assigned_ids if val == 2534] == [("IDC_BTN_MATCH_REVIEW", 2534)]
 assert "IDC_BTN_MATCH_REVIEW" in resource_file
-assert re.search(r"^\s*#define\s+_APS_NEXT_CONTROL_VALUE\s+2535\s*$", resource_header, re.M)
+assert [(name, val) for name, val in assigned_ids if 2535 <= val <= 2538] == [
+    ("IDC_STATIC_REVIEW_INTRO", 2535), ("IDC_EDIT_MATCH_REVIEW", 2536),
+    ("IDC_STATIC_REVIEW_FOOTER", 2537), ("IDC_BTN_REVIEW_SELECT_ALL", 2538)
+]
+assert re.search(r"^\s*#define\s+_APS_NEXT_CONTROL_VALUE\s+2539\s*$", resource_header, re.M)
+assert re.search(r"^\s*#define\s+_APS_NEXT_RESOURCE_VALUE\s+403\s*$", resource_header, re.M)
+assert re.findall(r"^\s*#define\s+([A-Z][A-Z0-9_]+)\s+402\s*$", resource_header, re.M) == ["IDD_DIALOG_MATCH_REVIEW"]
+assert "IDD_DIALOG_MATCH_REVIEW DIALOGEX" in resource_file
 print("PASS: all named native RC control IDs resolve; new history label ID is collision-free.")
 
 # RC resources: real PNG signatures may be stored in historical .bmp paths.
@@ -4756,6 +4763,14 @@ assert 'tests/short_mix_test.cpp' in host_wf
 assert "'short_mix_test.cpp'" in (root/'scripts/run-msvc-unit-tests.ps1').read_text()
 print("PASS: strict short-track version conflict and unchanged discovery threshold.")
 
+# R54: explicit forced shape and replacement must not publish invalid depth.
+force_shape_source=(root/'string_encoded_array.cpp').read_text(encoding='utf-8-sig')
+force_shape=force_shape_source.split('void string_encoded_array::force_array(',1)[1].split('\n}\n',1)[0]
+assert 'depth > encoded_array_depth_limit' in force_shape and 'expand_depth(depth);' in force_shape
+replace_shape=force_shape_source.split('void string_encoded_array::set_item(',1)[1].split('\n}\n',1)[0]
+assert 'i >= get_width()' in replace_shape and 'v.m_depth >= encoded_array_depth_limit' in replace_shape
+assert replace_shape.index('const string_encoded_array stable(v);') < replace_shape.index('sub_array[i] = stable;')
+
 # R51: explicit cache invalidation includes known canonical 404 entries.
 negative_evict = (root/'discogs_interface.cpp').read_text(encoding='utf-8-sig').split('std::size_t DiscogsInterface::evict_artist_memory_cache(',1)[1].split('bool DiscogsInterface::delete_artist_cache(',1)[0]
 assert 'deleted_keys.emplace_back(std::to_string(id).c_str());' in negative_evict
@@ -4968,10 +4983,52 @@ assert "record.file != m_finfo_manager->items[file_index]" in r81_writer
 assert "record.target != release->discs[disc]->tracks[track]" in r81_writer
 assert "m_match_review_release_id != release->id.c_str()" in r81_writer
 assert "track_duration_admissible(seconds, length)" in r81_writer
-assert "if (count > 4) continue;" in r81_writer
+assert "if (rows.size() >= 4) continue;" in r81_writer
+assert "if (shown >= 4) break;" in r81_writer
 assert "not ranked or approved" in r81_writer
 r81_ui = (root / "track_matching_dialog.cpp").read_text(encoding="utf-8-sig")
 assert "describe_match_review(file_index, remote->second.disc, remote->second.track)" in r81_ui
 assert "Native per-track automatic evidence lost or attached to wrong pair" in r81_ui
 assert "Native visible match review lost manual or unavailable pair identity" in r81_ui
 print("PASS: native matching review is observational, identity-bound and bounded.")
+
+# R85: comparisons remain separate from admission; show identity clues even
+# with unknown duration, preserve explicit-credit boundary and bounded rows.
+r85_review = r81_writer.split("struct review_observation", 1)[1]
+assert "discogger_number_matching::matches_position(disc_number, track_number," in r85_review
+assert "explicit_track_version_conflict(title, item->title.c_str())" in r85_review
+assert "track_duration_admissible(seconds, length)" in r85_review
+assert "alternative_group(evidence.exact_title," in r85_review
+assert "review_group::identity, review_group::version, review_group::duration" in r85_review
+assert "review_local_value(info, \"DISCOGS_RELEASE_ID\")" in r85_review
+assert "different release ID; review edition" in r85_review
+assert "Native title-only alternative lost or review modified mapping" in r81_ui
+print("PASS: expanded read-only matching comparison uses explicit cues and bounded display.")
+
+# R86: scoped native dialog displays a snapshot only. No writer dependency.
+r86_view = r81_ui.split("class CMatchReviewDialog", 1)[1].split("// Reserve a separate submenu", 1)[0]
+assert "pfc::string8 m_message;" in r86_view and "TagWriter" not in r86_view
+assert "DLGRESIZE_CONTROL(IDC_EDIT_MATCH_REVIEW, DLSZ_SIZE_X | DLSZ_SIZE_Y)" in r86_view
+assert "EM_SETSEL, 0, -1" in r86_view and "EndDialog(id)" in r86_view
+assert "CMatchReviewDialog view(message);" in r81_ui and "view.DoModal(m_hWnd)" in r81_ui
+assert "ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL | WS_TABSTOP" in resource_file
+assert "Native match review select-all command failed" in r81_ui
+assert "Native match review snapshot or read-only control mismatch" in r81_ui
+print("PASS: scrollable native match review owns read-only snapshot and real-control QA.")
+
+# R88/R89: no processing task from a failed visible-row mapping transaction.
+r88_builder = r81_ui.split("bool CTrackMatchingDialog::generate_track_mappings(", 1)[1].split("LRESULT CTrackMatchingDialog::OnButtonBack", 1)[0]
+assert r88_builder.index("valid_presenter_row(res)") < r88_builder.index("track_match->second")
+assert r88_builder.index("valid_presenter_row(orig_file_index)") < r88_builder.index("mapping_file_index(")
+assert "track_mappings.force_reset();" in r88_builder
+assert "planned.append_single(track);" in r88_builder
+assert "track_mappings = std::move(planned);" in r88_builder
+assert "track_mappings.append_single(" not in r88_builder
+assert r81_ui.count("generate_track_mappings(m_tag_writer->m_track_mappings)") == 3
+assert r81_ui.count("if (!generate_track_mappings(m_tag_writer->m_track_mappings))") == 2
+assert r81_ui.count("if (generate_track_mappings(m_tag_writer->m_track_mappings))") == 1
+assert "DISCOGGER_NATIVE_MAPPING_ROW_TRANSACTION_QA=PASS" in r81_ui
+assert "reject_variant(remote, local);" in r81_ui and "reject_variant(local, remote);" in r81_ui
+assert "const HWND select_all = view.GetDlgItem(IDC_BTN_REVIEW_SELECT_ALL);" in r81_ui
+assert "reinterpret_cast<LPARAM>(select_all)" in r81_ui
+print("PASS: mapping transaction refuses invalid presenter rows before task dispatch; native fixture uses an explicit HWND.")

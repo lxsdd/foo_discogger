@@ -1,0 +1,7 @@
+# R86 — scrollable native track review (on R85 candidate)
+
+Base R85 a8b0b76fa4be8cf22ca5cafced3b2c2b7eba6b2c / a401c6da3f9bb82a0287baa7a6f3e6a8b7b5a185; R84 still completing predecessor upgrade at preparation. R82 recipient SDK all 10 hard gates success. No interrupt to current CI. R85 fixture static review found const snapshot incompatible with legacy non-const track_mapping::operator!=; make fixture snapshot mutable and compare provenance basis explicitly, no product operator/approval change.
+
+Replace normal review MessageBox with an owned, resizable native modal dialog, plain multiline word-wrapped read-only EDIT, scrollbar, keyboard focus, Select all and Close; explicit user Ctrl+C only. Dark-mode hooks reused. Scope owns a copy of the pre-rendered text, no TagWriter reference or asynchronous work, no extra matching or write authority. Original message box only on resource creation failure. No third-party dependency or project-file changes.
+
+Original synthetic visible-row fixture now instantiates the production dialog resource with real HWNDs and tests actual read-only/multiline/scroll/tab styles, text readback, WM_COMMAND select-all and full UTF-16 selection range, unchanged snapshot. Test instance is modeless solely to avoid hanging the original host QA; actual user modal interaction, resize, DPI, keyboard navigation, accessibility and theme appearance not yet measured. Native build and original CI pending. No new release, workflow or task. Independent review OPEN; protected runtime and owner acceptance separate.

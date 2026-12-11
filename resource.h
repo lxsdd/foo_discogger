@@ -39,6 +39,7 @@
 #define IDB_BITMAP_TRACER_EXT           202
 #define IDB_PNG_QUIAN_16                203
 #define IDD_CONFIG_NAME_EXP             207
+#define IDD_DIALOG_MATCH_REVIEW         402
 #define IDB_BITMAP_TRACER_EXT_DRK       210
 #define IDB_PNG_QUIAN_24                215
 #define IDB_PNG_QUIAN_32                216
@@ -195,6 +196,10 @@
 #define IDC_PREVIEW_LEADING_TAG_NAME    1103
 #define IDC_PREVIEW_LEADING_TAG_RULE    2533
 #define IDC_BTN_MATCH_REVIEW             2534
+#define IDC_STATIC_REVIEW_INTRO          2535
+#define IDC_EDIT_MATCH_REVIEW            2536
+#define IDC_STATIC_REVIEW_FOOTER         2537
+#define IDC_BTN_REVIEW_SELECT_ALL        2538
 #define IDC_CHK_MATCH_ASSUME_SORTED     1104
 #define IDC_CHK_SKIP_BRAINZ_MIBS_FETCH  1105
 #define IDC_LEADING_TAG_LIST            1106
@@ -348,9 +353,9 @@
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        402
+#define _APS_NEXT_RESOURCE_VALUE        403
 #define _APS_NEXT_COMMAND_VALUE         2000
-#define _APS_NEXT_CONTROL_VALUE         2535
+#define _APS_NEXT_CONTROL_VALUE         2539
 #define _APS_NEXT_SYMED_VALUE           140
 #endif
 #endif

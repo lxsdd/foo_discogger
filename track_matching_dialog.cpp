@@ -45,6 +45,56 @@ static cfgDialogPosition cfg_dialog_position_track_matching_dlg(guid_cfg_dialog_
 pfc::string8 file_info_get_artist_name(file_info_impl finfo, metadb_handle_ptr item);
 
 namespace {
+// A plain, scoped modal dialog owns only the already rendered text.
+// No TagWriter pointer, callback, write or automatic clipboard action.
+class CMatchReviewDialog : public CDialogImpl<CMatchReviewDialog>,
+    public CDialogResize<CMatchReviewDialog> {
+    pfc::string8 m_message;
+    fb2k::CDarkModeHooks m_dark;
+public:
+    enum { IDD = IDD_DIALOG_MATCH_REVIEW };
+    explicit CMatchReviewDialog(const pfc::string8& message) : m_message(message) {}
+    BEGIN_MSG_MAP(CMatchReviewDialog)
+        MESSAGE_HANDLER(WM_INITDIALOG, OnInitDialog)
+        MESSAGE_HANDLER(WM_CLOSE, OnClose)
+        COMMAND_ID_HANDLER(IDC_BTN_REVIEW_SELECT_ALL, OnSelectAll)
+        COMMAND_ID_HANDLER(IDOK, OnCloseCommand)
+        COMMAND_ID_HANDLER(IDCANCEL, OnCloseCommand)
+        CHAIN_MSG_MAP(CDialogResize<CMatchReviewDialog>)
+    END_MSG_MAP()
+    BEGIN_DLGRESIZE_MAP(CMatchReviewDialog)
+        DLGRESIZE_CONTROL(IDC_STATIC_REVIEW_INTRO, DLSZ_SIZE_X)
+        DLGRESIZE_CONTROL(IDC_EDIT_MATCH_REVIEW, DLSZ_SIZE_X | DLSZ_SIZE_Y)
+        DLGRESIZE_CONTROL(IDC_STATIC_REVIEW_FOOTER, DLSZ_SIZE_X | DLSZ_MOVE_Y)
+        DLGRESIZE_CONTROL(IDC_BTN_REVIEW_SELECT_ALL, DLSZ_MOVE_Y)
+        DLGRESIZE_CONTROL(IDOK, DLSZ_MOVE_X | DLSZ_MOVE_Y)
+    END_DLGRESIZE_MAP()
+    LRESULT OnInitDialog(UINT, WPARAM, LPARAM, BOOL&) {
+        DlgResize_Init(false, true);
+        m_dark.AddDialog(m_hWnd);
+        m_dark.AddControls(m_hWnd);
+        uSetDlgItemText(m_hWnd, IDC_EDIT_MATCH_REVIEW, m_message);
+        const HWND edit = GetDlgItem(IDC_EDIT_MATCH_REVIEW);
+        ::SetFocus(edit);
+        ::SendMessageW(edit, EM_SETSEL, 0, 0);
+        return FALSE;
+    }
+    LRESULT OnSelectAll(WORD, WORD, HWND, BOOL&) {
+        const HWND edit = GetDlgItem(IDC_EDIT_MATCH_REVIEW);
+        ::SetFocus(edit);
+        ::SendMessageW(edit, EM_SETSEL, 0, -1);
+        return 0;
+    }
+    LRESULT OnCloseCommand(WORD, WORD id, HWND, BOOL&) {
+        EndDialog(id);
+        return 0;
+    }
+    LRESULT OnClose(UINT, WPARAM, LPARAM, BOOL&) {
+        EndDialog(IDCANCEL);
+        return 0;
+    }
+};
+
 // Reserve a separate submenu header ID; child commands must not collide
 // with MusicBrainz or the other form commands, even on large compilations.
 enum matching_form_menu_id : UINT {
@@ -1026,6 +1076,37 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
               "Sunrise", "Sunrise", nullptr, nullptr, nullptr, nullptr, false,
               review_reason::none, "Sunset", "Sunset");
+        // R85: a late same-title alternative with unknown duration must
+        // precede unrelated equal-length rows; cap output and count omissions.
+        {
+            const auto other = disc->tracks[1];
+            const int saved_duration = other->discogs_duration_seconds;
+            auto before = writer.m_track_mappings[0];
+            const auto previous_status = writer.m_match_status;
+            other->discogs_duration_seconds = 120;
+            for (size_t n = 0; n < 5; ++n) {
+                auto candidate = std::make_shared<ReleaseTrack>();
+                candidate->title = "Duration-only candidate";
+                candidate->discogs_duration_seconds = 120;
+                disc->tracks.append_single(candidate);
+            }
+            auto exact = std::make_shared<ReleaseTrack>();
+            exact->title = "Sunrise";
+            disc->tracks.append_single(exact);
+            const std::string review(writer.describe_match_review(0, 0, 0).c_str());
+            disc->tracks.set_size(2);
+            other->discogs_duration_seconds = saved_duration;
+            const auto identity_row = review.find("Disc 1, row 8: Sunrise (duration unknown)");
+            const auto duration_row = review.find("Disc 1, row 2");
+            if (identity_row == std::string::npos || duration_row == std::string::npos ||
+                identity_row >= duration_row || review.find("Disc 1, row 5") != std::string::npos ||
+                review.find("+3 more") == std::string::npos ||
+                writer.m_track_mappings[0] != before ||
+                writer.m_track_mappings[0].basis != before.basis ||
+                writer.m_match_status != previous_status)
+                throw std::runtime_error("Native title-only alternative lost or review modified mapping");
+        }
+
         check(120, 180, 120, 180, 0, 0, MATCH_SUCCESS, false, true, true,
               "Unrelated", "Sunrise", nullptr, nullptr, nullptr, nullptr, false,
               review_reason::none, nullptr, "Sunset");
@@ -2272,6 +2353,51 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 throw std::runtime_error("Second-disc fallback row lost resolved remix identity");
         };
         check(true);
+        // Exercise the real mapping builder against the real presenter rows.
+        // Temporarily substitute the opposite variant without changing row
+        // counts. Restore the exact variant before any further GUI operation.
+        {
+            track_mappings_list_type rebuilt;
+            const auto verify_complete = [&] {
+                if (!dialog.generate_track_mappings(rebuilt) || rebuilt.get_count() != 3 ||
+                    !rebuilt[0].enabled || rebuilt[0].file_index != 0 ||
+                    rebuilt[0].discogs_disc != 0 || rebuilt[0].discogs_track != 1 ||
+                    rebuilt[1].enabled || rebuilt[2].enabled ||
+                    rebuilt[1].file_index != pfc_infinite ||
+                    rebuilt[2].file_index != pfc_infinite)
+                    throw std::runtime_error("Native mapping rebuild lost manual or deliberately unmatched rows");
+            };
+            verify_complete();
+            const auto reject_variant = [&](var_it_t destination, var_it_t replacement) {
+                const V saved = *destination;
+                *destination = *replacement;
+                bool accepted = false;
+                try {
+                    accepted = dialog.generate_track_mappings(rebuilt);
+                } catch (...) {
+                    *destination = saved;
+                    throw;
+                }
+                *destination = saved;
+                if (accepted || rebuilt.get_count() != 0)
+                    throw std::runtime_error("Native mapping rebuild published stale or partial rows");
+                verify_complete();
+            };
+            var_it_t local;
+            if (rows.Get_V_LvRow(lsmode::tracks_ui, false, 0, local) == pfc_infinite)
+                throw std::runtime_error("Native mapping fixture lost its local row");
+            for (size_t row = 0; row < 3; ++row) {
+                var_it_t remote;
+                if (rows.Get_V_LvRow(lsmode::tracks_ui, true, row, remote) == pfc_infinite)
+                    throw std::runtime_error("Native mapping fixture lost a Discogs row");
+                reject_variant(remote, local);
+            }
+            var_it_t remote;
+            if (rows.Get_V_LvRow(lsmode::tracks_ui, true, 0, remote) == pfc_infinite)
+                throw std::runtime_error("Native mapping fixture lost its first Discogs row");
+            reject_variant(local, remote);
+            log_msg("DISCOGGER_NATIVE_MAPPING_ROW_TRANSACTION_QA=PASS");
+        }
         // Use the original visible row coordinates rather than the stored
         // ordinal; this fixture deliberately maps row zero to track two.
         {
@@ -2281,6 +2407,38 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 review.find("Second synthetic track") == std::string::npos ||
                 !dialog.review_pair_message(1).equals("Select one row with both a Discogs track and a local file."))
                 throw std::runtime_error("Native visible match review lost manual or unavailable pair identity");
+            // Instantiate the exact production dialog class with real HWNDs.
+            const pfc::string8 snapshot = dialog.review_pair_message(0);
+            CMatchReviewDialog view(snapshot);
+            if (!view.Create(dialog.m_hWnd))
+                throw std::runtime_error("Native match review dialog creation failed");
+            try {
+                const HWND edit = view.GetDlgItem(IDC_EDIT_MATCH_REVIEW);
+                const LONG_PTR style = ::GetWindowLongPtrW(edit, GWL_STYLE);
+                pfc::string8 rendered;
+                uGetDlgItemText(view.m_hWnd, IDC_EDIT_MATCH_REVIEW, rendered);
+                if (!::IsWindow(edit) || !::IsWindow(view.GetDlgItem(IDOK)) ||
+                    (style & (ES_READONLY | ES_MULTILINE | WS_VSCROLL | WS_TABSTOP)) !=
+                        (ES_READONLY | ES_MULTILINE | WS_VSCROLL | WS_TABSTOP) ||
+                    !rendered.equals(snapshot.c_str()))
+                    throw std::runtime_error("Native match review snapshot or read-only control mismatch");
+                const HWND select_all = view.GetDlgItem(IDC_BTN_REVIEW_SELECT_ALL);
+                if (!::IsWindow(select_all))
+                    throw std::runtime_error("Native match review select-all control missing");
+                ::SendMessageW(view.m_hWnd, WM_COMMAND,
+                    MAKEWPARAM(IDC_BTN_REVIEW_SELECT_ALL, BN_CLICKED),
+                    reinterpret_cast<LPARAM>(select_all));
+                DWORD first = 0, last = 0;
+                ::SendMessageW(edit, EM_GETSEL, reinterpret_cast<WPARAM>(&first),
+                    reinterpret_cast<LPARAM>(&last));
+                const int length = ::GetWindowTextLengthW(edit);
+                if (length <= 0 || first != 0 || last != static_cast<DWORD>(length))
+                    throw std::runtime_error("Native match review select-all command failed");
+                uGetDlgItemText(view.m_hWnd, IDC_EDIT_MATCH_REVIEW, rendered);
+                if (!rendered.equals(snapshot.c_str()))
+                    throw std::runtime_error("Native match review selection changed snapshot");
+            } catch (...) { view.DestroyWindow(); throw; }
+            view.DestroyWindow();
         }
         // Exercise the real status HWND, not a duplicate caption renderer.
         {
@@ -3019,17 +3177,20 @@ LRESULT CTrackMatchingDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPA
 		}
 		if (m_tag_writer->m_match_status == MATCH_SUCCESS &&
 			(m_conf.skip_mng_flag & SkipMng::RELEASE_DLG_MATCHED)) {
-			bool show_preview = !(m_conf.skip_mng_flag & SkipMng::PREVIEW_DLG);
-			generate_track_mappings(m_tag_writer->m_track_mappings);
-			try {
-				service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, show_preview/*false*/);
-				task->start();
+			if (generate_track_mappings(m_tag_writer->m_track_mappings)) {
+				bool show_preview = !(m_conf.skip_mng_flag & SkipMng::PREVIEW_DLG);
+				try {
+					service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, show_preview/*false*/);
+					task->start();
+				}
+				catch (locked_task_exception e)
+				{
+					log_msg(e.what());
+				}
+				return FALSE;
 			}
-			catch (locked_task_exception e)
-			{
-				log_msg(e.what());
-			}
-			return FALSE;
+			// Failed mapping must not bypass the normal dialog.
+			uMessageBox(m_hWnd, "A track row is no longer available. Review or reopen the track lists before continuing.", "Track matching", MB_OK | MB_ICONWARNING);
 		}
 
 		HWND hwndControl = GetDlgItem(IDC_BTN_PREVIEW_TAGS);
@@ -3391,54 +3552,49 @@ LRESULT CTrackMatchingDialog::OnButtonMatchReview(WORD, WORD, HWND, BOOL&) {
         message = "Select one row in either track list (or the same row in both lists).";
     else
         message = review_pair_message(local != pfc_infinite ? local : remote);
-    uMessageBox(m_hWnd, message.c_str(), "Review track match", MB_OK | MB_ICONINFORMATION);
+    CMatchReviewDialog view(message);
+    // Fallback preserves readable evidence if the resource cannot be created.
+    if (view.DoModal(m_hWnd) == -1)
+        uMessageBox(m_hWnd, message.c_str(), "Review track match", MB_OK | MB_ICONINFORMATION);
     return TRUE;
 }
 
-void CTrackMatchingDialog::generate_track_mappings(track_mappings_list_type &track_mappings) {
-
+bool CTrackMatchingDialog::generate_track_mappings(track_mappings_list_type &track_mappings) {
+	// Never leave previously approved or partially constructed mappings after
+	// a failed visible-row lookup. A deliberately shorter local list is valid.
 	track_mappings.force_reset();
-
-	int file_index = -1;
-	int dc_track_index = -1;
-	int dc_disc_index = -1;
+	track_mappings_list_type planned;
 	const size_t count_d = m_coord.GetDiscogsTrackUiLvSize();
 	const size_t count_f = m_coord.GetFileTrackUiLvSize();
 
 	for (size_t i = 0; i < count_d; i++) {
-		file_index = -1; // A short file list must not reuse the preceding row.
-		dc_track_index = -1;
-		dc_disc_index = -1;
-		track_mapping track;
 		track_it track_match;
-		size_t res = m_coord.GetDiscogsTrackUiAtLvPos(i, track_match);
-		file_match_nfo match_nfo = track_match->second;
-		dc_track_index = match_nfo.track;
-		dc_disc_index = match_nfo.disc;
-
-		file_it file_match;
-		if (i >= count_f)
-		{
+		const size_t res = m_coord.GetDiscogsTrackUiAtLvPos(i, track_match);
+		if (!discogger_matching::valid_presenter_row(res)) return false;
+		const file_match_nfo match_nfo = track_match->second;
+		int file_index = -1;
+		int dc_track_index = match_nfo.track;
+		int dc_disc_index = match_nfo.disc;
+		if (i >= count_f) {
 			dc_track_index = -1;
 			dc_disc_index = -1;
+		} else {
+			file_it file_match;
+			const size_t orig_file_index = m_coord.GetFileTrackUiAtLvPos(i, file_match);
+			if (!discogger_matching::valid_presenter_row(orig_file_index)) return false;
+			file_index = discogger_matching::mapping_file_index(i, count_f, orig_file_index, pfc_infinite);
+			if (file_index == -1) return false;
 		}
-		else {
-			size_t orig_file_index;
-			if ((orig_file_index = m_coord.GetFileTrackUiAtLvPos(i, file_match)) != pfc_infinite) {
-				file_index = discogger_matching::mapping_file_index(i, count_f, orig_file_index, pfc_infinite);
-			}
-			else
-				file_index = -1;
-		}
-
+		track_mapping track;
 		track.enabled = (file_index != -1 && dc_track_index != -1 && dc_disc_index != -1);
-		track.discogs_disc = dc_disc_index; //DECODE_DISCOGS_DISK(dindex);
-		track.discogs_track = dc_track_index;  //DECODE_DISCOGS_TRACK(dindex);
+		track.discogs_disc = dc_disc_index;
+		track.discogs_track = dc_track_index;
 		track.file_index = file_index;
-		track_mappings.append_single(track);
+		planned.append_single(track);
 	}
+	track_mappings = std::move(planned);
+	return true;
 }
-
 LRESULT CTrackMatchingDialog::OnButtonBack(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
 
 	m_idc_list.TooltipRemove();
@@ -3630,8 +3786,11 @@ LRESULT CTrackMatchingDialog::OnButtonPreviewTags(WORD /*wNotifyCode*/, WORD wID
 			return FALSE;
 		}
 	}
+	if (!generate_track_mappings(m_tag_writer->m_track_mappings)) {
+		uMessageBox(m_hWnd, "A track row is no longer available. Review or reopen the track lists before continuing.", "Track matching", MB_OK | MB_ICONWARNING);
+		return TRUE;
+	}
 	pushcfg();
-	generate_track_mappings(m_tag_writer->m_track_mappings);
 
 	try {
 		service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, true);
@@ -3669,7 +3828,10 @@ LRESULT CTrackMatchingDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, 
 		}
 	}
 
-	generate_track_mappings(m_tag_writer->m_track_mappings);
+	if (!generate_track_mappings(m_tag_writer->m_track_mappings)) {
+		uMessageBox(m_hWnd, "A track row is no longer available. Review or reopen the track lists before continuing.", "Track matching", MB_OK | MB_ICONWARNING);
+		return TRUE;
+	}
 
 	try {
 		service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, false);

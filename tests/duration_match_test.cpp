@@ -143,6 +143,19 @@ int main() {
     assert(for_status(2,0,2) == action::assume);
     assert(for_status(1,0,2) == action::disable);
     assert(for_status(-1,0,2) == action::disable);
+    // Exhaustive display-group truth table, independent from admission policy.
+    using discogger_match_policy::review_group;
+    using discogger_match_policy::alternative_group;
+    const review_group groups[] = {
+        review_group::none, review_group::identity, review_group::identity, review_group::identity,
+        review_group::duration, review_group::identity, review_group::identity, review_group::identity,
+        review_group::version, review_group::identity, review_group::identity, review_group::identity,
+        review_group::version, review_group::identity, review_group::identity, review_group::identity
+    };
+    for (unsigned flags = 0; flags < 16; ++flags) {
+        assert(alternative_group((flags & 1u) != 0, (flags & 2u) != 0,
+            (flags & 4u) != 0, (flags & 8u) != 0) == groups[flags]);
+    }
     joint_assignment_cases();
     per_track_duration_cases();
     numbering_parser_cases();
