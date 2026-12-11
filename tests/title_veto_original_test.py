@@ -24,6 +24,7 @@ entry=method(a.entry_source.read_text(encoding='utf-8-sig'),'void TagWriter::mat
 helper=method(a.helper_source.read_text(encoding='utf-8-sig'),'bool TagWriter::conflicting_track_title_hints(')
 capture=method((ROOT/'tag_writer.cpp').read_text(encoding='utf-8-sig'),'matching_file_snapshot TagWriter::capture_matching_files(')
 topology=method((ROOT/'tag_writer.cpp').read_text(encoding='utf-8-sig'),'bool TagWriter::matching_release_tree_ready() const')
+review=method((ROOT/'tag_writer.cpp').read_text(encoding='utf-8-sig'),'discogger_match_policy::match_basis TagWriter::review_basis_for_pair(')
 version_body=method((ROOT/'tag_writer.cpp').read_text(encoding='utf-8-sig'),'bool TagWriter::conflicting_track_version_hints(').replace('TagWriter::conflicting_track_version_hints(', 'TagWriter::actual_version_hints(', 1)
 helper_snapshot='const matching_file_snapshot& snapshot' in helper
 location=method((ROOT/'tag_writer.cpp').read_text(encoding='utf-8-sig'),'bool valid_enabled_track_mapping(')
@@ -40,6 +41,7 @@ harness=r'''
 #include <stdexcept>
 #include <vector>
 using discogger_match_policy::review_reason;
+using discogger_match_policy::match_basis;
 template<class T> struct list:std::vector<T>{using std::vector<T>::vector;size_t get_count()const{return this->size();}size_t get_size()const{return this->size();}void force_reset(){this->clear();}};
 struct Credit{
  std::string id,name,anv,join,display;
@@ -48,9 +50,10 @@ struct Credit{
 };
 struct Track{std::string title;bool has_explicit_track_artists=false;list<std::shared_ptr<Credit>> artists{};list<std::shared_ptr<Track>> hidden_tracks{};};
 struct Disc{list<std::shared_ptr<Track>> tracks;};
-struct Release{list<std::shared_ptr<Disc>> discs; bool loaded=true; COUNT };
+using ReleaseTrack_ptr=std::shared_ptr<Track>;
+struct Release{list<std::shared_ptr<Disc>> discs; bool loaded=true; std::string id="synthetic-release"; COUNT };
 using Release_ptr=std::shared_ptr<Release>;
-struct track_mapping{bool enabled=true;int discogs_disc=0,discogs_track=0;size_t file_index=0;};
+struct track_mapping{bool enabled=true;int discogs_disc=0,discogs_track=0;size_t file_index=0;match_basis basis=match_basis::none;};
 using track_mappings_list_type=list<track_mapping>;
 LOCATION
 struct file_info_impl{
@@ -63,7 +66,9 @@ struct file_info_impl{
 };
 using matching_file_snapshot=std::vector<std::unique_ptr<const file_info_impl>>;
 struct Item{file_info_impl info;bool readable=true,throw_read=false;mutable size_t reads=0;bool get_info(file_info_impl& out)const{++reads;if(throw_read)throw std::runtime_error("synthetic read failure");if(!readable)return false;out=info;return true;}};
-struct Manager{list<std::shared_ptr<Item>> items;};
+using metadb_handle_ptr=std::shared_ptr<Item>;
+using metadb_handle_list=list<metadb_handle_ptr>;
+struct Manager{metadb_handle_list items;};
 struct{bool match_tracks_using_number=false;} CONF;
 #define MATCH_SUCCESS 0
 #define MATCH_FAIL 1
@@ -74,14 +79,20 @@ struct TagWriter{
  track_mappings_list_type m_track_mappings,route_candidate;
  int route_status=MATCH_SUCCESS,m_match_status=-1;
  review_reason prior=review_reason::none,m_match_review_reason=review_reason::none;
- bool numbers=true,version=false,edition=true,change_after_capture=false,throw_route=false;
+ struct match_review_record{metadb_handle_ptr file;ReleaseTrack_ptr target;int disc=-1,track=-1;match_basis basis=match_basis::none;};
+ std::vector<match_review_record> m_match_review;
+ std::string m_match_review_release_id;
+ bool numbers=true,version=false,edition=true,change_after_capture=false,throw_route=false,replace_after_capture=false;
  unsigned route_calls=0;
  bool matching_release_tree_ready() const;
- matching_file_snapshot capture_matching_files() const;
+ matching_file_snapshot capture_matching_files(const metadb_handle_list&) const;
+ matching_file_snapshot capture_matching_files() const{return capture_matching_files(m_finfo_manager?m_finfo_manager->items:metadb_handle_list{});}
+ match_basis review_basis_for_pair(size_t,int,int) const;
  int route_discogs_track_order(track_mappings_list_type& candidate,review_reason& reason){++route_calls;candidate=route_candidate;if(throw_route)throw std::bad_alloc();reason=prior;return route_status;}
  int route_discogs_track_order(track_mappings_list_type& candidate,review_reason& reason,const matching_file_snapshot& snapshot){
   assert(snapshot.size()==m_finfo_manager->items.size());
   if(change_after_capture)m_finfo_manager->items[0]->info.titles={"Sunset"};
+  if(replace_after_capture)m_finfo_manager->items[0]=std::make_shared<Item>(*m_finfo_manager->items[0]);
   return route_discogs_track_order(candidate,reason);
  }
  bool numbered_release_hints_match(const track_mappings_list_type&){return numbers;}
@@ -99,11 +110,12 @@ CAPTURE
 ENTRY
 HELPER
 VERSION_BODY
+REVIEW_METHOD
 TagWriter fixture(std::vector<std::string> remote={"Sunrise","Sunset"},std::vector<std::string> local={"Sunrise","Sunset"}){
  TagWriter w;auto disc=std::make_shared<Disc>();
  for(size_t n=0;n<remote.size();++n){disc->tracks.push_back(std::make_shared<Track>(Track{remote[n]}));}
  w.release->discs.push_back(disc);
- for(size_t n=0;n<local.size();++n){auto item=std::make_shared<Item>();item->info.titles={local[n]};w.m_finfo_manager->items.push_back(item);w.route_candidate.push_back({true,0,static_cast<int>(n),n});}
+ for(size_t n=0;n<local.size();++n){auto item=std::make_shared<Item>();item->info.titles={local[n]};w.m_finfo_manager->items.push_back(item);w.route_candidate.push_back({true,0,static_cast<int>(n),n,match_basis::number});}
  return w;
 }
 void outcome(TagWriter& w,int status,review_reason reason){
@@ -262,9 +274,44 @@ int main(int argc,char** argv){
   w.m_finfo_manager->items[0]->info.artists={"Echo"};w.m_finfo_manager->items[1]->info.artists={"Echo"};
   outcome(w,MATCH_SUCCESS,review_reason::none);++cases;
   b->display="Echo (2)";outcome(w,MATCH_FAIL,review_reason::title);++cases;}
- assert(cases==80);std::cout<<"TITLE_VETO_ORIGINAL_PASS cases="<<cases<<'\n';
+ assert(cases==80);
+ // Original R81 review lookup and publication; SDK boundary values are synthetic.
+ {auto w=fixture();w.match_tracks();
+  assert(w.review_basis_for_pair(0,0,0)==match_basis::number);
+  assert(w.review_basis_for_pair(1,0,1)==match_basis::number);
+  assert(w.review_basis_for_pair(0,0,1)==match_basis::none);
+  assert(w.review_basis_for_pair(99,0,0)==match_basis::none);
+  assert(w.review_basis_for_pair(0,-1,0)==match_basis::none);
+  assert(w.review_basis_for_pair(0,0,-1)==match_basis::none);++cases;}
+ {auto w=fixture();w.route_status=MATCH_ASSUME;w.match_tracks();
+  assert(w.review_basis_for_pair(0,0,0)==match_basis::assumed_order);++cases;}
+ {auto w=fixture();w.match_tracks();auto original=w.m_finfo_manager->items[0];
+  w.m_finfo_manager->items[0]=std::make_shared<Item>(*original);
+  assert(w.review_basis_for_pair(0,0,0)==match_basis::none);
+  assert(w.review_basis_for_pair(1,0,1)==match_basis::number);++cases;}
+ {auto w=fixture();auto original=w.m_finfo_manager->items[0];w.replace_after_capture=true;w.match_tracks();
+  assert(w.m_match_status==MATCH_SUCCESS&&w.m_finfo_manager->items[0]!=original);
+  assert(w.review_basis_for_pair(0,0,0)==match_basis::none);
+  assert(w.review_basis_for_pair(1,0,1)==match_basis::number);++cases;}
+ {auto w=fixture();w.match_tracks();w.release->id="other-release";
+  assert(w.review_basis_for_pair(0,0,0)==match_basis::none);++cases;}
+ {auto w=fixture();w.match_tracks();auto& target=w.release->discs[0]->tracks[0];
+  target=std::make_shared<Track>(*target);
+  assert(w.review_basis_for_pair(0,0,0)==match_basis::none);++cases;}
+ {auto w=fixture();w.match_tracks();w.m_finfo_manager->items[0]->info.titles={"Sunset"};
+  w.match_tracks();assert(w.m_match_status==MATCH_FAIL&&w.m_match_review.empty()&&w.m_match_review_release_id.empty());
+  assert(w.review_basis_for_pair(0,0,0)==match_basis::none);
+  for(const auto& row:w.m_track_mappings)assert(!row.enabled&&row.basis==match_basis::none);++cases;}
+ {auto w=fixture();w.match_tracks();w.release->discs[0].reset();w.match_tracks();
+  assert(w.m_match_review.empty()&&w.m_match_review_release_id.empty());
+  assert(w.review_basis_for_pair(0,0,0)==match_basis::none);++cases;}
+ {auto w=fixture();w.match_tracks();w.m_finfo_manager->items[0]->throw_read=true;bool threw=false;
+  try{w.match_tracks();}catch(const std::runtime_error&){threw=true;}
+  assert(threw&&w.m_match_status==MATCH_FAIL&&w.m_match_review.empty()&&w.m_match_review_release_id.empty());
+  assert(w.review_basis_for_pair(0,0,0)==match_basis::none);++cases;}
+ assert(cases==89);std::cout<<"TITLE_VETO_ORIGINAL_PASS cases="<<cases<<'\n';
 }
-'''.replace('COUNT',count).replace('LOCATION',location).replace('ENTRY',entry).replace('HELPER',helper).replace('VERSION_BODY',version_body).replace('CAPTURE',capture).replace('\nTOPOLOGY\n','\n'+topology+'\n').replace('TITLE_DECL',
+'''.replace('COUNT',count).replace('LOCATION',location).replace('ENTRY',entry).replace('HELPER',helper).replace('VERSION_BODY',version_body).replace('REVIEW_METHOD',review).replace('CAPTURE',capture).replace('\nTOPOLOGY\n','\n'+topology+'\n').replace('TITLE_DECL',
  'bool conflicting_track_title_hints(const track_mappings_list_type&,const matching_file_snapshot&); bool conflicting_track_title_hints(const track_mappings_list_type& m){return conflicting_track_title_hints(m,capture_matching_files());}'
  if helper_snapshot else
  'bool conflicting_track_title_hints(const track_mappings_list_type&); bool conflicting_track_title_hints(const track_mappings_list_type& m,const matching_file_snapshot&){return conflicting_track_title_hints(m);}')
