@@ -127,6 +127,10 @@ private:
 
 
 	std::atomic<bool> atm_tag_results_ready = false;
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+    // Only the native runner fixture may synthesize a published result list.
+    friend class ILOD_preview;
+#endif
 };
 
 typedef std::shared_ptr<TagWriter> TagWriter_ptr;

@@ -4,6 +4,8 @@
 #include "preview_dialog.h"
 #include "preview_leading_tag_dialog.h"
 #include <string>
+#include <algorithm>
+#include <stdexcept>
 #include "discogger_result_alignment.h"
 
 // {7924918F-1A18-4873-AB52-8E2CC3C3C1F6}
@@ -115,6 +117,7 @@ LRESULT CPreviewLeadingTagDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/,
 	//todo: rev column creation and ILO
 	HWND hWndTabDlgList = GetDlgItem(IDC_LEADING_TAG_LIST);
 	const SIZE DPI = QueryScreenDPIEx();
+    m_layout_dpi_x = DPI.cx > 0 ? DPI.cx : 96;
 	m_ui_list.CreateInDialog(*this, IDC_LEADING_TAG_LIST);
 
 	//darkmode
@@ -123,11 +126,11 @@ LRESULT CPreviewLeadingTagDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/,
 
 	CustomFont(m_hWnd, HIWORD(CONF.custom_font));
 
-	m_ui_list.AddColumn("#", MulDiv(25, DPI.cx, 96), HDF_RIGHT, false);
-	m_ui_list.AddColumn("Track", MulDiv(150, DPI.cx, 96), 0, false);
-	m_ui_list.AddColumn("Proposed / view", MulDiv(145, DPI.cx, 96), 0, false);
-    m_ui_list.AddColumn("Original value", MulDiv(145, DPI.cx, 96), 0, false);
-    m_ui_list.AddColumn("Write-all plan", MulDiv(155, DPI.cx, 96), 0, false);
+	m_ui_list.AddColumn("#", MulDiv(25, m_layout_dpi_x, 96), HDF_RIGHT, false);
+	m_ui_list.AddColumn("Track", MulDiv(150, m_layout_dpi_x, 96), 0, false);
+	m_ui_list.AddColumn("Proposed / view", MulDiv(145, m_layout_dpi_x, 96), 0, false);
+    m_ui_list.AddColumn("Original value", MulDiv(145, m_layout_dpi_x, 96), 0, false);
+    m_ui_list.AddColumn("Write-all plan", MulDiv(155, m_layout_dpi_x, 96), 0, false);
 	// cols width
 	load_column_layout();
 
@@ -353,47 +356,67 @@ LRESULT CPreviewLeadingTagDialog::OnContextMenu(UINT uMsg, WPARAM wParam, LPARAM
 	return FALSE;
 }
 
+namespace {
+int review_logical_width(int width, int minimum, int fallback) {
+    if (width <= 0) return fallback;
+    return (std::min)(4096, (std::max)(minimum, width));
+}
+int review_pixel_width(int logical, int dpi, int minimum, int fallback) {
+    return MulDiv(review_logical_width(logical, minimum, fallback), dpi, 96);
+}
+int review_saved_width(int pixels, int dpi, int minimum, int fallback) {
+    return review_logical_width(MulDiv(pixels, 96, dpi), minimum, fallback);
+}
+}
+
 void CPreviewLeadingTagDialog::update_list_width() {
-	CRect rc;
-	::GetClientRect(m_ui_list, &rc);
-
-	int c1, c2;
-	int width = rc.Width();
-
-	width -= ORD_COL_DEF_WITH;
-	c1 = ORD_COL_DEF_WITH;
-	c2 = width / 3;
-
-	m_ui_list.ResizeColumn(0, c1, true);
-	m_ui_list.ResizeColumn(1, c2, true);
+    CRect rc;
+    ::GetClientRect(m_ui_list, &rc);
+    const int logical_width = MulDiv(rc.Width(), 96, m_layout_dpi_x);
+    const int track_width = (std::min)(260, (std::max)(150, (logical_width - ORD_COL_DEF_WITH) / 3));
+    m_ui_list.ResizeColumn(0, review_pixel_width(ORD_COL_DEF_WITH, m_layout_dpi_x, 25, 40), true);
+    m_ui_list.ResizeColumn(1, review_pixel_width(track_width, m_layout_dpi_x, 80, 150), true);
 }
 
 inline void CPreviewLeadingTagDialog::load_column_layout() {
-
-	if (CONF.preview_leading_tags_dlg_cols_width != 0) {
-		const SIZE DPI = QueryScreenDPIEx();
-		m_ui_list.ResizeColumn(0, MulDiv(LOWORD(CONF.preview_leading_tags_dlg_cols_width), DPI.cx, 96), true);
-		m_ui_list.ResizeColumn(1, MulDiv(HIWORD(CONF.preview_leading_tags_dlg_cols_width), DPI.cx, 96), true);
-	}
-	else {
-		update_list_width();
-	}
+    if (CONF.preview_leading_tags_dlg_cols_width != 0) {
+        m_ui_list.ResizeColumn(0, review_pixel_width(LOWORD(CONF.preview_leading_tags_dlg_cols_width),
+            m_layout_dpi_x, 25, 40), true);
+        m_ui_list.ResizeColumn(1, review_pixel_width(HIWORD(CONF.preview_leading_tags_dlg_cols_width),
+            m_layout_dpi_x, 80, 150), true);
+    } else {
+        update_list_width();
+    }
 }
 
 inline bool CPreviewLeadingTagDialog::build_current_cfg(int& out) {
-
-	bool bres = false;
-
-	int colwidth1 = m_ui_list.GetHeaderItemWidth(0);
-	int colwidth2 = m_ui_list.GetHeaderItemWidth(1);
-
-	out = (int)MAKELPARAM(colwidth1, colwidth2);
-
-	if (out != CONF.preview_leading_tags_dlg_cols_width) {
-		bres |= true;
-	}
-	return bres;
+    if (!::IsWindow(m_ui_list.m_hWnd)) return false;
+    const int first = m_ui_list.GetHeaderItemWidth(0);
+    const int track = m_ui_list.GetHeaderItemWidth(1);
+    if (first <= 0 || track <= 0) return false;
+    // The existing loader treats the packed widths as 96-DPI units.
+    // Normalize on save too, using the same DPI as the initial layout.
+    out = static_cast<int>(MAKELPARAM(review_saved_width(first, m_layout_dpi_x, 25, 40),
+        review_saved_width(track, m_layout_dpi_x, 80, 150)));
+    return out != CONF.preview_leading_tags_dlg_cols_width;
 }
+
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+void CPreviewLeadingTagDialog::runner_qa_layout() {
+    const auto check = [](bool ok) {
+        if (!ok) throw std::runtime_error("Native tag review column scale regression failed.");
+    };
+    for (int dpi : {96, 120, 144, 192}) {
+        for (int width : {25, 40, 80, 150, 260, 4096}) {
+            const int pixels = review_pixel_width(width, dpi, 25, 40);
+            check(review_saved_width(pixels, dpi, 25, 40) == width);
+        }
+        check(review_pixel_width(0, dpi, 25, 40) == MulDiv(40, dpi, 96));
+        check(review_pixel_width(65535, dpi, 80, 150) == MulDiv(4096, dpi, 96));
+        check(review_saved_width(1, dpi, 80, 150) == 80);
+    }
+}
+#endif
 
 void CPreviewLeadingTagDialog::pushcfg() {
 	int newwidths = 0;
