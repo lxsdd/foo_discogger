@@ -45,6 +45,56 @@ static cfgDialogPosition cfg_dialog_position_track_matching_dlg(guid_cfg_dialog_
 pfc::string8 file_info_get_artist_name(file_info_impl finfo, metadb_handle_ptr item);
 
 namespace {
+// A plain, scoped modal dialog owns only the already rendered text.
+// No TagWriter pointer, callback, write or automatic clipboard action.
+class CMatchReviewDialog : public CDialogImpl<CMatchReviewDialog>,
+    public CDialogResize<CMatchReviewDialog> {
+    pfc::string8 m_message;
+    fb2k::CDarkModeHooks m_dark;
+public:
+    enum { IDD = IDD_DIALOG_MATCH_REVIEW };
+    explicit CMatchReviewDialog(const pfc::string8& message) : m_message(message) {}
+    BEGIN_MSG_MAP(CMatchReviewDialog)
+        MESSAGE_HANDLER(WM_INITDIALOG, OnInitDialog)
+        MESSAGE_HANDLER(WM_CLOSE, OnClose)
+        COMMAND_ID_HANDLER(IDC_BTN_REVIEW_SELECT_ALL, OnSelectAll)
+        COMMAND_ID_HANDLER(IDOK, OnCloseCommand)
+        COMMAND_ID_HANDLER(IDCANCEL, OnCloseCommand)
+        CHAIN_MSG_MAP(CDialogResize<CMatchReviewDialog>)
+    END_MSG_MAP()
+    BEGIN_DLGRESIZE_MAP(CMatchReviewDialog)
+        DLGRESIZE_CONTROL(IDC_STATIC_REVIEW_INTRO, DLSZ_SIZE_X)
+        DLGRESIZE_CONTROL(IDC_EDIT_MATCH_REVIEW, DLSZ_SIZE_X | DLSZ_SIZE_Y)
+        DLGRESIZE_CONTROL(IDC_STATIC_REVIEW_FOOTER, DLSZ_SIZE_X | DLSZ_MOVE_Y)
+        DLGRESIZE_CONTROL(IDC_BTN_REVIEW_SELECT_ALL, DLSZ_MOVE_Y)
+        DLGRESIZE_CONTROL(IDOK, DLSZ_MOVE_X | DLSZ_MOVE_Y)
+    END_DLGRESIZE_MAP()
+    LRESULT OnInitDialog(UINT, WPARAM, LPARAM, BOOL&) {
+        DlgResize_Init(false, true);
+        m_dark.AddDialog(m_hWnd);
+        m_dark.AddControls(m_hWnd);
+        uSetDlgItemText(m_hWnd, IDC_EDIT_MATCH_REVIEW, m_message);
+        const HWND edit = GetDlgItem(IDC_EDIT_MATCH_REVIEW);
+        ::SetFocus(edit);
+        ::SendMessageW(edit, EM_SETSEL, 0, 0);
+        return FALSE;
+    }
+    LRESULT OnSelectAll(WORD, WORD, HWND, BOOL&) {
+        const HWND edit = GetDlgItem(IDC_EDIT_MATCH_REVIEW);
+        ::SetFocus(edit);
+        ::SendMessageW(edit, EM_SETSEL, 0, -1);
+        return 0;
+    }
+    LRESULT OnCloseCommand(WORD, WORD id, HWND, BOOL&) {
+        EndDialog(id);
+        return 0;
+    }
+    LRESULT OnClose(UINT, WPARAM, LPARAM, BOOL&) {
+        EndDialog(IDCANCEL);
+        return 0;
+    }
+};
+
 // Reserve a separate submenu header ID; child commands must not collide
 // with MusicBrainz or the other form commands, even on large compilations.
 enum matching_form_menu_id : UINT {
@@ -1031,7 +1081,7 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
         {
             const auto other = disc->tracks[1];
             const int saved_duration = other->discogs_duration_seconds;
-            const auto before = writer.m_track_mappings[0];
+            auto before = writer.m_track_mappings[0];
             const auto previous_status = writer.m_match_status;
             other->discogs_duration_seconds = 120;
             for (size_t n = 0; n < 5; ++n) {
@@ -1051,7 +1101,9 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
             if (identity_row == std::string::npos || duration_row == std::string::npos ||
                 identity_row >= duration_row || review.find("Disc 1, row 5") != std::string::npos ||
                 review.find("+3 more") == std::string::npos ||
-                writer.m_track_mappings[0] != before || writer.m_match_status != previous_status)
+                writer.m_track_mappings[0] != before ||
+                writer.m_track_mappings[0].basis != before.basis ||
+                writer.m_match_status != previous_status)
                 throw std::runtime_error("Native title-only alternative lost or review modified mapping");
         }
 
@@ -2310,6 +2362,35 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 review.find("Second synthetic track") == std::string::npos ||
                 !dialog.review_pair_message(1).equals("Select one row with both a Discogs track and a local file."))
                 throw std::runtime_error("Native visible match review lost manual or unavailable pair identity");
+            // Instantiate the exact production dialog class with real HWNDs.
+            const pfc::string8 snapshot = dialog.review_pair_message(0);
+            CMatchReviewDialog view(snapshot);
+            if (!view.Create(dialog.m_hWnd))
+                throw std::runtime_error("Native match review dialog creation failed");
+            try {
+                const HWND edit = view.GetDlgItem(IDC_EDIT_MATCH_REVIEW);
+                const LONG_PTR style = ::GetWindowLongPtrW(edit, GWL_STYLE);
+                pfc::string8 rendered;
+                uGetDlgItemText(view.m_hWnd, IDC_EDIT_MATCH_REVIEW, rendered);
+                if (!::IsWindow(edit) || !::IsWindow(view.GetDlgItem(IDOK)) ||
+                    (style & (ES_READONLY | ES_MULTILINE | WS_VSCROLL | WS_TABSTOP)) !=
+                        (ES_READONLY | ES_MULTILINE | WS_VSCROLL | WS_TABSTOP) ||
+                    !rendered.equals(snapshot.c_str()))
+                    throw std::runtime_error("Native match review snapshot or read-only control mismatch");
+                ::SendMessageW(view.m_hWnd, WM_COMMAND,
+                    MAKEWPARAM(IDC_BTN_REVIEW_SELECT_ALL, BN_CLICKED),
+                    reinterpret_cast<LPARAM>(view.GetDlgItem(IDC_BTN_REVIEW_SELECT_ALL)));
+                DWORD first = 0, last = 0;
+                ::SendMessageW(edit, EM_GETSEL, reinterpret_cast<WPARAM>(&first),
+                    reinterpret_cast<LPARAM>(&last));
+                const int length = ::GetWindowTextLengthW(edit);
+                if (length <= 0 || first != 0 || last != static_cast<DWORD>(length))
+                    throw std::runtime_error("Native match review select-all command failed");
+                uGetDlgItemText(view.m_hWnd, IDC_EDIT_MATCH_REVIEW, rendered);
+                if (!rendered.equals(snapshot.c_str()))
+                    throw std::runtime_error("Native match review selection changed snapshot");
+            } catch (...) { view.DestroyWindow(); throw; }
+            view.DestroyWindow();
         }
         // Exercise the real status HWND, not a duplicate caption renderer.
         {
@@ -3420,7 +3501,10 @@ LRESULT CTrackMatchingDialog::OnButtonMatchReview(WORD, WORD, HWND, BOOL&) {
         message = "Select one row in either track list (or the same row in both lists).";
     else
         message = review_pair_message(local != pfc_infinite ? local : remote);
-    uMessageBox(m_hWnd, message.c_str(), "Review track match", MB_OK | MB_ICONINFORMATION);
+    CMatchReviewDialog view(message);
+    // Fallback preserves readable evidence if the resource cannot be created.
+    if (view.DoModal(m_hWnd) == -1)
+        uMessageBox(m_hWnd, message.c_str(), "Review track match", MB_OK | MB_ICONINFORMATION);
     return TRUE;
 }
 

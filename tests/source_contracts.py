@@ -1233,7 +1233,14 @@ assert [(name, val) for name, val in assigned_ids if val == 2533] == [("IDC_PREV
 assert "IDC_PREVIEW_LEADING_TAG_RULE" in resource_file
 assert [(name, val) for name, val in assigned_ids if val == 2534] == [("IDC_BTN_MATCH_REVIEW", 2534)]
 assert "IDC_BTN_MATCH_REVIEW" in resource_file
-assert re.search(r"^\s*#define\s+_APS_NEXT_CONTROL_VALUE\s+2535\s*$", resource_header, re.M)
+assert [(name, val) for name, val in assigned_ids if 2535 <= val <= 2538] == [
+    ("IDC_STATIC_REVIEW_INTRO", 2535), ("IDC_EDIT_MATCH_REVIEW", 2536),
+    ("IDC_STATIC_REVIEW_FOOTER", 2537), ("IDC_BTN_REVIEW_SELECT_ALL", 2538)
+]
+assert re.search(r"^\s*#define\s+_APS_NEXT_CONTROL_VALUE\s+2539\s*$", resource_header, re.M)
+assert re.search(r"^\s*#define\s+_APS_NEXT_RESOURCE_VALUE\s+403\s*$", resource_header, re.M)
+assert re.findall(r"^\s*#define\s+([A-Z][A-Z0-9_]+)\s+402\s*$", resource_header, re.M) == ["IDD_DIALOG_MATCH_REVIEW"]
+assert "IDD_DIALOG_MATCH_REVIEW DIALOGEX" in resource_file
 print("PASS: all named native RC control IDs resolve; new history label ID is collision-free.")
 
 # RC resources: real PNG signatures may be stored in historical .bmp paths.
@@ -4997,3 +5004,14 @@ assert "review_local_value(info, \"DISCOGS_RELEASE_ID\")" in r85_review
 assert "different release ID; review edition" in r85_review
 assert "Native title-only alternative lost or review modified mapping" in r81_ui
 print("PASS: expanded read-only matching comparison uses explicit cues and bounded display.")
+
+# R86: scoped native dialog displays a snapshot only. No writer dependency.
+r86_view = r81_ui.split("class CMatchReviewDialog", 1)[1].split("// Reserve a separate submenu", 1)[0]
+assert "pfc::string8 m_message;" in r86_view and "TagWriter" not in r86_view
+assert "DLGRESIZE_CONTROL(IDC_EDIT_MATCH_REVIEW, DLSZ_SIZE_X | DLSZ_SIZE_Y)" in r86_view
+assert "EM_SETSEL, 0, -1" in r86_view and "EndDialog(id)" in r86_view
+assert "CMatchReviewDialog view(message);" in r81_ui and "view.DoModal(m_hWnd)" in r81_ui
+assert "ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL | WS_TABSTOP" in resource_file
+assert "Native match review select-all command failed" in r81_ui
+assert "Native match review snapshot or read-only control mismatch" in r81_ui
+print("PASS: scrollable native match review owns read-only snapshot and real-control QA.")
