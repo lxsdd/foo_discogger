@@ -20,8 +20,9 @@ foreach ($path in @($stage,$manifest)) {
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Invalid existing build stage.' }
 }
 if (Test-Path -LiteralPath $output) { throw 'Refusing to overwrite predecessor evidence.' }
+$sourceSha = if ($env:SOURCE_SHA) { $env:SOURCE_SHA } else { $env:GITHUB_SHA }
 $head = (& git -C $repo rev-parse HEAD).Trim()
-if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -ceq $pin) { throw 'Current source identity mismatch.' }
+if ($LASTEXITCODE -ne 0 -or $head -cne $sourceSha -or $head -ceq $pin) { throw 'Current source identity mismatch.' }
 $currentRecords = @(Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json)
 if ($currentRecords.Count -ne 2) { throw 'Missing current clean build manifest.' }
 foreach ($arch in @('Win32','x64')) {
@@ -59,7 +60,7 @@ $members = @('foo_discogger.dll','foo_discogs_help.html','titleformat_help.css',
 $hash = { param($Path) (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
 $originalManifest = [IO.File]::ReadAllBytes($manifest)
 $heldStage = Join-Path $backup 'current-component'
-$savedSha = $env:GITHUB_SHA
+$savedSha = $env:SOURCE_SHA
 $savedCL = $env:CL
 $completed = $false
 try {
@@ -79,7 +80,7 @@ try {
     foreach ($arch in @('Win32','x64')) {
         if (Test-Path -LiteralPath (Join-Path $stage "$arch/Release/foo_discogger.dll")) { throw 'Unexpected prebuilt predecessor DLL.' }
     }
-    $env:GITHUB_SHA = $pin
+    $env:SOURCE_SHA = $pin
     # The historical script's ordinary build has no QA macro in a fresh step.
     # -CleanNonQa would require an unnecessary prior QA build; independently
     # verify actual version, PE and absence of QA markers below instead.
@@ -114,7 +115,7 @@ try {
     }
     $completed = $true
 } finally {
-    $env:GITHUB_SHA = $savedSha
+    $env:SOURCE_SHA = $savedSha
     $env:CL = $savedCL
     # Restore the current exact build copy and manifest even on old build failure.
     if (Test-Path -LiteralPath $heldStage) {
