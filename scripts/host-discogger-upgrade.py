@@ -199,7 +199,7 @@ def main(arch, package, archive_hash, dll_hash, db_hash):
         exercise_upgrade(exe, folders, databases, old, new, start=mapping_host, seed_mirrors=seed_mirrors)
         require(mapping_host.complete(), "incomplete two-binary mapping qualification")
     print(f'DISCOGGER_TWO_BINARY_MAPPING_UPGRADE_{arch}=PASS five_clean_starts four_stages persisted_rows six_required_mod_json_exports exact_dlls restart_preservation noop_cancel twelve_evidence_files', flush=True)
-    print(f'DISCOGGER_TWO_BINARY_DATABASE_UPGRADE_{arch}=PASS predecessor={BASE_SHA} mod={os.environ["GITHUB_SHA"]} credits_and_history_preserved')
+    print(f'DISCOGGER_TWO_BINARY_DATABASE_UPGRADE_{arch}=PASS predecessor={BASE_SHA} mod={os.environ.get("SOURCE_SHA", os.environ["GITHUB_SHA"])} credits_and_history_preserved')
 
 
 def selftest():
