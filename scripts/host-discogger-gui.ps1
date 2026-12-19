@@ -741,12 +741,15 @@ FILE "synthetic-side-b.wav" WAVE
         $original=Join-Path $dir ('qa-original-'+$qa.Name.ToLowerInvariant()+'.backup')
         Copy-Item -LiteralPath $qa.File -Destination $original
         $command='/command:"Discogger QA '+$qa.Name+' write"'
+        $completion=Join-Path $dir ('qa-'+$qa.Name.ToLowerInvariant()+'-completed.txt')
+        # Check before launching the writer. On a fast runner the completion
+        # callback can create this file before Start-Process returns; checking
+        # afterward mistakes that successful first commit for stale evidence.
+        if(Test-Path -LiteralPath $completion){throw 'Runner QA completion unexpectedly exists before first commit.'}
         $commandExe=Start-Process -FilePath $exe -WorkingDirectory $hostDir -ArgumentList $command -PassThru
         if(-not $commandExe.WaitForExit(15000) -or $commandExe.ExitCode -ne 0){
             throw "Failed to invoke test-only $($qa.Name) metadata writer."
         }
-        $completion=Join-Path $dir ('qa-'+$qa.Name.ToLowerInvariant()+'-completed.txt')
-        if(Test-Path -LiteralPath $completion){throw 'Runner QA completion unexpectedly exists before first commit.'}
         $changed=$false
         $committed=$false
         for($n=0;$n -lt 70;$n++){
@@ -1459,3 +1462,4 @@ FILE "synthetic-side-b.wav" WAVE
     }
     if(Test-Path -LiteralPath $dir){Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue}
 }
+
