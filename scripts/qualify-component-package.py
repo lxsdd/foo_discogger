@@ -204,7 +204,7 @@ def main():
     upgrade = sys.argv[1:] == ["--upgrade"]
     require((upgrade or not sys.argv[1:]) and os.environ.get("GITHUB_ACTIONS") == "true", "runner-only qualification")
     root = Path(__file__).resolve().parents[1]
-    sha = os.environ["GITHUB_SHA"]
+    sha = os.environ.get("SOURCE_SHA", os.environ["GITHUB_SHA"])
     require(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip() == sha,
             "checkout differs from CI source")
     runner = Path(os.environ["RUNNER_TEMP"])
