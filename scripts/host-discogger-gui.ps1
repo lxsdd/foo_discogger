@@ -817,6 +817,43 @@ FILE "synthetic-side-b.wav" WAVE
         }
         Write-Host ("DISCOGGER_PHYSICAL_TAG_WRITE_NOOP_"+$qa.Name+"_"+$Architecture+"=PASS")
     }
+    # Synthetic copies only. Never reuse these files in subsequent fault tests.
+    $cycleFiles=@((Join-Path $dir 'cycle.mp3'),(Join-Path $dir 'cycle.flac'))
+    Copy-Item -LiteralPath $mp3 -Destination $cycleFiles[0]
+    Copy-Item -LiteralPath $flac -Destination $cycleFiles[1]
+    foreach($file in $cycleFiles){ Copy-Item -LiteralPath $file -Destination ($file+'.baseline') }
+    foreach($phase in 0..4){
+        $receipt=Join-Path $dir ("cycle-$phase.done")
+        if(Test-Path -LiteralPath $receipt){throw 'Stale cycle receipt'}
+        $prior=@{}
+        foreach($file in $cycleFiles){
+            $prior[$file]=@((Get-FileHash -LiteralPath $file).Hash,(Get-Item -LiteralPath $file).LastWriteTimeUtc.Ticks)
+        }
+        Set-Content -LiteralPath (Join-Path $dir 'cycle.request') -Value $phase -Encoding ascii
+        $dispatch=Start-Process -FilePath $exe -WorkingDirectory $hostDir -ArgumentList '/command:"Discogger QA batch cycle"' -PassThru
+        if(-not $dispatch.WaitForExit(15000) -or $dispatch.ExitCode -ne 0){throw 'Cycle dispatch failed'}
+        $confirmed=$false
+        for($n=0;$n -lt 100;$n++){
+            Start-Sleep -Milliseconds 250
+            if($proc.HasExited){throw "Host exited during cycle $phase"}
+            if((Test-Path -LiteralPath $receipt) -and (Get-Content -LiteralPath $receipt -Raw) -ceq 'OK'){
+                $confirmed=$true
+                break
+            }
+        }
+        if(-not $confirmed){throw "Missing mixed batch callback at phase $phase"}
+        foreach($file in $cycleFiles){
+            $same=(Get-FileHash -LiteralPath $file).Hash -ceq $prior[$file][0]
+            if($phase -in 0,4){
+                if(-not $same -or (Get-Item -LiteralPath $file).LastWriteTimeUtc.Ticks -ne $prior[$file][1]){
+                    throw "Cancel or no-op touched file at phase $phase"
+                }
+            } elseif($same){throw "Missing physical update at phase $phase"}
+        }
+        & python (Join-Path $PSScriptRoot '../tests/verify-write-cycle.py') $dir $phase
+        if($LASTEXITCODE -ne 0){throw "R93 mixed writer integrity failure at phase $phase"}
+    }
+    Write-Host "DISCOGGER_R93_MIXED_BATCH_$Architecture=PASS cancel add replace delete noop"
     # Real foobar SDK must refuse virtual CUE and duplicate physical targets
     # atomically. Check exact bytes and timestamps on disposable fixtures.
     $guardBefore=@{}
@@ -938,6 +975,7 @@ FILE "synthetic-side-b.wav" WAVE
     # Inject failure after the first REAL synthetic MP3 commit. The second
     # FLAC is not written: the production readback must classify 1/1 and
     # invalidate the snapshots. This does NOT impersonate an SDK failure code.
+    Copy-Item -LiteralPath $mp3 -Destination (Join-Path $dir 'partial.baseline')
     $partialBeforeMp3=(Get-FileHash -LiteralPath $mp3 -Algorithm SHA256).Hash
     $partialBeforeFlac=@{ Hash=(Get-FileHash -LiteralPath $flac -Algorithm SHA256).Hash;
         Ticks=(Get-Item -LiteralPath $flac).LastWriteTimeUtc.Ticks }
@@ -1069,6 +1107,8 @@ FILE "synthetic-side-b.wav" WAVE
         if($proc.HasExited){throw 'Host exited during embedded artwork QA.'}
     }
     if(-not $embeddedPassed){throw 'Native embedded artwork safety evidence missing.'}
+    & python (Join-Path $PSScriptRoot '../tests/verify-write-cycle.py') $dir final
+    if($LASTEXITCODE -ne 0){throw 'R93 partial write or embedded artwork integrity failure'}
     Write-Host "DISCOGGER_EMBEDDED_ARTWORK_WRITE_NOOP_$Architecture=PASS"
     Write-Host ("DISCOGGER_PREPARED_EMBEDDED_${Architecture}=PASS " + $proof[9])
 

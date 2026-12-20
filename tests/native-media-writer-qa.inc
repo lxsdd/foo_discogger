@@ -2330,17 +2330,80 @@ void run_disposable_embedded_artwork_qa() {
     if (!out) throw std::runtime_error("Cannot flush embedded artwork QA.");
 }
 
+// R93: exercise the same asynchronous physical writer on an isolated
+// two-format batch. Every invocation takes a fresh disk snapshot.
+static const GUID qa_cycle_command = {0x4a1d5a1d,0x9b8e,0x43a4,{0xa8,0x33,0x6b,0x8c,0x32,0x6d,0x21,0x10}};
+void run_disposable_cycle_qa() {
+    namespace fs = std::filesystem;
+    const char* runner = std::getenv("RUNNER_TEMP");
+    const char* directory = std::getenv("DISCOGGER_QA_MEDIA_DIR");
+    const char* actions = std::getenv("GITHUB_ACTIONS");
+    if (!runner || !directory || !actions || std::string(actions) != "true")
+        throw std::runtime_error("Isolated cycle requires Actions");
+    const auto folder = fs::canonical(fs::u8path(directory));
+    if (folder.parent_path() != fs::canonical(fs::u8path(runner)))
+        throw std::runtime_error("Invalid cycle root");
+    int phase = -1;
+    std::ifstream request(folder / "cycle.request");
+    if (!(request >> phase) || phase < 0 || phase > 4)
+        throw std::runtime_error("Invalid cycle request");
+    const auto done = folder / ("cycle-" + std::to_string(phase) + ".done");
+    if (fs::exists(done)) throw std::runtime_error("Duplicate cycle");
+    metadb_handle_list targets;
+    for (const char* name : {"cycle.mp3", "cycle.flac"}) {
+        const auto file = folder / name;
+        if (!fs::is_regular_file(file) || fs::is_symlink(file) ||
+            fs::hard_link_count(file) != 1 || fs::canonical(file) != file)
+            throw std::runtime_error("Unsafe cycle target");
+        const auto utf = file.u8string();
+        auto handle = metadb::get()->handle_create(("file://" + std::string(utf.begin(), utf.end())).c_str(), 0);
+        if (!handle || handle->get_subsong_index() != 0)
+            throw std::runtime_error("Nonphysical cycle handle");
+        targets.add_item(handle);
+    }
+    auto manager = std::make_shared<file_info_manager>(targets);
+    if (!manager->read_infos()) throw std::runtime_error("Cycle read failed");
+    manager->invalidate_all();
+    constexpr const char* key = "DISCOGGER_QA_CYCLE";
+    for (size_t i = 0; i < 2; ++i) {
+        auto& info = manager->get_item(i);
+        const size_t count = phase == 2 ? i + 1 : (phase == 3 ? 1u : 0u);
+        if (info.meta_get_count_by_name(key) != count ||
+            info.meta_get_count_by_name("DISCOGGER_QA_RUNNER") != 1)
+            throw std::runtime_error("Cycle input mismatch");
+        if (phase <= 1) {
+            info.meta_set(key, "First");
+            if (i == 1) info.meta_add(key, "Second");
+        } else if (phase == 2) info.meta_set(key, "Revised");
+        else if (phase == 3) info.meta_remove_field(key);
+        manager->validate_item(i);
+    }
+    const auto complete = [done]() {
+        std::ofstream out(done);
+        out << "OK" << std::flush;
+        if (!out) throw std::runtime_error("Cycle callback receipt failed");
+    };
+    if (phase == 0) {
+        manager->discard_pending_changes();
+        complete();
+        return;
+    }
+    auto lease = discogger_write_safety::acquire_physical_write_lease();
+    if (!lease) throw std::runtime_error("Cycle lease unavailable");
+    manager->write_infos(complete, std::move(lease), phase == 2 || phase == 3);
+}
+
 class discogger_runner_media_commands : public mainmenu_commands {
 public:
-    t_uint32 get_command_count() override { return 12; }
+    t_uint32 get_command_count() override { return 13; }
     GUID get_command(t_uint32 index) override {
         static const GUID commands[] = {
             qa_mp3_command, qa_flac_command, qa_targets_command, qa_batch_command,
             qa_populated_gui_command, qa_stale_disk_command, qa_removal_command,
             qa_partial_audit_command, qa_sidecar_artwork_command,
-            qa_embedded_artwork_command, qa_live_search_probe_command, qa_native_profile_migration_command
+            qa_embedded_artwork_command, qa_live_search_probe_command, qa_native_profile_migration_command, qa_cycle_command
         };
-        return index < 12 ? commands[index] : GUID{};
+        return index < 13 ? commands[index] : GUID{};
     }
     void get_name(t_uint32 index, pfc::string_base& out) override {
         static const char* names[] = {
@@ -2349,9 +2412,9 @@ public:
             "Discogger QA populated GUI", "Discogger QA stale disk",
             "Discogger QA unsafe removals", "Discogger QA injected partial",
             "Discogger QA sidecar artwork", "Discogger QA embedded artwork",
-            "Discogger QA live search probe", "Discogger QA native profile migration"
+            "Discogger QA live search probe", "Discogger QA native profile migration", "Discogger QA batch cycle"
         };
-        out = index < 12 ? names[index] : "Invalid Discogger QA command";
+        out = index < 13 ? names[index] : "Invalid Discogger QA command";
     }
     bool get_description(t_uint32, pfc::string_base& out) override {
         out = "Test-only physical metadata writer for disposable GitHub runner media.";
@@ -2360,8 +2423,9 @@ public:
     GUID get_parent() override { return mainmenu_groups::file; }
     void execute(t_uint32 index, service_ptr_t<service_base>) override {
         try {
-            if (index > 11) throw std::runtime_error("Invalid synthetic QA action.");
-            if (index == 11) run_native_profile_migration_qa();
+            if (index > 12) throw std::runtime_error("Invalid synthetic QA action.");
+            if (index == 12) run_disposable_cycle_qa();
+            else if (index == 11) run_native_profile_migration_qa();
             else if (index == 10) run_live_search_probe_qa();
             else if (index == 9) run_disposable_embedded_artwork_qa();
             else if (index == 8) run_disposable_sidecar_artwork_qa();
