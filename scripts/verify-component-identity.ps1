@@ -29,7 +29,7 @@ function Assert-IdentityMetadata($Info, [string]$ExpectedVersion) {
 
 function Assert-AboutMarkers([byte[]]$Bytes) {
     $text = [Text.Encoding]::Latin1.GetString($Bytes)
-    foreach ($marker in @('Unofficial community mod by lxsdd', 'https://github.com/lxsdd/foo_discogger', 'Original author: dayuyu', 'https://github.com/ghDaYuYu/foo_discogger', 'Michael Pujos', 'zoomorph')) {
+    foreach ($marker in @('Unofficial community mod by lxsdd', 'https://github.com/lxsdd/foo_discogger', 'Original author: dayuyu', 'https://github.com/ghDaYuYu/foo_discogger', 'Michael Pujos', 'zoomorph', '1.0.22.91 (lxsdd Mod R91)')) {
         if (-not $text.Contains($marker)) { throw "Compiled About marker missing: $marker" }
     }
 }
@@ -50,7 +50,7 @@ if ($SelfTest) {
         try { Assert-IdentityMetadata $bad '1.0.22.91' } catch { $rejected = $true }
         if (-not $rejected) { throw "Incorrect $name accepted." }
     }
-    $markers = @('Unofficial community mod by lxsdd', 'https://github.com/lxsdd/foo_discogger', 'Original author: dayuyu', 'https://github.com/ghDaYuYu/foo_discogger', 'Michael Pujos', 'zoomorph')
+    $markers = @('Unofficial community mod by lxsdd', 'https://github.com/lxsdd/foo_discogger', 'Original author: dayuyu', 'https://github.com/ghDaYuYu/foo_discogger', 'Michael Pujos', 'zoomorph', '1.0.22.91 (lxsdd Mod R91)')
     Assert-AboutMarkers ([Text.Encoding]::ASCII.GetBytes(($markers -join '|')))
     foreach ($missing in $markers) {
         $bad = ($markers | Where-Object { $_ -cne $missing }) -join '|'
