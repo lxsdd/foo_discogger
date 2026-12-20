@@ -2236,6 +2236,7 @@ void run_disposable_embedded_artwork_qa() {
         plan.execute([&](){abort.check();},[](size_t){});
         qa_embedded_artwork_stage = "prepared-icon-readback";
         const auto icon=query_image(album_art_ids::icon);
+        discogger_native_identity_qa::write(folder / "cycle-sdk-icon.png", icon);
         IStream* stream=SHCreateMemStream(reinterpret_cast<const BYTE*>(icon.data()),static_cast<UINT>(icon.size()));
         if(!stream)throw std::runtime_error("Cannot inspect prepared PNG icon");
         bool valid_icon=false;

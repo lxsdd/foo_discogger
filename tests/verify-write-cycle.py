@@ -80,7 +80,8 @@ def verify_final(folder):
     check((folder / "observation-pre-commit.flac").read_bytes() == before,
           "precommit interruption changed FLAC")
     for name, icon in (("observation-post-commit.flac", False), ("synthetic-embedded.flac", True)):
-        verify_images(before, (folder / name).read_bytes(), icon)
+        verify_images(before, (folder / name).read_bytes(),
+                      (folder / "cycle-sdk-icon.png").read_bytes() if icon else None)
     print("R93_PARTIAL_MP3_AND_EMBEDDED_FLAC_READBACK=PASS")
 
 
@@ -93,12 +94,15 @@ def verify_images(before, after, icon):
     covers = list(map(picture, first.pop(6)))
     check(len(covers) == 1 and covers[0][0] == 3, "unexpected source covers")
     actual = list(map(picture, second.pop(6)))
-    if icon:
-        icons = [data for kind, data in actual if kind == 1]
-        check(len(icons) == 1 and icons[0].startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
-              and icons[0][16:24] == (32).to_bytes(4, "big") * 2,
-              "expected one 32x32 PNG file icon")
-        actual.remove((1, icons[0]))
+    if icon is not None:
+        print("R93_FLAC_PICTURE_TYPES", sorted(kind for kind, _ in actual))
+        icons = [(kind, data) for kind, data in actual if kind in (1, 2)]
+        check(len(icons) == 1 and icons[0][1] == icon,
+              "physical icon differs from SDK readback")
+        check(icon.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+              and icon[16:24] == (32).to_bytes(4, "big") * 2,
+              "expected 32x32 PNG file icon")
+        actual.remove(icons[0])
     check(Counter(actual) == Counter([covers[0], (4, covers[0][1])]),
           "embedded front/back image mismatch")
     reader["verify_original_flac_blocks"](first, second)
