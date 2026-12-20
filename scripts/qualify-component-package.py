@@ -64,10 +64,23 @@ def qualify(root, component, manifest, sha, scratch):
     require(isinstance(manifest, list) and len(manifest) == 2, "expected two architecture records")
     records = {row["architecture"]: row for row in manifest}
     require(set(records) == set(MACHINES), "missing or duplicate architecture")
+    if root.resolve() == Path(__file__).resolve().parents[1]:
+        # Both the runner-only test and private download call this entry point.
+        # Avoid checkout-dependent CRLF conversion of the shared resources.
+        with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+            resources = Path(tmp)
+            for member in MEMBERS[1:]:
+                (resources / member).write_bytes(subprocess.check_output(["git", "show", f"{sha}:{member}"], cwd=root))
+            return build_archive(resources, component, records, sha, scratch)
+    return build_archive(root, component, records, sha, scratch)
+
+
+def build_archive(root, component, records, sha, scratch):
     help_files = {name: (root / name).read_bytes() for name in MEMBERS[1:-1]}
     require(all(help_files.values()), "empty help resource")
     help_files[DB_MEMBER] = validate_database(root / DB_MEMBER)
     results = []
+    dlls = {}
     for arch, machine in MACHINES.items():
         row = records[arch]
         require(row["commit"] == sha and row["file"] == MEMBERS[0] and row.get("clean_nonqa") is True,
@@ -81,18 +94,22 @@ def qualify(root, component, manifest, sha, scratch):
         require(struct.unpack_from("<H", dll, pe + 22)[0] & 0x2000, "PE is not a DLL")
         require(not any(marker in dll or marker.decode().encode("utf-16le") in dll for marker in MARKERS),
                 "runner-only marker in package input")
-        contents = {MEMBERS[0]: dll, **help_files}
-        name = "foo_discogger_mod_" + ("x86" if arch == "Win32" else "x64") + ".fb2k-component"
-        path = scratch / name
-        with zipfile.ZipFile(path, "x", compression=zipfile.ZIP_STORED) as archive:
-            for member in MEMBERS:
-                archive.writestr(zipfile.ZipInfo(member, (1980, 1, 1, 0, 0, 0)), contents[member])
-        with zipfile.ZipFile(path, "r") as archive:
-            require(archive.namelist() == list(MEMBERS) and archive.testzip() is None, "invalid archive members/CRC")
-            require(all(archive.read(member) == contents[member] for member in MEMBERS), "archive readback mismatch")
+        dlls[arch] = dll
+
+    contents = {MEMBERS[0]: dlls["Win32"], **help_files, "x64/" + MEMBERS[0]: dlls["x64"]}
+    name = "foo_discogger_lxsdd_R91.fb2k-component"
+    path = scratch / name
+    with zipfile.ZipFile(path, "x", compression=zipfile.ZIP_STORED) as archive:
+        for member, payload in contents.items():
+            archive.writestr(zipfile.ZipInfo(member, (1980, 1, 1, 0, 0, 0)), payload)
+    with zipfile.ZipFile(path, "r") as archive:
+        require(archive.namelist() == list(contents) and archive.testzip() is None, "invalid archive members/CRC")
+        require(all(archive.read(k) == v for k, v in contents.items()), "archive readback mismatch")
+    package_hash = digest(path.read_bytes())
+    for arch, dll in dlls.items():
         results.append({"architecture": arch, "file": name, "source_sha": sha,
                         "dll_sha256": digest(dll), "database_sha256": digest(help_files[DB_MEMBER]),
-                        "package_sha256": digest(path.read_bytes())})
+                        "package_sha256": package_hash})
     return results
 
 
@@ -134,8 +151,12 @@ def selftest():
         require(database.read_bytes() == seed, "seed mutated by packaging")
         with tempfile.TemporaryDirectory(dir=root) as scratch:
             packages = qualify(root, component, records, sha, Path(scratch))
+            require(len(packages) == 2 and len(list(Path(scratch).iterdir())) == 1, "expected one universal package")
+            require(packages[0]["package_sha256"] == packages[1]["package_sha256"], "architecture package split")
             for package in packages:
                 with zipfile.ZipFile(Path(scratch) / package["file"]) as archive:
+                    slot = ("x64/" if package["architecture"] == "x64" else "") + MEMBERS[0]
+                    require(digest(archive.read(slot)) == package["dll_sha256"], "incorrect DLL slot")
                     require(archive.read(DB_MEMBER) == seed, "database absent or changed in archive")
                 require(package["database_sha256"] == digest(seed), "database hash mismatch")
         bad = [records[:1], [records[0], records[0]],
@@ -211,13 +232,14 @@ def main():
     component = runner / "discogger-sdk-probe" / "foobar2000" / "foo_discogger"
     manifest = json.loads((runner / "discogger-native-build-manifest.json").read_text(encoding="utf-8-sig"))
     with tempfile.TemporaryDirectory(prefix="discogger-package-qa-", dir=runner) as scratch:
-        resources = Path(scratch) / "source-resources"
-        resources.mkdir()
-        # Package the exact Git blobs, not checkout-dependent CRLF conversions.
-        for member in MEMBERS[1:]:
-            (resources / member).write_bytes(subprocess.check_output(["git", "show", f"{sha}:{member}"], cwd=root))
-        results = qualify(resources, component, manifest, sha, Path(scratch))
-        # Test the clean DLL and SQLite sidecar extracted from each actual archive,
+        results = qualify(root, component, manifest, sha, Path(scratch))
+        # A private delivery must be byte-identical to the package under host test.
+        if upgrade:
+            delivery = runner / "discogger-download"
+            if delivery.exists():
+                require(digest((delivery / results[0]["file"]).read_bytes()) == results[0]["package_sha256"],
+                        "download differs from qualified universal package")
+        # Test the clean DLL and SQLite sidecar extracted from the universal archive,
         # before temporary package cleanup. No QA DLL or independently seeded DB.
         # Select the actual archive or the predecessor-to-mod host cycle.
         for record in results:

@@ -20,7 +20,7 @@ spec.loader.exec_module(package_host)
 BASE_SHA = '65d99aa91059a1dab4ed627422eab1bcb84d4b0a'
 BASE_TREE = '09cb80603d47d8799e7ee9cd58571c18545d71c1'
 BASE_VERSION = '1.0.22.3'
-MOD_VERSION = '1.0.22.4'
+MOD_VERSION = '1.0.22.91'
 MEMBERS = package_host.MEMBERS
 DB = package_host.DB
 require = package_host.require
@@ -173,7 +173,7 @@ def main(arch, package, archive_hash, dll_hash, db_hash):
     metadata = predecessor / 'manifest.json'
     old_folder = predecessor / 'members'
     old = exact_inventory(old_folder, json.loads(metadata.read_text(encoding='utf-8-sig')), arch)
-    new = package_host.unpack(package, archive_hash, dll_hash, db_hash)
+    new = package_host.unpack(package, archive_hash, dll_hash, db_hash, arch)
     clean_dll(new[MEMBERS[0]], arch)
     require(version(old_folder / MEMBERS[0]) == BASE_VERSION, 'incorrect predecessor version resource')
     installer = package_host.installer_path(runner, arch)

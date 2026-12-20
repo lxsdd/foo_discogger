@@ -55,11 +55,19 @@ def verify_installer_cache():
         print(f"DISCOGGER_PACKAGE_INSTALLER_{arch}=PASS", flush=True)
 
 
-def unpack(path, expected_archive, expected_dll, expected_db):
+X64_DLL = "x64/" + MEMBERS[0]
+
+
+def unpack(path, expected_archive, expected_dll, expected_db, arch):
+    require(arch in ("Win32", "x64"), "unsupported architecture")
     require(digest(path.read_bytes()) == expected_archive, "package hash mismatch")
     with zipfile.ZipFile(path) as archive:
-        require(archive.namelist() == list(MEMBERS) and archive.testzip() is None, "invalid package inventory")
+        require(archive.namelist() == [*MEMBERS, X64_DLL] and archive.testzip() is None, "invalid package inventory")
         data = {name: archive.read(name) for name in MEMBERS}
+        alternate = archive.read(X64_DLL)
+        require(data[MEMBERS[0]] and alternate and alternate != data[MEMBERS[0]], "missing or duplicate DLL")
+        if arch == "x64":
+            data[MEMBERS[0]] = alternate
     require(all(data.values()), "empty package member")
     require(digest(data[MEMBERS[0]]) == expected_dll and digest(data[DB]) == expected_db,
             "package member hash mismatch")
@@ -386,7 +394,7 @@ def qualify_host(arch, package, archive_hash, dll_hash, db_hash):
             "clean package host must not inherit live or QA state")
     runner = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     require(package.resolve(strict=True).is_relative_to(runner), "package outside runner temporary directory")
-    data = unpack(package, archive_hash, dll_hash, db_hash)
+    data = unpack(package, archive_hash, dll_hash, db_hash, arch)
     installer = installer_path(runner, arch)
     no_host()
     with tempfile.TemporaryDirectory(prefix="discogger-clean-package-host-", dir=runner) as temp:
@@ -479,23 +487,28 @@ def selftest():
             with zipfile.ZipFile(package, "w") as archive:
                 for name, value in entries:
                     archive.writestr(name, value)
-        write_archive(data.items())
+        entries64 = [*data.items(), (X64_DLL, b"native64")]
+        write_archive(entries64)
         expected = (digest(package.read_bytes()), digest(data[MEMBERS[0]]), digest(data[DB]))
-        assert unpack(package, *expected) == data
+        assert unpack(package, *expected, "Win32") == data
+        assert unpack(package, expected[0], digest(b"native64"), expected[2], "x64") == {**data, MEMBERS[0]: b"native64"}
         materialize(root / "extracted", data)
         assert all((root / "extracted" / n).read_bytes() == data[n] for n in MEMBERS)
-        def rejects(args):
+        def rejects(args, arch="Win32"):
             try:
-                unpack(package, *args)
+                unpack(package, *args, arch)
             except RuntimeError:
                 return
             raise AssertionError("unsafe archive accepted")
+        rejects(expected, "x64")
+        rejects(expected, "arm64")
         for i in range(3):
             bad = list(expected)
             bad[i] = "0" * 64
             rejects(bad)
-        for entries in (list(data.items())[:-1], list(data.items()) + [("../unexpected", b"x")],
-                        [(n, b"" if n == DB else b) for n, b in data.items()]):
+        for entries in (list(data.items()), entries64[:-2] + entries64[-1:], entries64 + [("../unexpected", b"x")],
+                        [*data.items(), (X64_DLL, data[MEMBERS[0]])],
+                        [(n, b"" if n == DB else b) for n, b in entries64]):
             write_archive(entries)
             rejects((digest(package.read_bytes()), *expected[1:]))
         pe = root / "host.exe"

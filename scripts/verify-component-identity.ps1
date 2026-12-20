@@ -36,18 +36,18 @@ function Assert-AboutMarkers([byte[]]$Bytes) {
 
 if ($SelfTest) {
     $fixture = @{
-        FileVersion = '1.0.22.4'; ProductVersion = '1.0.22.4'
+        FileVersion = '1.0.22.91'; ProductVersion = '1.0.22.91'
         OriginalFilename = 'foo_discogger.dll'; InternalName = 'foo_discogger'
         ProductName = 'foo_discogger'; CompanyName = 'dayuyu'
         FileDescription = 'Discogger - unofficial community mod for foobar2000'
         LegalCopyright = 'GNU Lesser General Public License (LGPL) 2026'
     }
-    Assert-IdentityMetadata $fixture '1.0.22.4'
+    Assert-IdentityMetadata $fixture '1.0.22.91'
     foreach ($name in @($fixture.Keys)) {
         $bad = $fixture.Clone()
         $bad[$name] = 'incorrect'
         $rejected = $false
-        try { Assert-IdentityMetadata $bad '1.0.22.4' } catch { $rejected = $true }
+        try { Assert-IdentityMetadata $bad '1.0.22.91' } catch { $rejected = $true }
         if (-not $rejected) { throw "Incorrect $name accepted." }
     }
     $markers = @('Unofficial community mod by lxsdd', 'https://github.com/lxsdd/foo_discogger', 'Original author: dayuyu', 'https://github.com/ghDaYuYu/foo_discogger', 'Michael Pujos', 'zoomorph')
