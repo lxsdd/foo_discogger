@@ -3321,6 +3321,12 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
     pfc::array_t<Artist_ptr> two_artists;
     two_artists.append_single(first);
     two_artists.append_single(second);
+    second->name = first->name;
+    on_search_artist_done(two_artists, exact, false);
+    if (m_alist.Get_Artists().get_count() != 2 ||
+        m_alist.Get_Artists()[0]->id.equals(m_alist.Get_Artists()[1]->id))
+        throw std::runtime_error("R92 homonymous search artists lost independent identities");
+    second->name = "Second search match";
     on_search_artist_done(two_artists, exact, false);
     if (m_alist.Get_Artists().get_count() != 2 || m_dctree.Get_Size() != 3)
         throw std::runtime_error("Multi-artist auto-preview did not deduplicate and display three releases/masters.");

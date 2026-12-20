@@ -53,6 +53,9 @@ class CMatchReviewDialog : public CDialogImpl<CMatchReviewDialog>,
     fb2k::CDarkModeHooks m_dark;
 public:
     enum { IDD = IDD_DIALOG_MATCH_REVIEW };
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+    bool qa_cancel_on_open = false;
+#endif
     explicit CMatchReviewDialog(const pfc::string8& message) : m_message(message) {}
     BEGIN_MSG_MAP(CMatchReviewDialog)
         MESSAGE_HANDLER(WM_INITDIALOG, OnInitDialog)
@@ -77,6 +80,10 @@ public:
         const HWND edit = GetDlgItem(IDC_EDIT_MATCH_REVIEW);
         ::SetFocus(edit);
         ::SendMessageW(edit, EM_SETSEL, 0, 0);
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+        if (qa_cancel_on_open && !::PostMessageW(m_hWnd, WM_COMMAND, IDCANCEL, 0))
+            EndDialog(-1);
+#endif
         return FALSE;
     }
     LRESULT OnSelectAll(WORD, WORD, HWND, BOOL&) {
@@ -746,6 +753,62 @@ static void runner_qa_release_totals_matching(metadb_handle_list_cref files) {
         check_album("12", MATCH_SUCCESS);
         check_album("13", MATCH_FAIL);
         check_album("12", MATCH_SUCCESS);
+        // R92: exercise full editions with a bonus track, and four discs
+        // whose track numbers restart. Reverse file order to exclude a
+        // positional fallback. One inconsistent final row vetoes approval.
+        const auto check_edition = [&](size_t discs, size_t per_disc, bool conflict) {
+            const size_t count = discs * per_disc;
+            auto edition = std::make_shared<Release>("411092");
+            edition->loaded = edition->loaded_preview = true;
+            metadb_handle_list selection;
+            auto hints = metadb_hint_list_v3::create();
+            for (size_t d = 0; d < discs; ++d) {
+                auto part = std::make_shared<ReleaseDisc>();
+                part->disc_number = static_cast<int>(d + 1);
+                for (size_t t = 0; t < per_disc; ++t) {
+                    const size_t row = d * per_disc + t;
+                    auto item = std::make_shared<ReleaseTrack>();
+                    item->track_number = static_cast<int>(row + 1);
+                    item->disc_track_number = static_cast<int>(t + 1);
+                    part->tracks.append_single(item);
+                    pfc::string8 location = path;
+                    location << ".r92-" << std::to_string(count).c_str() << "-" << std::to_string(row).c_str();
+                    auto handle = metadb::get()->handle_create(playable_location_impl(location, 0));
+                    selection.add_item(handle);
+                    file_info_impl info;
+                    const size_t target = count - 1 - row;
+                    info.meta_set("DISCNUMBER", std::to_string(1 + target / per_disc).c_str());
+                    info.meta_set("TRACKNUMBER", std::to_string(1 + target % per_disc).c_str());
+                    info.meta_set("TOTALDISCS", std::to_string(discs).c_str());
+                    info.meta_set("TOTALTRACKS", std::to_string(
+                        conflict && row + 1 == count ? per_disc - 1 : per_disc).c_str());
+                    info.set_length(180);
+                    hints->add_hint_forced(handle, info, stats, true);
+                }
+                edition->discs.append_single(part);
+            }
+            hints->on_done();
+            CONF.match_tracks_using_number = true;
+            CONF.match_tracks_using_duration = false;
+            CONF.assume_tracks_sorted = false;
+            TagWriter candidate(std::make_shared<file_info_manager>(selection), edition);
+            candidate.match_tracks();
+            if (candidate.m_match_status != (conflict ? MATCH_FAIL : MATCH_SUCCESS) ||
+                candidate.m_track_mappings.get_count() != count)
+                throw std::runtime_error("R92 edition approval mismatch");
+            for (size_t row = 0; row < count; ++row) {
+                const auto& mapped = candidate.m_track_mappings[row];
+                const size_t target = count - 1 - row;
+                if (mapped.enabled == conflict || mapped.file_index != row ||
+                    (!conflict && (mapped.discogs_disc != static_cast<int>(target / per_disc) ||
+                                   mapped.discogs_track != static_cast<int>(target % per_disc))))
+                    throw std::runtime_error("R92 edition mapping mismatch");
+            }
+        };
+        for (bool conflict : {false, true, false}) {
+            check_edition(1, 13, conflict);
+            check_edition(4, 3, conflict);
+        }
     } catch (...) {
         hint(files[0], original);
         throw;
@@ -1143,6 +1206,13 @@ static void runner_qa_duration_domain_matching(metadb_handle_list_cref files) {
                   "Shared Title", "Shared Title", nullptr, nullptr, nullptr, first, second, extra);
         };
         credit_case("Alpha", "Beta", MATCH_SUCCESS);
+        // Homonymous credits cannot resolve equal title and duration by name.
+        credit_b->name = "Alpha";
+        check(300, 300, 300, 300, 0, 0, MATCH_FAIL, false, false, true,
+              "Shared Title", "Shared Title", nullptr, nullptr, nullptr, nullptr,
+              false, review_reason::none, "Shared Title", "Shared Title",
+              nullptr, nullptr, nullptr, "Alpha", "Alpha");
+        credit_b->name = "Beta";
         // Same-title compilation rows: known explicit single track credits
         // distinguish otherwise equal duration candidates.
         check(300, 300, 300, 300, 0, 0, MATCH_SUCCESS, false, true, true,
@@ -2409,6 +2479,14 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 throw std::runtime_error("Native visible match review lost manual or unavailable pair identity");
             // Instantiate the exact production dialog class with real HWNDs.
             const pfc::string8 snapshot = dialog.review_pair_message(0);
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                CMatchReviewDialog modal(snapshot);
+                modal.qa_cancel_on_open = true;
+                if (modal.DoModal(dialog.m_hWnd) != IDCANCEL ||
+                    !dialog.review_pair_message(0).equals(snapshot) ||
+                    writer->m_track_mappings[0] != manual)
+                    throw std::runtime_error("R92 review cancellation changed the manual pair");
+            }
             CMatchReviewDialog view(snapshot);
             if (!view.Create(dialog.m_hWnd))
                 throw std::runtime_error("Native match review dialog creation failed");
