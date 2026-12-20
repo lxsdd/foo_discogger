@@ -84,7 +84,15 @@ try {
     # The historical script's ordinary build has no QA macro in a fresh step.
     # -CleanNonQa would require an unnecessary prior QA build; independently
     # verify actual version, PE and absence of QA markers below instead.
-    & (Join-Path $source 'scripts/build-component-dll.ps1')
+    # The pinned 1.0.22.3 builder reads only GITHUB_SHA for its manifest.
+    # Scope the legacy input to that invocation, including failure paths.
+    $savedGitHubSha = $env:GITHUB_SHA
+    try {
+        $env:GITHUB_SHA = $pin
+        & (Join-Path $source 'scripts/build-component-dll.ps1')
+    } finally {
+        $env:GITHUB_SHA = $savedGitHubSha
+    }
     $oldRecords = @(Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json)
     if ($oldRecords.Count -ne 2) { throw 'Incomplete predecessor manifest.' }
     New-Item -ItemType Directory -Path $output | Out-Null

@@ -3750,6 +3750,13 @@ upgrade_host = (root / "scripts/host-discogger-upgrade.py").read_text(encoding="
 assert "65d99aa91059a1dab4ed627422eab1bcb84d4b0a" in predecessor_builder and "65d99aa91059a1dab4ed627422eab1bcb84d4b0a" in upgrade_host
 assert "09cb80603d47d8799e7ee9cd58571c18545d71c1" in predecessor_builder and "09cb80603d47d8799e7ee9cd58571c18545d71c1" in upgrade_host
 assert "git -C $repo archive" in predecessor_builder and "Current DLL restoration failed" in predecessor_builder
+legacy_build = predecessor_builder.split("$env:SOURCE_SHA = $pin", 1)[1].split("$oldRecords =", 1)[0]
+assert [line.strip() for line in legacy_build.splitlines() if line.strip() and not line.strip().startswith("#")] == [
+    "$savedGitHubSha = $env:GITHUB_SHA", "try {", "$env:GITHUB_SHA = $pin",
+    "& (Join-Path $source 'scripts/build-component-dll.ps1')", "} finally {",
+    "$env:GITHUB_SHA = $savedGitHubSha", "}",
+]
+assert "$records[0].commit -cne $pin" in predecessor_builder
 assert "python3 scripts/host-discogger-upgrade.py --selftest" in validation
 assert validation.index("HARD GATE - local clean non-QA install-package readback (no artifacts)") < validation.index("Build exact 1.0.22.3 predecessor locally (no artifacts)") < validation.index("HARD GATE - actual clean predecessor-to-mod database upgrade (no artifacts)")
 assert "python scripts/qualify-component-package.py --upgrade" in validation
