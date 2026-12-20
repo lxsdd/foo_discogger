@@ -77,7 +77,14 @@ def verify_final(folder):
     expected[("DISCOGGER_QA_PARTIAL", "FIRST")] += 1
     check(expected == Counter(reader["id3_txxx_values"](after)), "partial MP3 delta mismatch")
     before = (folder / "cycle.flac.baseline").read_bytes()
-    after = (folder / "synthetic-embedded.flac").read_bytes()
+    check((folder / "observation-pre-commit.flac").read_bytes() == before,
+          "precommit interruption changed FLAC")
+    for name, icon in (("observation-post-commit.flac", False), ("synthetic-embedded.flac", True)):
+        verify_images(before, (folder / name).read_bytes(), icon)
+    print("R93_PARTIAL_MP3_AND_EMBEDDED_FLAC_READBACK=PASS")
+
+
+def verify_images(before, after, icon):
     check(tail(before) == tail(after), "embedded artwork changed audio")
     first, second = map(reader["flac_blocks"], (before, after))
     original, updated = map(reader["single_flac_vorbis_fields"], (first, second))
@@ -85,10 +92,16 @@ def verify_final(folder):
           "embedded artwork changed tags")
     covers = list(map(picture, first.pop(6)))
     check(len(covers) == 1 and covers[0][0] == 3, "unexpected source covers")
-    check(Counter(map(picture, second.pop(6))) == Counter([covers[0], (4, covers[0][1])]),
+    actual = list(map(picture, second.pop(6)))
+    if icon:
+        icons = [data for kind, data in actual if kind == 1]
+        check(len(icons) == 1 and icons[0].startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+              and icons[0][16:24] == (32).to_bytes(4, "big") * 2,
+              "expected one 32x32 PNG file icon")
+        actual.remove((1, icons[0]))
+    check(Counter(actual) == Counter([covers[0], (4, covers[0][1])]),
           "embedded front/back image mismatch")
     reader["verify_original_flac_blocks"](first, second)
-    print("R93_PARTIAL_MP3_AND_EMBEDDED_FLAC_READBACK=PASS")
 
 
 if __name__ == "__main__":
