@@ -115,8 +115,10 @@ inline unsigned discogs_429_retry_delay_ms(unsigned attempt,
 // Optional broad searches must not multiply requests after authorization
 // denial or exhausted rate limits. Other optional errors can be contained
 // while retaining already parsed original candidates.
+inline bool retryable_discogs_server_status(int status) noexcept;
 inline bool stop_optional_discovery_on_http_status(int status) noexcept {
-    return status == 401 || status == 403 || status == 429;
+    return status == 401 || status == 403 || status == 429 ||
+           retryable_discogs_server_status(status);
 }
 
 // Keep original structured Discogs search failures actionable after the
@@ -190,6 +192,14 @@ inline bool retryable_discogs_server_status(int status) noexcept {
 }
 inline unsigned transient_server_retry_delay_ms(unsigned attempt) noexcept {
     return attempt == 1 ? 750u : attempt == 2 ? 1500u : 0u;
+}
+inline unsigned server_retry_delay_ms(unsigned attempt, std::string_view header) noexcept {
+    const unsigned fallback = transient_server_retry_delay_ms(attempt);
+    if (!fallback || header.empty()) return fallback;
+    std::size_t seconds = 0;
+    if (!parse_discogs_rate_header(header, 60, seconds)) return 0;
+    const unsigned requested = static_cast<unsigned>(seconds * 1000u);
+    return requested > fallback ? requested : fallback;
 }
 // Optional preview fetches consume only an unambiguous complete HTTP success,
 // never a 404/429 JSON error document or a 206 partial body.

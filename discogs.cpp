@@ -3633,19 +3633,25 @@ void Discogs::Artist::load_releases(threaded_process_status &p_status, abort_cal
 	bool offline_can_overwrite = ol::can_ovr();
 	bool expired = false;
 	pfc::string8 n8_rel_path;
-	bool offline_avail_data = ol::is_data_avail(id, "", ol::GetFrom::ArtistReleases, n8_rel_path, true, expired);
+	p_abort.check();
+    const auto memory_age = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::steady_clock::now() - releases_loaded_at);
+    const auto lifetime = discogger_cache::ttl(discogger_cache::group::artist_releases,
+            CONF.artist_release_cache_hours, CONF.expiration_enabled(), CONF.expiration_days());
+    // A network snapshot has no disk timestamp dependency. Disk snapshots
+    // and forced refreshes still need the path for validation or writes.
+    if (discogger_cache::fresh_network_releases(loaded_releases, releases_loaded_from_disk,
+            offline_can_overwrite || explicit_refresh, memory_age, lifetime)) return;
+    bool offline_avail_data = ol::is_data_avail(id, "", ol::GetFrom::ArtistReleases, n8_rel_path, true, expired);
 
 	bool btransient = !(offline_can_read && offline_avail_data) || offline_can_overwrite || explicit_refresh;
 	bool db_ready = false;
 
     btransient &= !db_ready;
 
-    const auto memory_age = std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::steady_clock::now() - releases_loaded_at);
     if (discogger_cache::reuse_artist_releases(loaded_releases, releases_loaded_from_disk,
         offline_can_read, offline_avail_data, offline_can_overwrite || explicit_refresh, memory_age,
-        discogger_cache::ttl(discogger_cache::group::artist_releases,
-            CONF.artist_release_cache_hours, CONF.expiration_enabled(), CONF.expiration_days()))) {
+        lifetime)) {
         return;
     }
 

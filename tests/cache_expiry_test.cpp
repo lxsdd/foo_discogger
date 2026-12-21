@@ -7,6 +7,13 @@
 #undef max
 using namespace std::chrono;
 int main() {
+    using discogger_cache::fresh_network_releases;
+    assert(fresh_network_releases(true,false,false,3599s,1h));
+    assert(!fresh_network_releases(true,false,false,3600s,1h));
+    assert(!fresh_network_releases(true,true,false,1s,1h));
+    assert(!fresh_network_releases(true,false,true,1s,1h));
+    assert(!fresh_network_releases(false,false,false,0s,1h));
+    assert(!fresh_network_releases(true,false,false,-1s,1h));
     using discogger_cache::group;
     using discogger_cache::ttl;
     using discogger_cache::expired;

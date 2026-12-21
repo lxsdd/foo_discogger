@@ -870,7 +870,9 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
                 // remaining optional requests rather than multiplying 429s.
                 p_abort.check();
                 if (discogger_net::stop_optional_discovery_on_http_status(e.get_status())) {
-                    p_status.set_item("Discogs rate limit or authorization blocked optional search; preserving results.");
+                    p_status.set_item(discogger_net::retryable_discogs_server_status(e.get_status())
+                        ? "Discogs unavailable; stopping optional queries and preserving results."
+                        : "Discogs rate limit or authorization blocked optional search; preserving results.");
                     budget.stop();
                     break;
                 }

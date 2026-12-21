@@ -525,7 +525,7 @@ assert "Native nested version and display-credit boundary gate failed." in (root
 assert "haystack.find(needle)" not in confidence
 
 assert "plausible_original_release_group_title(" in plan
-assert "if (key.size() < 3) return plan;" in plan
+assert "if (!substantive_hint(key)) return plan;" in plan
 assert "title-only discovery (review required)" in plan
 # Authenticated Discogs probe for 2783977 established the dedicated
 # artist+release_title+type index where broad "Sun & Moon" pages 1-2 failed.

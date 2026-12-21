@@ -10,6 +10,13 @@ int main() {
     assert(parse_http_status_code("HTTP/1.1 503 Service Unavailable\r\n") == 503);
     using discogger_net::retryable_discogs_server_status;
     using discogger_net::transient_server_retry_delay_ms;
+    using discogger_net::server_retry_delay_ms;
+    assert(server_retry_delay_ms(1, "") == 750);
+    assert(server_retry_delay_ms(2, "1") == 1500);
+    assert(server_retry_delay_ms(1, "60") == 60000);
+    assert(server_retry_delay_ms(1, "61") == 0);
+    assert(server_retry_delay_ms(2, "10s") == 0);
+    assert(server_retry_delay_ms(3, "5") == 0);
     for (int status : {500, 502, 503, 504}) assert(retryable_discogs_server_status(status));
     for (int status : {0, 200, 201, 301, 400, 401, 403, 404, 408, 409, 425, 429, 501, 505, 599})
         assert(!retryable_discogs_server_status(status));
@@ -143,8 +150,8 @@ int main() {
     assert(discogs_429_retry_delay_ms(1, "1junk") == 0u);
     assert(discogs_429_retry_delay_ms(1, "18446744073709551616") == 0u);
     using discogger_net::stop_optional_discovery_on_http_status;
-    for (int status : {401, 403, 429}) assert(stop_optional_discovery_on_http_status(status));
-    for (int status : {0, 200, 400, 404, 408, 500, 503})
+    for (int status : {401, 403, 429, 500, 502, 503, 504}) assert(stop_optional_discovery_on_http_status(status));
+    for (int status : {0, 200, 400, 404, 408, 501})
         assert(!stop_optional_discovery_on_http_status(status));
     // Original structured search must preserve actionable HTTP failure
     // classes after the fetcher's bounded retries, never signed OAuth URLs.

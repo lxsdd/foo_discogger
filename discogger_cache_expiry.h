@@ -21,6 +21,11 @@ inline bool expired(std::chrono::seconds age, std::chrono::seconds lifetime) noe
 }
  // A disk-loaded list remains valid only while its original marker is fresh;
  // a network-loaded list has its own bounded in-memory lifetime.
+ inline bool fresh_network_releases(bool loaded, bool from_disk, bool refresh,
+                                    std::chrono::seconds age, std::chrono::seconds lifetime) noexcept {
+     return loaded && !from_disk && !refresh && age >= std::chrono::seconds::zero()
+         && !expired(age, lifetime);
+ }
  inline bool reuse_artist_releases(bool loaded, bool from_disk, bool disk_read_enabled,
                                    bool disk_current, bool force_overwrite,
                                    std::chrono::seconds memory_age,

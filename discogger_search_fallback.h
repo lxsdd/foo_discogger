@@ -675,6 +675,19 @@ inline std::string encode_fallback_query(const fallback_candidate& candidate) {
 // At most three bounded fallback *queries*, after an empty original
 // search or one with no plausible release-title match: a dedicated artist +
 // release_title lookup, an optional partner/title hint, and broad discovery.
+// Count UTF-8 start bytes, so a single multibyte symbol cannot trigger
+// three extra searches. The user's original query is never filtered.
+inline bool substantive_hint(std::string_view text) noexcept {
+    unsigned count = 0;
+    unsigned multibyte = 0;
+    for (unsigned char ch : text) {
+        if ((ch & 0xc0) == 0x80) continue;
+        if (ch >= 0xc2) ++multibyte;
+        if (++count == 3) return true;
+    }
+    // Preserve compact two-character titles such as Japanese place names.
+    return multibyte == 2;
+}
 // All remain review-only.
 // No unqualified short/empty title or broad artist-only search.
 inline std::vector<fallback_candidate> build_fallback_plan(
@@ -688,9 +701,9 @@ inline std::vector<fallback_candidate> build_fallback_plan(
     // A short release title (e.g. "EP") cannot anchor a useful fallback.
     // Prefer a substantive track title in that case, but NEVER feed it into
     // Discogs' release-title filter: track and release titles are not the same.
-    const bool using_track_title = requested_title.size() < 3;
+    const bool using_track_title = !substantive_hint(requested_title);
     const std::string key = using_track_title ? requested_track : requested_title;
-    if (key.size() < 3) return plan;
+    if (!substantive_hint(key)) return plan;
     const std::string partner = trailing_collaborator(initial_artist);
     if (!using_track_title) {
         // The dedicated release_title index is distinct from the original
@@ -709,7 +722,7 @@ inline std::vector<fallback_candidate> build_fallback_plan(
     // A collaboration already uses its three distinct phases, so do not
     // displace its partner/title query or exceed the provider budget.
     const std::string broad = without_terminal_mix_suffix(key);
-    if (!using_track_title && partner.empty() && broad.size() >= 3 &&
+    if (!using_track_title && partner.empty() && substantive_hint(broad) &&
         broad != key && !plan.empty()) {
         plan.push_back({"artist and base release title (review required)",
             "", "", release_discovery_artist(initial_artist), broad});
@@ -722,7 +735,7 @@ inline std::vector<fallback_candidate> build_fallback_plan(
     // Even when the partner text equals the title, these are two *different*
     // Discogs queries: q=partner&title=title versus q=title. Omitting the
     // broad request hides relevant releases after an empty partner search.
-    if (broad.size() >= 3) {
+    if (substantive_hint(broad)) {
         plan.push_back({using_track_title ? "track-title discovery (review required)"
                                           : "title-only discovery (review required)", broad, ""});
         // A Unicode-normalized spelling is a distinct, review-only search
@@ -732,7 +745,7 @@ inline std::vector<fallback_candidate> build_fallback_plan(
             [](unsigned char ch) { return ch >= 0x80; });
         if (non_ascii && plan.size() < 3) {
             const std::string folded = fold_title_words(broad);
-            if (folded.size() >= 3 && folded != ascii_lower(broad))
+            if (substantive_hint(folded) && folded != ascii_lower(broad))
                 plan.push_back({"unicode-folded title discovery (review required)",
                                 folded, ""});
         }

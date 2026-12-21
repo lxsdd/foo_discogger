@@ -297,7 +297,7 @@ void Fetcher::fetch_url_impl(const pfc::string8 &url, const pfc::string8 &params
 				if (error_code != 200) {
 					const bool is_search = url.find_first("search") != SIZE_MAX;
 					pfc::string8 msg_status;
-					msg_status << (is_search ? "Search HTTP error status: " : "HTTP error status: ") << status;
+					msg_status << (is_search ? "Search HTTP error status: " : "HTTP error status: ") << error_code;
 					log_msg(msg_status);
 					switch (error_code) {
 					case 404:
@@ -311,7 +311,9 @@ void Fetcher::fetch_url_impl(const pfc::string8 &url, const pfc::string8 &params
 					case 0:
 						throw http_exception(0, "Malformed HTTP status line");
 					default:
-						throw http_exception(error_code);
+						if (discogger_net::retryable_discogs_server_status(error_code))
+                            r->get_http_header("Retry-After", retry_after_header);
+                        throw http_exception(error_code);
 					}
 				}
 
@@ -364,8 +366,8 @@ void Fetcher::fetch_url_impl(const pfc::string8 &url, const pfc::string8 &params
                 // Retry only transient HTTP 5xx for the existing idempotent
                 // GET. Fail closed after two bounded, cancellation-aware
                 // delays; do not mask 401/403/404 or replace 429 handling.
-                const unsigned delay = discogger_net::transient_server_retry_delay_ms(
-                    static_cast<unsigned>(tries));
+                const unsigned delay = discogger_net::server_retry_delay_ms(
+                    static_cast<unsigned>(tries), retry_after_header.c_str());
                 if (!discogger_net::retryable_discogs_server_status(e.get_status()) ||
                     delay == 0) throw;
                 out.set_size(0);

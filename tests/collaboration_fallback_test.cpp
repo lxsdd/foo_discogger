@@ -8,6 +8,10 @@
 #include <vector>
 int main() {
     using namespace discogger_search;
+    assert(build_fallback_plan("Quivver", "\xc3\x89P", "").empty());
+    assert(build_fallback_plan("Matt Fax", "\xf0\x9f\x8e\xb5", "").empty());
+    assert(!build_fallback_plan("Quivver", "\xc3\x89P", "Only You").empty());
+    assert(!build_fallback_plan("Matt Fax", "\xc3\x89PA", "").empty());
     {
         // Review II F007: failed calls consume the same per-kind budget as
         // successful calls. The instance is shared by original/fallback phases.
