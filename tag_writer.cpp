@@ -528,9 +528,12 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
     track_lengths.reserve(ctracks);
     track_titles.reserve(ctracks);
     positions.reserve(ctracks);
+    std::vector<size_t> position_offsets;
+    position_offsets.reserve(release->discs.get_size());
     for (size_t d = 0; d < release->discs.get_size(); ++d) {
         const ReleaseDisc_ptr& disc = release->discs[d];
         if (!disc) return MATCH_FAIL;
+        position_offsets.push_back(positions.size());
         for (size_t j = 0; j < disc->tracks.get_size(); ++j) {
             const ReleaseTrack_ptr& track = disc->tracks[j];
             int seconds = 0;
@@ -670,13 +673,14 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
     if (joint == discogger_matching::joint_assignment_result::ambiguous) return MATCH_FAIL;
     // Unavailable or incompatible stronger evidence retains the existing
     // conservative route and its established final conflict diagnostics.
+    std::vector<int> deltas;
+    deltas.reserve(ctracks);
     for (size_t i = 0; i < citems; ++i) {
         const auto& captured = snapshot[i];
         int file_length = 0;
         if (!captured || !discogger_matching::rounded_duration(captured->get_length(), file_length))
             return MATCH_FAIL;
-        std::vector<int> deltas;
-        deltas.reserve(ctracks);
+        deltas.clear();
         for (const int length : track_lengths) {
             int difference = 0;
             if (!discogger_matching::duration_difference(file_length, length, difference))
@@ -690,13 +694,8 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
             const auto& mapping = mappings[i];
             if (mapping.file_index != i ||
                 !valid_enabled_track_mapping(release, mapping, citems)) return MATCH_FAIL;
-            for (size_t j = 0; j < positions.size(); ++j) {
-                if (positions[j].first == static_cast<size_t>(mapping.discogs_disc) &&
-                    positions[j].second == static_cast<size_t>(mapping.discogs_track)) {
-                    selected = j;
-                    break;
-                }
-            }
+            selected = position_offsets[static_cast<size_t>(mapping.discogs_disc)] +
+                static_cast<size_t>(mapping.discogs_track);
             selected = discogger_matching::numbered_nearest(deltas, claimed, selected);
         } else {
             selected = discogger_matching::unique_nearest_unclaimed(deltas, claimed);
@@ -737,6 +736,35 @@ int TagWriter::order_tracks_by_number(track_mappings_list_type &mappings, const 
 
     const size_t citems = snapshot.size();
     size_t missing = 0, ambiguous = 0;
+    // Small releases are cheaper to scan. Count usable inputs before
+    // building a per-call index so sparse selections avoid setup cost.
+    constexpr size_t index_threshold = 256;
+    bool indexed = false;
+    discogger_number_matching::position_index numbers;
+    if (citems >= index_threshold) {
+        size_t present = 0;
+        for (const auto& entry : snapshot) {
+            if (entry && entry->meta_get("TRACKNUMBER", 0) && ++present == index_threshold) {
+                indexed = true;
+                break;
+            }
+        }
+        if (indexed) {
+            numbers.reserve(citems);
+            size_t ordinal = 0;
+            for (size_t d = 0; d < release->discs.get_size(); ++d) {
+                const auto& part = release->discs[d];
+                if (!part) return MATCH_FAIL;
+                for (size_t j = 0; j < part->tracks.get_size(); ++j) {
+                    const auto& row = part->tracks[j];
+                    if (!row) return MATCH_FAIL;
+                    numbers.add(part->disc_number, row->track_number,
+                        row->disc_track_number, ++ordinal, d, j);
+                }
+            }
+        }
+    }
+    std::set<std::pair<size_t, size_t>> indexed_used;
     pfc::array_t<std::pair<size_t, size_t>> used;
     for (size_t i = 0; i < citems; ++i) {
         const auto& captured = snapshot[i];
@@ -761,17 +789,21 @@ int TagWriter::order_tracks_by_number(track_mappings_list_type &mappings, const 
             return MATCH_FAIL;
 
         discogger_number_matching::unique_number_match match;
-        size_t absolute_track_number = 0;
-        for (size_t d = 0; d < release->discs.get_size(); ++d) {
-            const ReleaseDisc_ptr& disc = release->discs[d];
-            if (!disc) return MATCH_FAIL;
-            for (size_t j = 0; j < disc->tracks.get_size(); ++j) {
-                const ReleaseTrack_ptr& track = disc->tracks[j];
-                if (!track) return MATCH_FAIL;
-                ++absolute_track_number;
-                match.consider(disc_number, track_number, disc->disc_number,
-                    track->track_number, track->disc_track_number,
-                    absolute_track_number, d, j);
+        if (indexed) {
+            match = numbers.find(disc_number, track_number);
+        } else {
+            size_t absolute_track_number = 0;
+            for (size_t d = 0; d < release->discs.get_size(); ++d) {
+                const ReleaseDisc_ptr& disc = release->discs[d];
+                if (!disc) return MATCH_FAIL;
+                for (size_t j = 0; j < disc->tracks.get_size(); ++j) {
+                    const ReleaseTrack_ptr& track = disc->tracks[j];
+                    if (!track) return MATCH_FAIL;
+                    ++absolute_track_number;
+                    match.consider(disc_number, track_number, disc->disc_number,
+                        track->track_number, track->disc_track_number,
+                        absolute_track_number, d, j);
+                }
             }
         }
 
@@ -787,15 +819,19 @@ int TagWriter::order_tracks_by_number(track_mappings_list_type &mappings, const 
         if (!match.unique()) return MATCH_FAIL;
         const size_t disc_index = match.disc_index();
         const size_t track_index = match.track_index();
-        for (size_t k = 0; k < used.get_count(); ++k) {
-            if (used[k].first == disc_index && used[k].second == track_index)
-                return MATCH_FAIL;
+        if (indexed) {
+            if (!indexed_used.emplace(disc_index, track_index).second) return MATCH_FAIL;
+        } else {
+            for (size_t k = 0; k < used.get_count(); ++k) {
+                if (used[k].first == disc_index && used[k].second == track_index)
+                    return MATCH_FAIL;
+            }
+            used.append_single(std::pair<size_t, size_t>(disc_index, track_index));
         }
         mappings[i].enabled = true;
         mappings[i].discogs_disc = disc_index;
         mappings[i].discogs_track = track_index;
         mappings[i].basis = discogger_match_policy::match_basis::number;
-        used.append_single(std::pair<size_t, size_t>(disc_index, track_index));
     }
     if (missing == citems) return MATCH_NA;
     if (missing || ambiguous) return match_partial;

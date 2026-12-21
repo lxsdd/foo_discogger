@@ -1233,11 +1233,12 @@ assert [(name, val) for name, val in assigned_ids if val == 2533] == [("IDC_PREV
 assert "IDC_PREVIEW_LEADING_TAG_RULE" in resource_file
 assert [(name, val) for name, val in assigned_ids if val == 2534] == [("IDC_BTN_MATCH_REVIEW", 2534)]
 assert "IDC_BTN_MATCH_REVIEW" in resource_file
-assert [(name, val) for name, val in assigned_ids if 2535 <= val <= 2538] == [
+assert [(name, val) for name, val in assigned_ids if 2535 <= val <= 2539] == [
     ("IDC_STATIC_REVIEW_INTRO", 2535), ("IDC_EDIT_MATCH_REVIEW", 2536),
-    ("IDC_STATIC_REVIEW_FOOTER", 2537), ("IDC_BTN_REVIEW_SELECT_ALL", 2538)
+    ("IDC_STATIC_REVIEW_FOOTER", 2537), ("IDC_BTN_REVIEW_SELECT_ALL", 2538),
+    ("IDC_BTN_REVIEW_COPY_ALL", 2539)
 ]
-assert re.search(r"^\s*#define\s+_APS_NEXT_CONTROL_VALUE\s+2539\s*$", resource_header, re.M)
+assert re.search(r"^\s*#define\s+_APS_NEXT_CONTROL_VALUE\s+2540\s*$", resource_header, re.M)
 assert re.search(r"^\s*#define\s+_APS_NEXT_RESOURCE_VALUE\s+403\s*$", resource_header, re.M)
 assert re.findall(r"^\s*#define\s+([A-Z][A-Z0-9_]+)\s+402\s*$", resource_header, re.M) == ["IDD_DIALOG_MATCH_REVIEW"]
 assert "IDD_DIALOG_MATCH_REVIEW DIALOGEX" in resource_file

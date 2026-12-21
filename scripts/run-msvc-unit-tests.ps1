@@ -68,6 +68,7 @@ $Sources = @(
     'thumbnail_bounds_test.cpp',
     'file_size_units_test.cpp',
     'sqlite_symbol_namespace_test.cpp',
+    'number_index_benchmark.cpp',
     'interruptible_wait_test.cpp'
 )
 $Commands = [System.Collections.Generic.List[string]]::new()
@@ -83,7 +84,8 @@ foreach ($file in $Sources) {
     if (-not (Test-Path -LiteralPath $source)) { throw "Missing unit source: $source" }
     $exe = Join-Path $Work "$stem.exe"
     $obj = Join-Path $Work "$stem.obj"
-    $Commands.Add("cl /nologo /std:c++17 /EHsc /W4 /WX /Fo:`"$obj`" /Fe:`"$exe`" `"$source`"")
+    $optimization = if ($file -eq 'number_index_benchmark.cpp') { '/O2' } else { '' }
+    $Commands.Add("cl /nologo /std:c++17 /EHsc /W4 /WX $optimization /Fo:`"$obj`" /Fe:`"$exe`" `"$source`"")
     $Commands.Add('if errorlevel 1 exit /b 93')
     $Commands.Add("`"$exe`"")
     $Commands.Add('if errorlevel 1 exit /b 94')

@@ -1,6 +1,8 @@
 #pragma once
 #include <cstddef>
 #include <limits>
+#include <cstdint>
+#include <unordered_map>
 
 // Missing DISCNUMBER and multiple numbering conventions can identify more
 // than one release track. Never silently choose the first matching track.
@@ -97,5 +99,39 @@ private:
     std::size_t matches_ = 0;
     std::size_t disc_index_ = 0;
     std::size_t track_index_ = 0;
+};
+// Per-match index. A row can use global, disc-relative and absolute
+// numbers. Insert each distinct key only once per row, retaining collisions
+// across rows so that ambiguous numbering still requires independent evidence.
+class position_index {
+    using key_type = std::uint64_t;
+    std::unordered_map<key_type, unique_number_match> entries_;
+    static key_type key(int disc, int track) noexcept {
+        return (static_cast<key_type>(disc) << 32) | static_cast<unsigned>(track);
+    }
+public:
+    void reserve(std::size_t count) {
+        if (count <= entries_.max_size() / 4) entries_.reserve(count * 4);
+    }
+    void add(int disc, int track, int local, std::size_t absolute,
+             std::size_t d, std::size_t t) {
+        const auto insert = [&](int requested_disc, int number) {
+            entries_[key(requested_disc, number)].consider(
+                requested_disc, number, disc, track, local, absolute, d, t);
+        };
+        for (int number : {track, local == track ? 0 : local}) {
+            if (number <= 0) continue;
+            insert(0, number);
+            if (disc > 0) insert(disc, number);
+        }
+        if (absolute && absolute <= static_cast<std::size_t>((std::numeric_limits<int>::max)())) {
+            const int ordinal = static_cast<int>(absolute);
+            if (ordinal != track && ordinal != local) insert(0, ordinal);
+        }
+    }
+    unique_number_match find(int disc, int track) const {
+        const auto it = entries_.find(key(disc, track));
+        return it == entries_.end() ? unique_number_match{} : it->second;
+    }
 };
 } // namespace discogger_number_matching

@@ -61,6 +61,7 @@ public:
         MESSAGE_HANDLER(WM_INITDIALOG, OnInitDialog)
         MESSAGE_HANDLER(WM_CLOSE, OnClose)
         COMMAND_ID_HANDLER(IDC_BTN_REVIEW_SELECT_ALL, OnSelectAll)
+        COMMAND_ID_HANDLER(IDC_BTN_REVIEW_COPY_ALL, OnCopyAll)
         COMMAND_ID_HANDLER(IDOK, OnCloseCommand)
         COMMAND_ID_HANDLER(IDCANCEL, OnCloseCommand)
         CHAIN_MSG_MAP(CDialogResize<CMatchReviewDialog>)
@@ -70,6 +71,7 @@ public:
         DLGRESIZE_CONTROL(IDC_EDIT_MATCH_REVIEW, DLSZ_SIZE_X | DLSZ_SIZE_Y)
         DLGRESIZE_CONTROL(IDC_STATIC_REVIEW_FOOTER, DLSZ_SIZE_X | DLSZ_MOVE_Y)
         DLGRESIZE_CONTROL(IDC_BTN_REVIEW_SELECT_ALL, DLSZ_MOVE_Y)
+        DLGRESIZE_CONTROL(IDC_BTN_REVIEW_COPY_ALL, DLSZ_MOVE_Y)
         DLGRESIZE_CONTROL(IDOK, DLSZ_MOVE_X | DLSZ_MOVE_Y)
     END_DLGRESIZE_MAP()
     LRESULT OnInitDialog(UINT, WPARAM, LPARAM, BOOL&) {
@@ -85,6 +87,23 @@ public:
             EndDialog(-1);
 #endif
         return FALSE;
+    }
+    LRESULT OnCopyAll(WORD, WORD, HWND, BOOL&) {
+        // Copy the immutable review snapshot without moving the caret or scrolling.
+        bool copied = false;
+        try {
+            ClipboardHelper::OpenScope scope;
+            scope.Open(m_hWnd);
+            ClipboardHelper::SetString(m_message);
+            scope.Close();
+            copied = ::IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE;
+        } catch (...) {
+            copied = false;
+        }
+        uSetDlgItemText(m_hWnd, IDC_STATIC_REVIEW_FOOTER, copied ?
+            "Comparison copied. No tags were changed." :
+            "Copy failed. Select all and press Ctrl+C to try again.");
+        return 0;
     }
     LRESULT OnSelectAll(WORD, WORD, HWND, BOOL&) {
         const HWND edit = GetDlgItem(IDC_EDIT_MATCH_REVIEW);
@@ -808,6 +827,7 @@ static void runner_qa_release_totals_matching(metadb_handle_list_cref files) {
         for (bool conflict : {false, true, false}) {
             check_edition(1, 13, conflict);
             check_edition(4, 3, conflict);
+            check_edition(16, 16, conflict); // R94 indexed path and recovery
         }
     } catch (...) {
         hint(files[0], original);
@@ -2500,6 +2520,35 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                         (ES_READONLY | ES_MULTILINE | WS_VSCROLL | WS_TABSTOP) ||
                     !rendered.equals(snapshot.c_str()))
                     throw std::runtime_error("Native match review snapshot or read-only control mismatch");
+                const HWND copy_all = view.GetDlgItem(IDC_BTN_REVIEW_COPY_ALL);
+                RECT prior{}, expanded{}, copy_box{}, close_box{};
+                if (!::IsWindow(copy_all) || !::GetWindowRect(edit, &prior) ||
+                    !::GetWindowRect(view.m_hWnd, &expanded))
+                    throw std::runtime_error("R94 review controls unavailable");
+                ::SetWindowPos(view.m_hWnd, nullptr, 0, 0, expanded.right - expanded.left + 100,
+                    expanded.bottom - expanded.top + 60, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                if (!::GetWindowRect(edit, &expanded) || !::GetWindowRect(copy_all, &copy_box) ||
+                    !::GetWindowRect(view.GetDlgItem(IDOK), &close_box) ||
+                    expanded.right - expanded.left <= prior.right - prior.left ||
+                    expanded.bottom - expanded.top <= prior.bottom - prior.top ||
+                    copy_box.left >= copy_box.right || copy_box.right >= close_box.left ||
+                    copy_box.top < expanded.bottom)
+                    throw std::runtime_error("R94 review resize layout failed");
+                ::SendMessageW(edit, EM_SETSEL, 1, 4);
+                ::SendMessageW(view.m_hWnd, WM_COMMAND, MAKEWPARAM(IDC_BTN_REVIEW_COPY_ALL, BN_CLICKED),
+                    reinterpret_cast<LPARAM>(copy_all));
+                DWORD begin_sel = 0, end_sel = 0;
+                ::SendMessageW(edit, EM_GETSEL, reinterpret_cast<WPARAM>(&begin_sel),
+                    reinterpret_cast<LPARAM>(&end_sel));
+                const pfc::stringcvt::string_wide_from_utf8 expected_text(snapshot.c_str());
+                if (begin_sel != 1 || end_sel != 4 || !::OpenClipboard(view.m_hWnd))
+                    throw std::runtime_error("R94 copy lost selection or clipboard access");
+                const HANDLE text_data = ::GetClipboardData(CF_UNICODETEXT);
+                const auto* copied_text = text_data ? static_cast<const wchar_t*>(::GlobalLock(text_data)) : nullptr;
+                const bool equal_text = copied_text && wcscmp(copied_text, expected_text) == 0;
+                if (copied_text) ::GlobalUnlock(text_data);
+                ::CloseClipboard();
+                if (!equal_text) throw std::runtime_error("R94 review copy did not preserve the full snapshot");
                 const HWND select_all = view.GetDlgItem(IDC_BTN_REVIEW_SELECT_ALL);
                 if (!::IsWindow(select_all))
                     throw std::runtime_error("Native match review select-all control missing");

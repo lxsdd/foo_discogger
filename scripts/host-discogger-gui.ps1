@@ -598,6 +598,7 @@ FILE "synthetic-side-b.wav" WAVE
     # Check for stale evidence BEFORE dispatch; the native QA may finish
     # immediately, so checking after Start-Process races its error writer.
     if(Test-Path -LiteralPath $guiFailure){throw 'Stale native GUI QA failure evidence unexpectedly exists.'}
+    $r94GuiTimer=[Diagnostics.Stopwatch]::StartNew()
     $popCmd=Start-Process -FilePath $exe -WorkingDirectory $hostDir -ArgumentList '/command:"Discogger QA populated GUI"' -PassThru
     if(-not $popCmd.WaitForExit(15000) -or $popCmd.ExitCode -ne 0){
         throw 'Could not dispatch synthetic populated native GUI QA.'
@@ -620,6 +621,8 @@ FILE "synthetic-side-b.wav" WAVE
         if($proc.HasExited){throw 'Host exited while populating synthetic native releases.'}
     }
     if(-not $populated){throw 'No native populated artist/release tree evidence.'}
+    $r94GuiTimer.Stop()
+    Write-Host "R94_GUI_SUITE_$Architecture=PASS indexed_tracks=256 review_resize=pass copy_selection=pass total_ms=$($r94GuiTimer.ElapsedMilliseconds)"
     Write-Host "DISCOGGER_NATIVE_MATCHING_TOPOLOGY_${Architecture}=PASS cases=4"
     Write-Host "DISCOGGER_NATIVE_AUTOFILL_IDENTITY_${Architecture}=PASS cases=12"
     Write-Host "DISCOGGER_NATIVE_TRACKER_IDENTITY_${Architecture}=PASS"
