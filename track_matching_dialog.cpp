@@ -1,4 +1,9 @@
 #include "stdafx.h"
+#include "tests/native_stage_timings.h"
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+#include <future>
+#include <thread>
+#endif
 #include "resource.h"
 #include <gdiplus.h>
 #include <filesystem> //makeBuffer
@@ -810,18 +815,23 @@ static void runner_qa_release_totals_matching(metadb_handle_list_cref files) {
             CONF.match_tracks_using_number = true;
             CONF.match_tracks_using_duration = false;
             CONF.assume_tracks_sorted = false;
-            TagWriter candidate(std::make_shared<file_info_manager>(selection), edition);
-            candidate.match_tracks();
-            if (candidate.m_match_status != (conflict ? MATCH_FAIL : MATCH_SUCCESS) ||
-                candidate.m_track_mappings.get_count() != count)
-                throw std::runtime_error("R92 edition approval mismatch");
-            for (size_t row = 0; row < count; ++row) {
-                const auto& mapped = candidate.m_track_mappings[row];
-                const size_t target = count - 1 - row;
-                if (mapped.enabled == conflict || mapped.file_index != row ||
-                    (!conflict && (mapped.discogs_disc != static_cast<int>(target / per_disc) ||
-                                   mapped.discogs_track != static_cast<int>(target % per_disc))))
-                    throw std::runtime_error("R92 edition mapping mismatch");
+            const int passes = count == 256 && !conflict ? 15 : 1;
+            for (int pass = 0; pass < passes; ++pass) {
+                TagWriter candidate(std::make_shared<file_info_manager>(selection), edition);
+                const auto start = discogger_timing::clock_type::now();
+                candidate.match_tracks();
+                if (count == 256 && !conflict) discogger_timing::match.record(start);
+                if (candidate.m_match_status != (conflict ? MATCH_FAIL : MATCH_SUCCESS) ||
+                    candidate.m_track_mappings.get_count() != count)
+                    throw std::runtime_error("R92 edition approval mismatch");
+                for (size_t row = 0; row < count; ++row) {
+                    const auto& mapped = candidate.m_track_mappings[row];
+                    const size_t target = count - 1 - row;
+                    if (mapped.enabled == conflict || mapped.file_index != row ||
+                        (!conflict && (mapped.discogs_disc != static_cast<int>(target / per_disc) ||
+                                       mapped.discogs_track != static_cast<int>(target % per_disc))))
+                        throw std::runtime_error("R92 edition mapping mismatch");
+                }
             }
         };
         for (bool conflict : {false, true, false}) {
@@ -2507,7 +2517,9 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                     writer->m_track_mappings[0] != manual)
                     throw std::runtime_error("R92 review cancellation changed the manual pair");
             }
-            CMatchReviewDialog view(snapshot);
+            pfc::string8 unicode_review(snapshot);
+            unicode_review << "\r\nBj\xc3\xb6rk / \xe6\x9d\xb1\xe4\xba\xac";
+            CMatchReviewDialog view(unicode_review);
             if (!view.Create(dialog.m_hWnd))
                 throw std::runtime_error("Native match review dialog creation failed");
             try {
@@ -2518,7 +2530,7 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 if (!::IsWindow(edit) || !::IsWindow(view.GetDlgItem(IDOK)) ||
                     (style & (ES_READONLY | ES_MULTILINE | WS_VSCROLL | WS_TABSTOP)) !=
                         (ES_READONLY | ES_MULTILINE | WS_VSCROLL | WS_TABSTOP) ||
-                    !rendered.equals(snapshot.c_str()))
+                    !rendered.equals(unicode_review.c_str()))
                     throw std::runtime_error("Native match review snapshot or read-only control mismatch");
                 const HWND copy_all = view.GetDlgItem(IDC_BTN_REVIEW_COPY_ALL);
                 RECT prior{}, expanded{}, copy_box{}, close_box{};
@@ -2535,12 +2547,33 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                     copy_box.top < expanded.bottom)
                     throw std::runtime_error("R94 review resize layout failed");
                 ::SendMessageW(edit, EM_SETSEL, 1, 4);
+                // Simulate another desktop application holding the clipboard.
+                std::promise<bool> locked;
+                std::promise<void> release_lock;
+                auto unlocked = release_lock.get_future();
+                std::thread holder([&] {
+                    const bool acquired = ::OpenClipboard(nullptr) != FALSE;
+                    locked.set_value(acquired);
+                    if (acquired) {
+                        unlocked.wait_for(std::chrono::seconds(3));
+                        ::CloseClipboard();
+                    }
+                });
+                const bool acquired = locked.get_future().get();
+                ::SendMessageW(view.m_hWnd, WM_COMMAND, MAKEWPARAM(IDC_BTN_REVIEW_COPY_ALL, BN_CLICKED),
+                    reinterpret_cast<LPARAM>(copy_all));
+                release_lock.set_value();
+                holder.join();
+                pfc::string8 feedback;
+                uGetDlgItemText(view.m_hWnd, IDC_STATIC_REVIEW_FOOTER, feedback);
+                if (!acquired || feedback.find_first("Copy failed") != 0)
+                    throw std::runtime_error("Busy clipboard not reported");
                 ::SendMessageW(view.m_hWnd, WM_COMMAND, MAKEWPARAM(IDC_BTN_REVIEW_COPY_ALL, BN_CLICKED),
                     reinterpret_cast<LPARAM>(copy_all));
                 DWORD begin_sel = 0, end_sel = 0;
                 ::SendMessageW(edit, EM_GETSEL, reinterpret_cast<WPARAM>(&begin_sel),
                     reinterpret_cast<LPARAM>(&end_sel));
-                const pfc::stringcvt::string_wide_from_utf8 expected_text(snapshot.c_str());
+                const pfc::stringcvt::string_wide_from_utf8 expected_text(unicode_review.c_str());
                 if (begin_sel != 1 || end_sel != 4 || !::OpenClipboard(view.m_hWnd))
                     throw std::runtime_error("R94 copy lost selection or clipboard access");
                 const HANDLE text_data = ::GetClipboardData(CF_UNICODETEXT);
@@ -2562,7 +2595,7 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 if (length <= 0 || first != 0 || last != static_cast<DWORD>(length))
                     throw std::runtime_error("Native match review select-all command failed");
                 uGetDlgItemText(view.m_hWnd, IDC_EDIT_MATCH_REVIEW, rendered);
-                if (!rendered.equals(snapshot.c_str()))
+                if (!rendered.equals(unicode_review.c_str()))
                     throw std::runtime_error("Native match review selection changed snapshot");
             } catch (...) { view.DestroyWindow(); throw; }
             view.DestroyWindow();
@@ -3169,6 +3202,23 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 if (retired.hbmColor) DeleteObject(retired.hbmColor);
                 throw std::runtime_error("Presenter retained icon after destruction.");
             }
+            // Exercise the real mode handler and both list controls, without
+            // starting download workers, accepting changes or writing tags.
+            for (int pass = 0; pass < 30; ++pass) {
+                const auto start = discogger_timing::clock_type::now();
+                for (bool art : {true, false}) {
+                    reopened.CheckDlgButton(IDC_CHK_MNG_ARTWORK, art ? BST_CHECKED : BST_UNCHECKED);
+                    BOOL handled = FALSE;
+                    reopened.OnCheckManageArtwork(BN_CLICKED, IDC_CHK_MNG_ARTWORK, nullptr, handled);
+                    const auto visible = [&](int id) {
+                        return (::GetWindowLongPtr(reopened.GetDlgItem(id), GWL_STYLE) & WS_VISIBLE) != 0;
+                    };
+                    if (visible(IDC_UI_DC_ARTWORK_LIST) != art || visible(IDC_UI_LIST_DISCOGS) == art ||
+                        visible(IDC_BTN_WRITE_ARTWORK) != art || visible(IDC_BTN_WRITE_TAGS) == art)
+                        throw std::runtime_error("Artwork mode controls out of sync");
+                }
+                discogger_timing::toggle.record(start);
+            }
             log_msg("DISCOGGER_NATIVE_PREVIEW_OWNER_LIFETIME_QA=PASS");
         } catch (...) { reopened.DestroyWindow(); throw; }
         reopened.DestroyWindow();
@@ -3532,7 +3582,7 @@ void CTrackMatchingDialog::request_file_preview(size_t img_ndx, bool artist_art)
 	file_art_task->start(m_hWnd);
 }
 
-void CTrackMatchingDialog::process_artwork_preview_done(const Release_ptr& requested_release, size_t img_ndx, bool artist_art, std::uint64_t request_version, MemoryBlock callback_small_art, musicbrainz_info musicbrainz_mibs) {
+void CTrackMatchingDialog::process_artwork_preview_done(const Release_ptr& requested_release, size_t img_ndx, bool artist_art, std::uint64_t request_version, const MemoryBlock& callback_small_art, musicbrainz_info musicbrainz_mibs) {
 	// A completed worker may belong to a release that is no longer selected.
 	if (!m_remote_preview_versions.matches(img_ndx, artist_art, request_version) ||
 		!discogger_ui::preview_source_matches(requested_release, m_tag_writer->GetRelease(), static_cast<const metadb_handle_list*>(nullptr), static_cast<const metadb_handle_list*>(nullptr))) {

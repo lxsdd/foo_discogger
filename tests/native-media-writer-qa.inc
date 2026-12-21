@@ -1060,6 +1060,7 @@ void run_populated_search_gui_qa() {
     std::ofstream out(evidence);
     if (!out) throw std::runtime_error("Could not write synthetic GUI evidence.");
     out << "ARTISTS=1\\nRELEASES=5\\nTRACK_SELECTION_RECOVERY=PASS\\n";
+    discogger_timing::report(out);
     out << "CACHE_HITS=" << hits[0] << "," << hits[1] << "," << hits[2] << "," << hits[3] << "\n";
     out << "PREVIEW_RENDER=PASS shapes=3\n";
     out << "MEMORY_CACHE_LOOKUP=PASS checks=" << cache_checks << " reads=3000\\n";

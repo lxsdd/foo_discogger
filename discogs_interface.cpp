@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "tests/native_stage_timings.h"
 #include "discogger_search_fallback.h"
 #include "discogger_release_id.h"
 #include "discogger_search_transaction.h"
@@ -1602,16 +1603,23 @@ bool DiscogsInterface::delete_artist_cache(const pfc::string8& artist_id, const 
 #include <thread>
 void DiscogsInterface::runner_cache_profile(std::size_t (&hits)[4]) {
     set_cache_size(32);
-    reset_release_cache();
-    for (unsigned phase = 0; phase < 4; ++phase) {
-        if (phase == 3) reset_release_cache();
-        hits[phase] = 0;
-        for (unsigned i = 0; i < 32; ++i) {
-            // Half old and half new in phase two, old keys first.
-            const auto key = encode_mr(0, 830001 + i + (phase >= 2 ? 16 : 0));
-            if (get_release_from_cache_comp(key)) ++hits[phase];
-            else if (!get_release(key, true, false)) throw std::runtime_error("Cache fill failed");
+    for (unsigned pass = 0; pass < 30; ++pass) {
+        reset_release_cache();
+        for (unsigned phase = 0; phase < 4; ++phase) {
+            if (phase == 3) reset_release_cache();
+            const auto start = discogger_timing::clock_type::now();
+            hits[phase] = 0;
+            for (unsigned i = 0; i < 32; ++i) {
+                // Half old and half new in phase two, old keys first.
+                const auto key = encode_mr(0, 830001 + i + (phase >= 2 ? 16 : 0));
+                if (get_release_from_cache_comp(key)) ++hits[phase];
+                else if (!get_release(key, true, false)) throw std::runtime_error("Cache fill failed");
+            }
+            if (phase == 0) discogger_timing::cold.record(start);
+            if (phase == 1) discogger_timing::warm.record(start);
         }
+        if (hits[0] || hits[1] != 32 || hits[2] != 16 || hits[3])
+            throw std::runtime_error("Memory cache phase mismatch");
     }
     reset_release_cache();
 }

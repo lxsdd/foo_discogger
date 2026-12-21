@@ -1031,9 +1031,10 @@ print("PASS: native mapping menu immutable labels and mutable Win32 item buffer.
 
 # C++20 native UTF-8 filesystem and current libPPUI clipboard API contracts.
 cache_source = (root / 'ol_cache.h').read_text(encoding='utf-8-sig')
-assert 'const std::string utf8_path(u8str.begin(), u8str.end());' in cache_source
-assert 'folders.add_item(utf8_path.c_str());' in cache_source
-assert 'folders.add_item(u8str.c_str());' not in cache_source
+thumb_lookup = cache_source.split('get_thumbnail_cache_path_filenames(',1)[1].split('get_offline_pages_path(',1)[0]
+assert 'std::filesystem::u8path(n8_full_path.get_ptr())' in thumb_lookup
+assert 'is_regular_file(candidate, ec)' in thumb_lookup
+assert 'directory_iterator' not in thumb_lookup
 for native_dialog, count in [('find_release_tree.cpp', 2), ('preview_leading_tag_dialog.cpp', 1)]:
     source = (root / native_dialog).read_text(encoding='utf-8-sig')
     assert source.count('scope.Open(core_api::get_main_window());') == count, native_dialog
@@ -1653,16 +1654,16 @@ assert "const bool b_chk_exact_matches = decision.exact_only;" in frag
 assert "CheckDlgButton(IDC_CHK_ONLY_EXACT_MATCHES, BST_UNCHECKED);" in frag
 assert "alternative releases require review" in frag
 assert "m_alist.fill_artist_list(b_chk_exact_matches" in frag
-assert "const size_t incoming_exact = valid_count(valid_exact);" in frag
-assert "const size_t incoming_other = valid_count(valid_other);" in frag
+assert "unique = identities.size();" in frag
+assert "result[used++] = artist;" in frag
 # Invalid allocated artist IDs must be discarded before exact-only ranking,
 # cumulative append and native list/tree presentation. The runner exercises
 # empty-ID exact fallback plus an empty-ID late append against real Win32 UI.
 assert "const auto valid_rows =" in frag
 assert "discogger_search::artist_preview_identity(" in frag
 assert "if (artist && artist->id.get_length())" not in frag
-assert "const auto valid_exact = valid_rows(p_artist_exact_matches);" in frag
-assert "const auto valid_other = valid_rows(p_artist_other_matches);" in frag
+assert "const auto valid_exact = valid_rows(p_artist_exact_matches, incoming_exact);" in frag
+assert "const auto valid_other = valid_rows(p_artist_other_matches, incoming_other);" in frag
 assert frag.count("m_alist.set_artists(b_chk_exact_matches, append, nullptr, valid_exact, valid_other);") == 2
 assert 'empty_id_exact.append_single(std::make_shared<Artist>(""));' in searchdlg
 assert "Native empty-ID exact artist hid valid alternatives." in searchdlg

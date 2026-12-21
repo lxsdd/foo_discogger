@@ -764,8 +764,10 @@ int TagWriter::order_tracks_by_number(track_mappings_list_type &mappings, const 
             }
         }
     }
-    std::set<std::pair<size_t, size_t>> indexed_used;
-    pfc::array_t<std::pair<size_t, size_t>> used;
+    // One byte per release position. No per-match tree nodes or repeated
+    // scans of previously assigned files. Only unique matches reach this gate.
+    std::vector<unsigned char> used;
+    used.reserve(citems);
     for (size_t i = 0; i < citems; ++i) {
         const auto& captured = snapshot[i];
         if (!captured) return MATCH_FAIL;
@@ -819,15 +821,11 @@ int TagWriter::order_tracks_by_number(track_mappings_list_type &mappings, const 
         if (!match.unique()) return MATCH_FAIL;
         const size_t disc_index = match.disc_index();
         const size_t track_index = match.track_index();
-        if (indexed) {
-            if (!indexed_used.emplace(disc_index, track_index).second) return MATCH_FAIL;
-        } else {
-            for (size_t k = 0; k < used.get_count(); ++k) {
-                if (used[k].first == disc_index && used[k].second == track_index)
-                    return MATCH_FAIL;
-            }
-            used.append_single(std::pair<size_t, size_t>(disc_index, track_index));
-        }
+        const size_t ordinal = match.ordinal();
+        if (!ordinal) return MATCH_FAIL;
+        if (ordinal > used.size()) used.resize(ordinal);
+        if (used[ordinal - 1]) return MATCH_FAIL;
+        used[ordinal - 1] = 1;
         mappings[i].enabled = true;
         mappings[i].discogs_disc = disc_index;
         mappings[i].discogs_track = track_index;

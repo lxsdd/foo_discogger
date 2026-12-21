@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "tests/native_stage_timings.h"
 
 #include <GdiPlus.h>
 #include "libPPUI/gdiplus_helpers.h"
@@ -243,7 +244,7 @@ pfc::string8 round_file_size_units(size_t size) {
 }
 
 //generate cache thumbnails files and hbitmaps from artwork preview memoryblock
-imgpairs MemoryBlockToTmpBitmap(std::pair<pfc::string8, pfc::string8> n8_cache_paths, /*size_t pos,*/ MemoryBlock small_art) {
+imgpairs MemoryBlockToTmpBitmap(std::pair<pfc::string8, pfc::string8> n8_cache_paths, /*size_t pos,*/ const MemoryBlock& small_art) {
 
 	if (!small_art.get_count()) return imgpairs{ {nullptr, nullptr}, {nullptr, nullptr } };
 
@@ -334,7 +335,8 @@ imgpairs MemoryBlockToTmpBitmap(std::pair<pfc::string8, pfc::string8> n8_cache_p
 			return imgpairs{ {nullptr, nullptr}, {nullptr, nullptr } };
 		}
 
-		Bitmap bmMini(os_file_mini.wstring().c_str());
+		// The same pixels are already decoded in memory.
+		auto& bmMini = imgMini;
 
 		//Get hBmMini (48x48)
 		hres = bmMini.GetHBITMAP(Color(255, 255, 255)/*Color::Black*/, &hBmMini);
@@ -382,18 +384,46 @@ void runner_preview_geometry(const std::filesystem::path& folder) {
         bytes[26] = 1; bytes[28] = 24;
         field(38, 11811); field(42, 3780);
         for (size_t i = 56; i < data.get_size(); i += 3) bytes[i] = 255;
-        auto images = MemoryBlockToTmpBitmap({filesystem_path_utf8(base), filesystem_path_utf8(mini)}, data);
-        scoped_preview_images cleanup{images};
-        Gdiplus::Bitmap rendered(mini.c_str());
-        const auto visible = [&](int x, int y) {
-            Gdiplus::Color pixel;
-            if (rendered.GetPixel(x, y, &pixel) != Gdiplus::Ok) throw std::runtime_error("Mini pixel read");
-            return pixel.GetAlpha() > 200 && pixel.GetRed() > 200;
-        };
-        if (!images.first.first || !images.second.first || rendered.GetWidth() != 48 ||
-            rendered.GetHeight() != 48 || !visible(24,24) || visible(24,5) != (shape != 0) ||
-            visible(24,42) != (shape != 0) || visible(5,24) != (shape != 1) ||
-            visible(42,24) != (shape != 1)) throw std::runtime_error("Preview aspect or centering");
+        for (int pass = 0; pass < 10; ++pass) {
+            const auto start = discogger_timing::clock_type::now();
+            auto images = MemoryBlockToTmpBitmap({filesystem_path_utf8(base), filesystem_path_utf8(mini)}, data);
+            discogger_timing::preview.record(start);
+            scoped_preview_images cleanup{images};
+            Gdiplus::Bitmap rendered(mini.c_str());
+            const auto visible = [&](int x, int y) {
+                Gdiplus::Color pixel;
+                if (rendered.GetPixel(x, y, &pixel) != Gdiplus::Ok) throw std::runtime_error("Mini pixel read");
+                return pixel.GetAlpha() > 200 && pixel.GetRed() > 200;
+            };
+            if (!images.first.first || !images.second.first || rendered.GetWidth() != 48 ||
+                rendered.GetHeight() != 48 || !visible(24,24) || visible(24,5) != (shape != 0) ||
+                visible(24,42) != (shape != 0) || visible(5,24) != (shape != 1) ||
+                visible(42,24) != (shape != 1)) throw std::runtime_error("Preview aspect or centering");
+        }
+    }
+
+    // Only the disposable portable profile. Use the same deterministic paths
+    // and lookup routine as the artwork presenter, including missing images.
+    const pfc::string8 id("839981");
+    if (!ol::create_offline_subpage_folder(id, art_src::alb, pfc_infinite,
+            ol::GetFrom::ArtistReleases, "", true)) throw std::runtime_error("Thumbnail folder");
+    const auto prefix = ol::get_thumbnail_cache_path_filenames(id, art_src::alb, LVSIL_NORMAL,
+        true, pfc_infinite)[0];
+    for (size_t i = 0; i < 128; ++i) {
+        pfc::string8 path(prefix);
+        path << i << THUMB_EXTENSION;
+        std::ofstream file(std::filesystem::u8path(path.c_str()), std::ios::binary);
+        if (!(file << "qa")) throw std::runtime_error("Thumbnail fixture");
+    }
+    for (size_t pass = 0; pass < 30; ++pass) {
+        for (bool present : {true, false}) {
+            const size_t index = pass + (present ? 0 : 128);
+            const auto start = discogger_timing::clock_type::now();
+            const auto result = ol::get_thumbnail_cache_path_filenames(id, art_src::alb,
+                LVSIL_NORMAL, true, index);
+            (present ? discogger_timing::hit : discogger_timing::miss).record(start);
+            if (result.get_count() != (present ? 1u : 0u)) throw std::runtime_error("Thumbnail lookup");
+        }
     }
 }
 #endif

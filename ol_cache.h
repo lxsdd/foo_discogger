@@ -99,7 +99,6 @@ namespace Offline {
 
 	static pfc::array_t<pfc::string8> get_thumbnail_cache_path_filenames(pfc::string8 id, art_src artSrc, size_t iImageList, bool native, size_t ndx) {
 
-		pfc::array_t<pfc::string8> folders;
 		pfc::array_t<pfc::string8> filenames;
 
 		pfc::string8 n8_rel_path = get_thumbnail_cache_path(id, artSrc, native);
@@ -117,38 +116,14 @@ namespace Offline {
 
 		n8_full_path << ndx << THUMB_EXTENSION;
 
-		std::filesystem::path os_path = std::filesystem::u8path(n8_rel_path.get_ptr());
-
-		try {
-
-			std::filesystem::directory_iterator dirpos{ os_path };
-
-			for (std::filesystem::directory_entry walk_dir : dirpos) {
-
-				const auto u8str = walk_dir.path().u8string();
-				// Copy UTF-8 code units into the narrow-byte SDK string; char8_t* is not char* in C++20.
-				const std::string utf8_path(u8str.begin(), u8str.end());
-				folders.add_item(utf8_path.c_str());
-			}
-
-		}
-		catch (std::filesystem::filesystem_error e) {
-			//log_msg(e.what());
-			return filenames;
-		}
-		catch (...) {
-			return filenames;
-		}
-
-		for (t_size walk = 0; walk < folders.get_size(); ++walk) {
-			pfc::string8 tmp_path(folders[walk]);
-			if (!stricmp_utf8(tmp_path, n8_full_path)) {
-				filenames.append_single(tmp_path);
-				break;
-			}
-		}
-		return filenames;
-	}
+        // A thumbnail has a deterministic name. Avoid enumerating siblings
+        // and converting every UTF-8 path on each preview request.
+        std::error_code ec;
+        const auto candidate = std::filesystem::u8path(n8_full_path.get_ptr());
+        if (std::filesystem::is_regular_file(candidate, ec) && !ec)
+            filenames.append_single(n8_full_path);
+        return filenames;
+    }
 
 	static pfc::string8 get_offline_pages_path(pfc::string8 id, size_t page, GetFrom getFrom, pfc::string8 secid, bool native) {
 

@@ -459,7 +459,7 @@ public:
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
     static bool runner_qa_visible_artwork();
 #endif
-	bool AddArtwork(size_t img_ndx, art_src art_source, MemoryBlock small_art);
+	bool AddArtwork(size_t img_ndx, art_src art_source, const MemoryBlock& small_art);
 
 	art_src GetSrcTypeAtPos(size_t list_position) {
 		return get_vimages_src_type_at_pos(list_position);
@@ -711,7 +711,7 @@ public:
 
 	void InitFormMode(lsmode mode, UINT lvleft, UINT lvright);
 
-	bool show_artwork_preview(size_t image_ndx, art_src art_source, MemoryBlock small_art);
+	bool show_artwork_preview(size_t image_ndx, art_src art_source, const MemoryBlock& small_art);
 	bool add_file_artwork_preview(size_t image_ndx, art_src art_source, imgpairs& callback_mb,
 		std::pair<pfc::string8, pfc::string8> temp_file_names);
 

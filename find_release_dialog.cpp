@@ -1,5 +1,6 @@
 #include "discogger_artist_selection_completion.h"
 #include "stdafx.h"
+#include "tests/native_stage_timings.h"
 #include <cstdlib>
 #include <cstring>
 #include "configuration_dialog.h"
@@ -1347,34 +1348,29 @@ void CFindReleaseDialog::on_search_artist_done(const pfc::array_t<Artist_ptr>& p
     // It is not a selectable Discogs identity: counting it as an exact hit
     // hides real alternative results and exposes a bogus artist row. Filter
     // only this incoming delta, preserving cumulative valid prior buckets.
-    const auto valid_rows = [](const pfc::array_t<Artist_ptr>& rows) {
+    const auto valid_rows = [](const pfc::array_t<Artist_ptr>& rows, size_t& unique) {
         pfc::array_t<Artist_ptr> result;
-        for (const auto& artist : rows)
-            if (artist && !discogger_search::artist_preview_identity(
-                    artist->id.get_ptr()).empty())
-                result.append_single(artist);
+        result.set_size(rows.get_count());
+        size_t used = 0;
+        std::unordered_set<std::string> identities;
+        identities.reserve(rows.get_count());
+        for (const auto& artist : rows) {
+            if (!artist) continue;
+            auto key = discogger_search::artist_preview_identity(artist->id.get_ptr());
+            if (key.empty()) continue;
+            // Keep duplicate rows for the release union, count each ID once.
+            identities.emplace(std::move(key));
+            result[used++] = artist;
+        }
+        unique = identities.size();
+        result.set_size(used);
         return result;
     };
-    const auto valid_exact = valid_rows(p_artist_exact_matches);
-    const auto valid_other = valid_rows(p_artist_other_matches);
+    size_t incoming_exact = 0, incoming_other = 0;
+    const auto valid_exact = valid_rows(p_artist_exact_matches, incoming_exact);
+    const auto valid_other = valid_rows(p_artist_other_matches, incoming_other);
     const bool exact_only_requested =
         IsDlgButtonChecked(IDC_CHK_ONLY_EXACT_MATCHES) == BST_CHECKED;
-    // Append callbacks carry only a delta, not the entire result set.
-    // Resolve exact-only visibility and the no-match message against the
-    // cumulative buckets, otherwise a late alternative silently unchecks
-    // an exact-only filter even while exact matches are still present.
-    const auto valid_count = [](const pfc::array_t<Artist_ptr>& artists) {
-        std::unordered_set<std::string> identities;
-        for (const auto& artist : artists) {
-            if (!artist) continue;
-            const auto key = discogger_search::artist_preview_identity(
-                artist->id.get_ptr());
-            if (!key.empty()) identities.emplace(key);
-        }
-        return identities.size();
-    };
-    const size_t incoming_exact = valid_count(valid_exact);
-    const size_t incoming_other = valid_count(valid_other);
     const size_t total_exact = incoming_exact +
         (append ? m_alist.Get_Exact_Artist_Count() : 0);
     const size_t total_other = incoming_other +
@@ -3694,9 +3690,13 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
     on_search_artist_done(two_artists, exact, false);
     if (m_dctree.Get_Size() != 3 || !m_dctree.runner_qa_staged_master_publication())
         throw std::runtime_error("Native staged master publish/stale denial failed.");
-    on_search_artist_done(exact, alternatives, false);
-    if (m_dctree.Get_Size() != 5)
-        throw std::runtime_error("Native staged master QA did not restore the search tree.");
+    for (int pass = 0; pass < 30; ++pass) {
+        const auto start = discogger_timing::clock_type::now();
+        on_search_artist_done(exact, alternatives, false);
+        discogger_timing::publish.record(start);
+        if (m_dctree.Get_Size() != 5 || !TreeView_GetCount(m_release_tree))
+            throw std::runtime_error("Native staged master QA did not restore the search tree.");
+    }
     // Real active release edit must supersede a pending autofill even when
     // its final text equals the original text (A -> B -> A).
     if (!::IsWindow(m_edit_release))

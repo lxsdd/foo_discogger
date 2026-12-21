@@ -622,6 +622,11 @@ FILE "synthetic-side-b.wav" WAVE
     }
     if(-not $populated){throw 'No native populated artist/release tree evidence.'}
     $r94GuiTimer.Stop()
+    $timings=[regex]::Matches($evidence,'R98_[A-Z0-9_]+ n=\d+ median_us=\d+ p95_us=\d+ max_us=\d+')
+    if($timings.Count -ne 8){throw 'Missing native latency series'}
+    foreach($timing in $timings){Write-Host "$Architecture $($timing.Value)"}
+    $proc.Refresh()
+    Write-Host "R98_HOST_$Architecture peak_working_set_bytes=$($proc.PeakWorkingSet64)"
     Write-Host "R94_GUI_SUITE_$Architecture=PASS indexed_tracks=256 review_resize=pass copy_selection=pass total_ms=$($r94GuiTimer.ElapsedMilliseconds)"
     Write-Host "DISCOGGER_NATIVE_MATCHING_TOPOLOGY_${Architecture}=PASS cases=4"
     Write-Host "DISCOGGER_NATIVE_AUTOFILL_IDENTITY_${Architecture}=PASS cases=12"

@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "tests/native_stage_timings.h"
 #include "libPPUI/gdiplus_helpers.h"
 #include "SDK/service.h"
 

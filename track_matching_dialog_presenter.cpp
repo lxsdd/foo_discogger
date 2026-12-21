@@ -1119,17 +1119,17 @@ void files_artwork_presenter::GetExistingArtwork() {
 		}
 	}
 
-	std::swap(album_art_prefs[artist_num], album_art_prefs[disc_num]);
+    if (artist_num < album_art_prefs.size() && disc_num < album_art_prefs.size())
+        std::swap(album_art_prefs[artist_num], album_art_prefs[disc_num]);
 
-	for (auto fb_art_pref : album_art_prefs) {
-		std::pair<pfc::string8, pfc::string8> result;
-
-		pfc::string8 directory;
-		file_info_impl info;
-		threaded_process_status p_status;
-
-		titleformat_hook_impl_multiformat hook(p_status, &m_release);
-		CONF.album_art_directory_string->run_hook(item->get_location(), &info, &hook, directory, nullptr);
+    // The titleformat inputs belong to the file, not to the artwork type.
+    pfc::string8 directory;
+    file_info_impl info;
+    threaded_process_status p_status;
+    titleformat_hook_impl_multiformat hook(p_status, &m_release);
+    CONF.album_art_directory_string->run_hook(item->get_location(), &info, &hook, directory, nullptr);
+    for (const auto& fb_art_pref : album_art_prefs) {
+        std::pair<pfc::string8, pfc::string8> result;
 
 		result = ReadDimSizeFromFile(directory, fb_art_pref.second);
 
@@ -1517,7 +1517,7 @@ void discogs_artwork_presenter::PopulateConfArtWork() {
 	}
 }
 
-bool discogs_artwork_presenter::AddArtwork(size_t img_ndx, art_src artSrc, MemoryBlock small_art) {
+bool discogs_artwork_presenter::AddArtwork(size_t img_ndx, art_src artSrc, const MemoryBlock& small_art) {
 
 	pfc::string8 id;
 	size_t thumb_index= ~0;;
@@ -1576,14 +1576,14 @@ bool discogs_artwork_presenter::AddArtwork(size_t img_ndx, art_src artSrc, Memor
 	}
 	if (list_pos != ~0) {
 		auto param = std::pair(hRES.first.second, hRES.second.second);
-		update_imagelist(list_param_ndx, m_tag_writer->GetArtCount(), param);
-
-		if (m_vicons.size() < m_tag_writer->GetArtCount()) {
-			m_vicons.resize(m_tag_writer->GetArtCount());
-		}
+        const auto total = m_tag_writer->GetArtCount();
+        if (list_param_ndx >= total || !hRES.first.first || !hRES.second.first) return false;
+        update_imagelist(list_param_ndx, total, param);
+        if (m_vicons.size() < total) m_vicons.resize(total);
 
 		take_preview_icons(m_vicons.at(list_param_ndx), hRES);
-		m_ui_list->ReloadItem(list_param_ndx);
+		// The icon slot is stable; the visible row changes after drag or crop.
+		m_ui_list->ReloadItem(list_pos);
 	}
 	return true;
 }
@@ -1614,7 +1614,7 @@ void files_artwork_presenter::display_columns() {
 
 //	COORD PRESENTER
 
-bool coord_presenters::show_artwork_preview(size_t image_ndx, art_src art_source, MemoryBlock small_art) {
+bool coord_presenters::show_artwork_preview(size_t image_ndx, art_src art_source, const MemoryBlock& small_art) {
 
 	if (small_art.get_count())
 		return m_discogs_art_presenter.AddArtwork(image_ndx, art_source, small_art);

@@ -475,7 +475,7 @@ struct scoped_preview_images {
     ~scoped_preview_images() { release_preview_images(images); }
 };
 
-imgpairs MemoryBlockToTmpBitmap(std::pair<pfc::string8, pfc::string8> n8_cache_paths, /*size_t pos,*/ MemoryBlock small_art);
+imgpairs MemoryBlockToTmpBitmap(std::pair<pfc::string8, pfc::string8> n8_cache_paths, /*size_t pos,*/ const MemoryBlock& small_art);
 imgpairs GenerateTmpBitmapsFromRealSize(pfc::string8 release_id, size_t pos, pfc::string8 source_full_path, std::pair<pfc::string8, pfc::string8> &temp_file_names);
 std::pair<pfc::string8, pfc::string8> ReadDimSizeFromFile(pfc::string8 path, pfc::string8 file_name);
 MemoryBlock MemoryBlockToPngIcon(const MemoryBlock& buffer);

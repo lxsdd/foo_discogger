@@ -27,7 +27,7 @@ static void compare(const rows& release, int disc, int track, const position_ind
     const auto a = scan(release, disc, track);
     const auto b = index.find(disc, track);
     if (a.unique() != b.unique() || a.ambiguous() != b.ambiguous() ||
-        a.disc_index() != b.disc_index() || a.track_index() != b.track_index())
+        a.disc_index() != b.disc_index() || a.track_index() != b.track_index() || a.ordinal() != b.ordinal())
         throw std::runtime_error("number index mismatch");
 }
 static volatile size_t sink = 0;

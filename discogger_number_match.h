@@ -88,9 +88,11 @@ public:
             if (++matches_ == 1) {
                 disc_index_ = disc_index;
                 track_index_ = track_index;
+                ordinal_ = absolute_track_number;
             }
         }
     }
+    std::size_t ordinal() const noexcept { return ordinal_; }
     bool unique() const noexcept { return matches_ == 1; }
     bool ambiguous() const noexcept { return matches_ > 1; }
     std::size_t disc_index() const noexcept { return disc_index_; }
@@ -98,7 +100,7 @@ public:
 private:
     std::size_t matches_ = 0;
     std::size_t disc_index_ = 0;
-    std::size_t track_index_ = 0;
+    std::size_t track_index_ = 0, ordinal_ = 0;
 };
 // Per-match index. A row can use global, disc-relative and absolute
 // numbers. Insert each distinct key only once per row, retaining collisions
