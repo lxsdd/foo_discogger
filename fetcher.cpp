@@ -330,6 +330,10 @@ void Fetcher::fetch_url_impl(const pfc::string8 &url, const pfc::string8 &params
                             return f->read(destination, bytes, p_abort);
                         }, [&] { p_abort.check(); }))
                     throw network_exception("Discogs response exceeds the 64 MiB safety limit.");
+                pfc::string8 declared_length;
+                r->get_http_header("Content-Length", declared_length);
+                if (!discogger_net::validate_response_length(out, declared_length.c_str()))
+                    throw network_exception("Incomplete or invalid HTTP response length.");
 
 				// see if we must unzip buffer
 				if (out.get_size() >= 6 && out[0] == 0x1f && out[1] == 0x8b) {
@@ -497,6 +501,10 @@ void Fetcher::fetch_html_simple_log(const pfc::string8& url, const pfc::string8&
                             return f->read(destination, bytes, p_abort);
                         }, [&] { p_abort.check(); }))
                     throw network_exception("Discogs response exceeds the 64 MiB safety limit.");
+                pfc::string8 declared_length;
+                r->get_http_header("Content-Length", declared_length);
+                if (!discogger_net::validate_response_length(buffer, declared_length.c_str()))
+                    throw network_exception("Incomplete or invalid HTTP response length.");
 
 				// see if we must unzip buffer
 				if (buffer.get_size() >= 6 && buffer[0] == 0x1f && buffer[1] == 0x8b) {

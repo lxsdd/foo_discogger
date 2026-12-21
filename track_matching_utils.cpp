@@ -285,37 +285,27 @@ imgpairs MemoryBlockToTmpBitmap(std::pair<pfc::string8, pfc::string8> n8_cache_p
 		hBmSmall = nullptr;
 		if (bmSmall.GetHICON(&hIconSmall) != Gdiplus::Ok) hIconSmall = nullptr;
 
-		Gdiplus::Graphics gmini(/*(Image*)*/&bmSmall);
-		Gdiplus::Status gdi_res = gmini.DrawImage(/*(Gdiplus::Image*)*/ &bmSmall, 0, 0);
-		PFC_ASSERT(gdi_res == Gdiplus::Ok);
-
-		int inWidth = bmSmall.GetWidth();
-		int inHeight = bmSmall.GetHeight();
-		int newWidth = 48;
-		int newHeight = 48;
-
-		float ScalingFactor;
-		if (inWidth >= inHeight)
-			ScalingFactor = (float)newWidth / (float)bmSmall.GetWidth();
-		else
-			ScalingFactor = (float)newHeight / (float)bmSmall.GetHeight();
-		Gdiplus::Bitmap imgMini = Gdiplus::Bitmap((int)newWidth, (int)newHeight);
-
-		Gdiplus::REAL oriResX = bmSmall.GetHorizontalResolution();
-		Gdiplus::REAL oriResY = bmSmall.GetVerticalResolution();
-		Gdiplus::REAL newResX = imgMini.GetHorizontalResolution();
-		Gdiplus::REAL newResY = imgMini.GetVerticalResolution();
-
-
-		float horizontalScalingFactor = ScalingFactor * ((float)oriResX / (float)newResX);
-		float verticalScalingFactor = ScalingFactor * ((float)oriResY / (float)newResY);
-
-		Gdiplus::Graphics g(&imgMini);
-		g.ScaleTransform(horizontalScalingFactor, verticalScalingFactor);
-
-		gdi_res = g.DrawImage(/*(Gdiplus::Image*)*/ &bmSmall, 0, 0);
-
-		PFC_ASSERT(gdi_res == Gdiplus::Ok);
+        // Fit in pixel coordinates. Embedded print DPI must not shift or crop artwork.
+        const int width = static_cast<int>(bmSmall.GetWidth());
+        const int height = static_cast<int>(bmSmall.GetHeight());
+        if (width <= 0 || height <= 0) {
+            if (hIconSmall) DestroyIcon(hIconSmall);
+            return {};
+        }
+        Gdiplus::Bitmap imgMini(48, 48, PixelFormat32bppARGB);
+        {
+            const double scale = 48.0 / (std::max)(width, height);
+            const int w = (std::max)(1, static_cast<int>(width * scale + 0.5));
+            const int h = (std::max)(1, static_cast<int>(height * scale + 0.5));
+            Gdiplus::Graphics g(&imgMini);
+            g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+            if (g.Clear(Gdiplus::Color(0, 0, 0, 0)) != Gdiplus::Ok ||
+                g.DrawImage(&bmSmall, Gdiplus::Rect((48-w)/2, (48-h)/2, w, h),
+                            0, 0, width, height, Gdiplus::UnitPixel) != Gdiplus::Ok) {
+                if (hIconSmall) DestroyIcon(hIconSmall);
+                return {};
+            }
+        }
 
 		auto jf = _wopen(os_file_mini.wstring().c_str(), _O_CREAT | _O_TRUNC | _O_RDWR | _O_BINARY, _S_IWRITE);
 
@@ -366,6 +356,47 @@ imgpairs MemoryBlockToTmpBitmap(std::pair<pfc::string8, pfc::string8> n8_cache_p
 
 	return std::pair(std::pair(hIconSmall, nullptr), std::pair(hIconMini, nullptr));
 }
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+void runner_preview_geometry(const std::filesystem::path& folder) {
+    Gdiplus::GdiplusStartupInput input;
+    ULONG_PTR token = 0;
+    if (Gdiplus::GdiplusStartup(&token, &input, nullptr) != Gdiplus::Ok)
+        throw std::runtime_error("Preview startup failed");
+    struct shutdown_guard {
+        ULONG_PTR token;
+        ~shutdown_guard() { Gdiplus::GdiplusShutdown(token); }
+    } shutdown{token};
+    for (int shape = 0; shape < 3; ++shape) {
+        const int w = shape == 1 ? 48 : 96, h = shape == 0 ? 48 : 96;
+        const auto base = folder / ("preview-test-" + std::to_string(shape));
+        const auto mini = base.wstring() + L"-mini.png";
+        MemoryBlock data;
+        data.set_size(54 + w * h * 3);
+        auto bytes = data.get_ptr();
+        memset(bytes, 0, data.get_size());
+        const auto field = [&](int pos, unsigned value) {
+            for (int n = 0; n < 4; ++n) bytes[pos+n] = static_cast<t_uint8>(value >> (8*n));
+        };
+        bytes[0] = 'B'; bytes[1] = 'M'; field(2, static_cast<unsigned>(data.get_size()));
+        field(10, 54); field(14, 40); field(18, w); field(22, h);
+        bytes[26] = 1; bytes[28] = 24;
+        field(38, 11811); field(42, 3780);
+        for (size_t i = 56; i < data.get_size(); i += 3) bytes[i] = 255;
+        auto images = MemoryBlockToTmpBitmap({filesystem_path_utf8(base), filesystem_path_utf8(mini)}, data);
+        scoped_preview_images cleanup{images};
+        Gdiplus::Bitmap rendered(mini.c_str());
+        const auto visible = [&](int x, int y) {
+            Gdiplus::Color pixel;
+            if (rendered.GetPixel(x, y, &pixel) != Gdiplus::Ok) throw std::runtime_error("Mini pixel read");
+            return pixel.GetAlpha() > 200 && pixel.GetRed() > 200;
+        };
+        if (!images.first.first || !images.second.first || rendered.GetWidth() != 48 ||
+            rendered.GetHeight() != 48 || !visible(24,24) || visible(24,5) != (shape != 0) ||
+            visible(24,42) != (shape != 0) || visible(5,24) != (shape != 1) ||
+            visible(42,24) != (shape != 1)) throw std::runtime_error("Preview aspect or centering");
+    }
+}
+#endif
 imgpairs GenerateTmpBitmapsFromRealSize(pfc::string8 release_id, size_t pos,
 	pfc::string8 source_full_path, std::pair<pfc::string8, pfc::string8>& temp_file_names) {
 

@@ -1600,6 +1600,22 @@ bool DiscogsInterface::delete_artist_cache(const pfc::string8& artist_id, const 
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
 #include <atomic>
 #include <thread>
+void DiscogsInterface::runner_cache_profile(std::size_t (&hits)[4]) {
+    set_cache_size(32);
+    reset_release_cache();
+    for (unsigned phase = 0; phase < 4; ++phase) {
+        if (phase == 3) reset_release_cache();
+        hits[phase] = 0;
+        for (unsigned i = 0; i < 32; ++i) {
+            // Half old and half new in phase two, old keys first.
+            const auto key = encode_mr(0, 830001 + i + (phase >= 2 ? 16 : 0));
+            if (get_release_from_cache_comp(key)) ++hits[phase];
+            else if (!get_release(key, true, false)) throw std::runtime_error("Cache fill failed");
+        }
+    }
+    reset_release_cache();
+}
+
 std::size_t DiscogsInterface::runner_test_cache_lookup() {
     std::size_t checks = 0;
     const auto check = [&](bool ok) {

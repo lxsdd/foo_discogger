@@ -1849,13 +1849,13 @@ pfc::string8 TagWriter::describe_match_review(size_t file_index, int disc, int t
     // Explicit, bounded review only; never fetch or rescore during owner-data paint.
     // Avoid partially reported alternatives for oversized or incomplete track lists.
     size_t total = 0, target_ordinal = 0;
-    bool complete = release->discs.get_count() <= discogger_matching::joint_assignment_limit;
+    bool complete = discogger_matching::review_fits(0, release->discs.get_count());
     bool oversized = !complete;
     if (complete) {
         for (size_t d = 0; d < release->discs.get_count(); ++d) {
             const auto& cd = release->discs[d];
             if (!cd) { complete = false; break; }
-            if (cd->tracks.get_count() > discogger_matching::joint_assignment_limit - total) {
+            if (!discogger_matching::review_fits(total, cd->tracks.get_count())) {
                 complete = false; oversized = true; break;
             }
             if (d == static_cast<size_t>(disc)) target_ordinal = total + static_cast<size_t>(track) + 1;
@@ -1871,10 +1871,12 @@ pfc::string8 TagWriter::describe_match_review(size_t file_index, int disc, int t
     text += "\r\nCurrent comparison: " + review_observation_text(observed);
     text += "\r\n\r\nOther tracks for manual comparison (not ranked or approved):";
     if (!complete) {
-        text += oversized ? "\r\nNot scanned: release exceeds 256 track review limit." :
+        text += oversized ? "\r\nNot scanned: release exceeds 1024 tracks or discs. Review manually." :
             "\r\nUnavailable: incomplete track list.";
         return text.c_str();
     }
+    if (total > discogger_matching::joint_assignment_limit)
+        text += "\r\nManual comparison only. Joint assignment is limited to 256 tracks.";
     using discogger_match_policy::review_group;
     // Keep at most four display rows per group while counting every observed
     // candidate. Show stronger comparison clues before duration-only rows,

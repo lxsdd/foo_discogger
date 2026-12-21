@@ -642,6 +642,11 @@ FILE "synthetic-side-b.wav" WAVE
     Write-Host "DISCOGGER_MEMORY_CACHE_LOOKUP_${Architecture}=PASS checks=11 reads=3000"
     Write-Host "DISCOGGER_MEMORY_CACHE_EVICTION_${Architecture}=PASS checks=28"
     Write-Host "DISCOGGER_ORIGINAL_GZIP_RESPONSE_${Architecture}=PASS checks=12"
+    if(-not $evidence.Contains('CACHE_HITS=0,32,16,0') -or -not $evidence.Contains('PREVIEW_RENDER=PASS shapes=3')){
+        throw 'Missing measured release-cache or artwork pixel evidence'
+    }
+    Write-Host "R97_CACHE_${Architecture}=cold:0/32 warm:32/32 mixed:16/32 cleared:0/32"
+    Write-Host "R97_PREVIEW_${Architecture}=PASS shapes=3"
     Write-Host "DISCOGGER_HTTP_STREAM_${Architecture}=PASS checks=22"
     if(-not [DiscoggerWindowTest]::Responsive($reopened)){
         throw 'Populated native Find Releases GUI became unresponsive.'

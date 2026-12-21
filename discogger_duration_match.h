@@ -149,6 +149,12 @@ inline std::size_t numbered_nearest(const std::vector<int>& deltas,
 // reject any alternating cycle (which would supply another perfect matching).
 // No score optimization, recursion, partial output or first-hit authority.
 inline constexpr std::size_t joint_assignment_limit = 256;
+// Explicit, read-only inspection is linear and retains only a few display rows.
+// Keep its budget independent of the joint assignment solver.
+inline constexpr std::size_t manual_review_limit = 1024;
+inline constexpr bool review_fits(std::size_t used, std::size_t extra) noexcept {
+    return used <= manual_review_limit && extra <= manual_review_limit - used;
+}
 enum class joint_assignment_result { unavailable, none, ambiguous, unique };
 inline joint_assignment_result unique_complete_assignment(
     const std::vector<std::vector<std::size_t>>& edges,

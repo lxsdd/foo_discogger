@@ -116,6 +116,24 @@ void joint_assignment_cases() {
     assert(unique_complete_assignment({{0, 0}}, output) == result::unavailable);
     assert(unique_complete_assignment({{1}}, output) == result::unavailable);
     assert(unique_complete_assignment({}, output) == result::unavailable);
+    for (std::size_t n : {255u, 256u, 257u, 512u, 1024u}) {
+        std::vector<std::vector<std::size_t>> edges(n);
+        std::vector<std::size_t> mapping{9999};
+        for (std::size_t i = 0; i < n; ++i) edges[i] = {n-1-i};
+        assert(review_fits(n/2, n-n/2));
+        assert(!review_fits(n, 1025-n));
+        assert(!review_fits(n, (std::numeric_limits<std::size_t>::max)()));
+        const bool capped = n > joint_assignment_limit;
+        assert(unique_complete_assignment(edges, mapping) == (capped ? result::unavailable : result::unique));
+        if (capped) assert(mapping == std::vector<std::size_t>{9999});
+        else for (std::size_t i = 0; i < n; ++i) assert(mapping.at(i) == n-1-i);
+        edges[0] = edges[1] = {0, 1};
+        edges[n-1] = {n-1};
+        edges[n-2] = {n-2};
+        const auto previous = mapping;
+        assert(unique_complete_assignment(edges, mapping) == (capped ? result::unavailable : result::ambiguous));
+        assert(mapping == previous);
+    }
     std::vector<std::vector<std::size_t>> large(joint_assignment_limit + 1);
     assert(unique_complete_assignment(large, output) == result::unavailable);
     assert((output == std::vector<std::size_t>{0, 1}));

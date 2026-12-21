@@ -87,6 +87,16 @@ inline bool parse_discogs_rate_header(std::string_view value, std::size_t limit,
     result = parsed;
     return true;
 }
+// Validate the transport representation before any gzip decoding.
+// An absent length is normal for streaming responses.
+template <class Buffer>
+bool validate_response_length(Buffer& body, std::string_view header) {
+    std::size_t declared = 0;
+    if (header.empty() || (parse_discogs_rate_header(header, max_http_response_bytes, declared)
+            && body.get_size() == declared)) return true;
+    body.set_size(0);
+    return false;
+}
 inline std::size_t discogs_rate_threshold(std::size_t maximum) noexcept {
     return maximum > 30 ? maximum - 30 : maximum / 2;
 }

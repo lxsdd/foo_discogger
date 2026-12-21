@@ -1001,6 +1001,7 @@ void run_populated_search_gui_qa() {
     // timing out on a missing success marker.
     std::pair<size_t, size_t> counts;
     std::size_t cache_checks = 0;
+    std::size_t hits[4]{};
     std::size_t eviction_checks = 0;
     std::size_t gzip_checks = 0;
     std::size_t stream_checks = 0;
@@ -1032,6 +1033,9 @@ void run_populated_search_gui_qa() {
         gzip_checks = run_gzip_response_fixture(myUncompress);
         if (gzip_checks != 12) throw std::runtime_error("Missing original gzip response checks");
         DiscogsInterface isolated;
+        isolated.runner_cache_profile(hits);
+        if (hits[0] || hits[1] != 32 || hits[2] != 16 || hits[3]) throw std::runtime_error("Cache hit profile");
+        runner_preview_geometry(folder);
         cache_checks = isolated.runner_test_cache_lookup();
         if (cache_checks != 11) throw std::runtime_error("Missing original cache lookup checks");
         eviction_checks = isolated.runner_test_cache_eviction();
@@ -1056,6 +1060,8 @@ void run_populated_search_gui_qa() {
     std::ofstream out(evidence);
     if (!out) throw std::runtime_error("Could not write synthetic GUI evidence.");
     out << "ARTISTS=1\\nRELEASES=5\\nTRACK_SELECTION_RECOVERY=PASS\\n";
+    out << "CACHE_HITS=" << hits[0] << "," << hits[1] << "," << hits[2] << "," << hits[3] << "\n";
+    out << "PREVIEW_RENDER=PASS shapes=3\n";
     out << "MEMORY_CACHE_LOOKUP=PASS checks=" << cache_checks << " reads=3000\\n";
     out << "MEMORY_CACHE_EVICTION=PASS checks=" << eviction_checks << "\n";
     out << "ORIGINAL_GZIP_RESPONSE=PASS checks=" << gzip_checks << "\\n";

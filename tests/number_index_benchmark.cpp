@@ -59,13 +59,23 @@ int main() {
             compare(mixed, d, 2147483647, index);
         }
     }
-    for (int count : {16, 64, 128, 256, 512, 1024, 4096}) {
+    for (int count : {16, 64, 128, 255, 256, 257, 512, 1024, 4096}) {
         rows release;
         for (int n = 0; n < count; ++n)
             release.push_back({n / 16 + 1, n + 1, n % 16 + 1,
                                static_cast<size_t>(n / 16), static_cast<size_t>(n % 16)});
         const auto index = build(release);
         for (int t = 1; t <= count; ++t) compare(release, 0, t, index);
+        rows varied = release;
+        // Disc-local numbering restarts, holes, repeated numbers and reordered bonus tracks.
+        for (int i = 0; i < count; ++i) {
+            if (i % 11 == 0) varied[i].track = 0;
+            if (i % 17 == 1) varied[i] = varied[i-1];
+        }
+        std::reverse(varied.begin(), varied.end());
+        const auto shuffled = build(varied);
+        for (int i = 0; i < count; ++i)
+            compare(varied, i/16 + 1, i%16 + 1, shuffled);
         std::vector<double> times[2];
         const int repeats = (std::max)(1, 4096 / count);
         for (int pass = 0; pass < 7; ++pass)

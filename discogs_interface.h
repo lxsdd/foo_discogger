@@ -99,6 +99,7 @@ private:
 public:
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
     std::size_t runner_test_cache_lookup();
+    void runner_cache_profile(std::size_t (&hits)[4]);
     std::size_t runner_test_cache_eviction();
 #endif
 
