@@ -5053,3 +5053,4 @@ draw101 = (root / "preview_dialog.cpp").read_text(encoding="utf-8-sig").split("L
 assert draw101.index("case CDDS_SUBITEM | CDDS_ITEMPREPAINT") < draw101.index("dwItemSpec") < draw101.index("pos >= m_tag_writer->tag_results.get_count()") < draw101.index("tag_results[pos]")
 assert "(CPreviewList*)ilo_get_uilist" not in (root / "preview_ILO.cpp").read_text()
 print("PASS: R101 wizard restoration and preview row bounds")
+assert "master_release(master_release), artist(nullptr), finfo(info)" in (root/"multiformat.h").read_text()

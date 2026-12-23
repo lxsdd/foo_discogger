@@ -418,6 +418,22 @@ std::size_t run_formatter_bounds_qa() {
     pfc::string8 value;
     titleformat_text_out_impl_string out(value);
     bool found=false;
+    // Exercise the exact TagWriter overload in non-zero storage. No
+    // standalone artist is supplied by the release/track formatter.
+    {
+        using formatter = titleformat_hook_impl_multiformat;
+        alignas(formatter) unsigned char storage[sizeof(formatter)];
+        std::memset(storage, 0xA5, sizeof(storage));
+        fake_threaded_process_status progress;
+        file_info_impl info;
+        auto* writer = ::new (static_cast<void*>(storage)) formatter(
+            progress, nullptr, &release, nullptr, nullptr, &info, nullptr, nullptr, nullptr);
+        found = true;
+        const bool handled = writer->process_field(&out, "ARTIST_NAME", 11, found);
+        writer->~formatter();
+        if (handled || found || value.get_length())
+            throw std::runtime_error("Unexpected artist in release tag formatter");
+    }
     const char raw_id[]={'R','E','L','E','A','S','E','_','I','D'};
     check(hook.process_field(&out,raw_id,sizeof(raw_id),found) && found && value.equals("410099"));
     value.reset(); found=false;
