@@ -1,0 +1,68 @@
+#include "../discogger_search_responses.h"
+#include <future>
+#include <iostream>
+using namespace discogger_search;
+struct cancellation {
+    int remaining = 10000;
+    void check() { if (--remaining == 0) throw std::runtime_error("cancelled"); }
+};
+static void require(bool ok) { if (!ok) throw std::logic_error("search cache invariant"); }
+int main() {
+    using session = response_store::session;
+    response_store cache;
+    cancellation token;
+    const auto now = response_store::clock::now();
+    const auto end = now + response_store::lifetime;
+    require(public_search_endpoint("https://api.discogs.com/database/search"));
+    require(public_search_endpoint("https://api.discogs.com/releases/12"));
+    for (auto url : {"https://api.discogs.com/releases/12/rating/user",
+        "https://api.discogs.com/users/me", "https://api.discogs.com/masters/2?x",
+        "http://api.discogs.com/artists/2"}) require(!public_search_endpoint(url));
+    std::future<bool> waiter;
+    {
+        session s(cache, "same", token);
+        s.stage("page1", "abc", now);
+        require(*s.lookup("page1", now) == "abc" && !s.lookup("page2"));
+        require(std::async(std::launch::async, [&] {
+            cancellation stop{2};
+            try { session blocked(cache, "same", stop); }
+            catch (const std::runtime_error&) { return true; }
+            return false;
+        }).get());
+        waiter = std::async(std::launch::async, [&] {
+            cancellation other;
+            session next(cache, "same", other);
+            return bool(next.lookup("page1", now));
+        });
+        s.commit(now);
+    }
+    require(waiter.get());
+    {
+        session s(cache, "same", token);
+        require(bool(s.lookup("page1", end - std::chrono::milliseconds(1))));
+        require(!s.lookup("page1", end));
+        s.stage("bad", "failed");
+        s.reject();
+        s.commit();
+    }
+    { session s(cache, "same", token); s.stage("cancel", "x"); }
+    {
+        session s(cache, "same", token);
+        require(!s.lookup("bad") && !s.lookup("cancel"));
+        s.stage("old", "x");
+        cache.clear();
+        s.commit();
+    }
+    {
+        session s(cache, "same", token);
+        require(!s.lookup("old"));
+        s.stage("large", std::string(response_store::capacity, 'x'));
+        for (int i=0; i<257; ++i) s.stage(std::to_string(i), "x", now);
+        s.commit(now);
+    }
+    {
+        session s(cache, "same", token);
+        require(!s.lookup("large") && !s.lookup("256") && bool(s.lookup("255")));
+    }
+    std::cout << "R99 search cache PASS\n";
+}

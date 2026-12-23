@@ -29,28 +29,28 @@ function Assert-IdentityMetadata($Info, [string]$ExpectedVersion) {
 
 function Assert-AboutMarkers([byte[]]$Bytes) {
     $text = [Text.Encoding]::Latin1.GetString($Bytes)
-    foreach ($marker in @('Unofficial community mod by lxsdd', 'https://github.com/lxsdd/foo_discogger', 'Original author: dayuyu', 'https://github.com/ghDaYuYu/foo_discogger', 'Michael Pujos', 'zoomorph', '1.0.22.98 (lxsdd Mod R98)')) {
+    foreach ($marker in @('Unofficial community mod by lxsdd', 'https://github.com/lxsdd/foo_discogger', 'Original author: dayuyu', 'https://github.com/ghDaYuYu/foo_discogger', 'Michael Pujos', 'zoomorph', '1.0.22.99 (lxsdd Mod R99)')) {
         if (-not $text.Contains($marker)) { throw "Compiled About marker missing: $marker" }
     }
 }
 
 if ($SelfTest) {
     $fixture = @{
-        FileVersion = '1.0.22.98'; ProductVersion = '1.0.22.98'
+        FileVersion = '1.0.22.99'; ProductVersion = '1.0.22.99'
         OriginalFilename = 'foo_discogger.dll'; InternalName = 'foo_discogger'
         ProductName = 'foo_discogger'; CompanyName = 'dayuyu'
         FileDescription = 'Discogger - unofficial community mod for foobar2000'
         LegalCopyright = 'GNU Lesser General Public License (LGPL) 2026'
     }
-    Assert-IdentityMetadata $fixture '1.0.22.98'
+    Assert-IdentityMetadata $fixture '1.0.22.99'
     foreach ($name in @($fixture.Keys)) {
         $bad = $fixture.Clone()
         $bad[$name] = 'incorrect'
         $rejected = $false
-        try { Assert-IdentityMetadata $bad '1.0.22.98' } catch { $rejected = $true }
+        try { Assert-IdentityMetadata $bad '1.0.22.99' } catch { $rejected = $true }
         if (-not $rejected) { throw "Incorrect $name accepted." }
     }
-    $markers = @('Unofficial community mod by lxsdd', 'https://github.com/lxsdd/foo_discogger', 'Original author: dayuyu', 'https://github.com/ghDaYuYu/foo_discogger', 'Michael Pujos', 'zoomorph', '1.0.22.98 (lxsdd Mod R98)')
+    $markers = @('Unofficial community mod by lxsdd', 'https://github.com/lxsdd/foo_discogger', 'Original author: dayuyu', 'https://github.com/ghDaYuYu/foo_discogger', 'Michael Pujos', 'zoomorph', '1.0.22.99 (lxsdd Mod R99)')
     Assert-AboutMarkers ([Text.Encoding]::ASCII.GetBytes(($markers -join '|')))
     foreach ($missing in $markers) {
         $bad = ($markers | Where-Object { $_ -cne $missing }) -join '|'

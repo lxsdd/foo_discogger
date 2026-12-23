@@ -23,6 +23,7 @@ $Batch = Join-Path $Work 'compile-and-test.cmd'
 $Sources = @(
     'http_status_parser_test.cpp',
     'http_stream_test.cpp',
+    'search_responses_test.cpp',
     'html_numeric_entity_test.cpp',
     'crc32_test.cpp',
     'mapping_snapshot_test.cpp',

@@ -245,7 +245,7 @@ void DiscogsInterface::search_artist(const pfc::string8 &query, pfc::array_t<Art
         pfc::string8 page_params;
         page_params << params << "&page=" << page;
         pfc::string8 json;
-        fetcher->fetch_html("https://api.discogs.com/database/search", page_params, json, p_abort);
+        fetcher->fetch_search_html("https://api.discogs.com/database/search", page_params, json, p_abort);
         JSONParser jp(json);
         const size_t returned_page = jp.get_object_int("pagination", "page");
         const size_t returned_pages = jp.get_object_int("pagination", "pages");
@@ -1118,7 +1118,7 @@ pfc::array_t<JSONParser_ptr> DiscogsInterface::get_all_pages(pfc::string8 &url, 
         pfc::string8 page_params;
         page_params << params << "&page=" << page;
         pfc::string8 json;
-        fetcher->fetch_html(url, page_params, json, p_abort);
+        fetcher->fetch_search_html(url, page_params, json, p_abort);
         JSONParser_ptr jp = pfc::rcnew_t<JSONParser>(json);
 
         // Inspect the response BEFORE moving jp into the result array.
@@ -1175,7 +1175,7 @@ pfc::array_t<JSONParser_ptr> DiscogsInterface::get_all_pages(pfc::string8 &url, 
         pfc::string8 page_params;
         page_params << params << "&page=" << page;
         pfc::string8 json;
-        fetcher->fetch_html(url, page_params, json, p_abort);
+        fetcher->fetch_search_html(url, page_params, json, p_abort);
         JSONParser_ptr jp = pfc::rcnew_t<JSONParser>(json);
 
         // Validate first: std::move(jp) transfers ownership of the parser.

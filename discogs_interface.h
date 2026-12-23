@@ -132,13 +132,16 @@ public:
 	}
 
 	inline void reset_master_release_cache() {
+        fetcher->clear_search_cache();
 		cache_master_releases->clear();
 	}
 	inline void reset_release_cache() {
+        fetcher->clear_search_cache();
 		cache_releases->clear();
 		cache_deleted_releases->clear();
 	}
 	inline void reset_artist_cache() {
+        fetcher->clear_search_cache();
 		cache_artists->clear();
 	}
 	inline void reset_collection_cache() {
@@ -159,6 +162,7 @@ public:
 	}
 
 	inline void set_cache_size(size_t x) {
+        fetcher->clear_search_cache();
 		cache_releases->set_max_size(x);
 		cache_master_releases->set_max_size(x);
 		cache_deleted_releases->set_max_size(x);

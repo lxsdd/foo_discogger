@@ -622,6 +622,9 @@ FILE "synthetic-side-b.wav" WAVE
     }
     if(-not $populated){throw 'No native populated artist/release tree evidence.'}
     $r94GuiTimer.Stop()
+    $repeatTime = [regex]::Match($evidence,'R99_REPLAY_US=(\d+)')
+    if(-not $repeatTime.Success -or [long]$repeatTime.Groups[1].Value -ge 500000){throw 'R99 replay failed'}
+    Write-Host ("R99_REPLAY {0} cold=20 repeat=0 refresh=20 us={1}" -f $Architecture,$repeatTime.Groups[1].Value)
     $timings=[regex]::Matches($evidence,'R98_[A-Z0-9_]+ n=\d+ median_us=\d+ p95_us=\d+ max_us=\d+')
     if($timings.Count -ne 8){throw 'Missing native latency series'}
     foreach($timing in $timings){Write-Host "$Architecture $($timing.Value)"}

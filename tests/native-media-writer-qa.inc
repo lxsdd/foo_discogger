@@ -1002,6 +1002,7 @@ void run_populated_search_gui_qa() {
     std::pair<size_t, size_t> counts;
     std::size_t cache_checks = 0;
     std::size_t hits[4]{};
+    long long replay_us = -1;
     std::size_t eviction_checks = 0;
     std::size_t gzip_checks = 0;
     std::size_t stream_checks = 0;
@@ -1038,6 +1039,7 @@ void run_populated_search_gui_qa() {
         runner_preview_geometry(folder);
         cache_checks = isolated.runner_test_cache_lookup();
         if (cache_checks != 11) throw std::runtime_error("Missing original cache lookup checks");
+        replay_us = isolated.fetcher->runner_test_search_reuse();
         eviction_checks = isolated.runner_test_cache_eviction();
         if (eviction_checks != 28) throw std::runtime_error("Missing original cache eviction checks");
         counts = g_discogs->find_release_dialog->runner_qa_populated_search_rows();
@@ -1061,6 +1063,7 @@ void run_populated_search_gui_qa() {
     if (!out) throw std::runtime_error("Could not write synthetic GUI evidence.");
     out << "ARTISTS=1\\nRELEASES=5\\nTRACK_SELECTION_RECOVERY=PASS\\n";
     discogger_timing::report(out);
+    out << "R99_REPLAY_US=" << replay_us << "\n";
     out << "CACHE_HITS=" << hits[0] << "," << hits[1] << "," << hits[2] << "," << hits[3] << "\n";
     out << "PREVIEW_RENDER=PASS shapes=3\n";
     out << "MEMORY_CACHE_LOOKUP=PASS checks=" << cache_checks << " reads=3000\\n";

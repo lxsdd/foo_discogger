@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "fetcher.h"
+#include "jansson/jansson.h"
 #include "http_status_util.h"
 #include "interruptible_wait.h"
 #include "exception.h"
@@ -63,6 +64,83 @@ std::ostream& operator<<(std::ostream& os, std::chrono::nanoseconds ns)
 
 	os.fill(fill);
 	return os;
+}
+
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+long long Fetcher::runner_test_search_reuse() {
+    using store_type = discogger_search::response_store;
+    abort_callback_dummy cancel;
+    fixture_requests = 0;
+    const auto replay = [&] {
+        auto owner = search_store();
+        store_type::session batch(*owner, "fixture", cancel);
+        for (int page = 1; page <= 20; ++page) {
+            pfc::string8 params, body;
+            params << "q=fixture&page=" << page;
+            fetch_search_html("https://api.discogs.com/database/search", params, body, cancel);
+            const auto expected = std::string("{\"results\":[1],\"pagination\":{},\"query\":\"") + params.c_str() + "\"}";
+            if (expected != body.c_str()) throw std::runtime_error("Incorrect search replay");
+            body = "";
+        }
+        batch.commit();
+    };
+    replay();
+    if (fixture_requests != 20) throw std::runtime_error("Cold request count");
+    const auto start = store_type::clock::now();
+    replay();
+    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(store_type::clock::now() - start).count();
+    if (fixture_requests != 20 || us >= 500000) throw std::runtime_error("Warm replay failed");
+    clear_search_cache();
+    replay();
+    if (fixture_requests != 40) throw std::runtime_error("Refresh failed");
+    fixture_requests = -1;
+    return us;
+}
+#endif
+
+void Fetcher::fetch_search_html(const pfc::string8& url, const pfc::string8& params,
+                                pfc::string8& html, abort_callback& abort) {
+    auto owner = search_store();
+    auto* batch = discogger_search::response_store::session::current(*owner);
+    if (!batch || !discogger_search::public_search_endpoint(url.c_str())) {
+        fetch_html(url, params, html, abort);
+        return;
+    }
+    discogger_net::discard_failed_http_output([&] {
+        abort.check();
+        const std::string key = std::string(url.c_str()) + "?" + params.c_str();
+        if (auto cached = batch->lookup(key)) {
+            html = cached->c_str();
+            abort.check();
+            return;
+        }
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+        if (fixture_requests >= 0) {
+            ++fixture_requests;
+            html = "{\"results\":[1],\"pagination\":{},\"query\":\"";
+            html << params << "\"}";
+        } else
+#endif
+        fetch_html(url, params, html, abort);
+        // Some preview errors are contained by callers. Never admit an
+        // error envelope, corrupt JSON or an unrelated entity as a hit.
+        const std::string_view endpoint(url.c_str());
+        json_error_t error{};
+        auto* root = json_loadb(html.c_str(), html.get_length(), 0, &error);
+        bool valid = json_is_object(root);
+        if (valid && endpoint == "https://api.discogs.com/database/search") {
+            valid = json_is_array(json_object_get(root, "results")) &&
+                    json_is_object(json_object_get(root, "pagination"));
+        } else if (valid) {
+            auto* id = json_object_get(root, "id");
+            valid = json_is_integer(id) && json_integer_value(id) > 0 &&
+                endpoint.substr(endpoint.rfind('/') + 1) == std::to_string(json_integer_value(id));
+        }
+        if (root) json_decref(root);
+        abort.check();
+        if (valid) batch->stage(key, std::string_view(html.c_str(), html.get_length()));
+        else batch->reject();
+    }, [&] { batch->reject(); html = ""; });
 }
 
 void Fetcher::fetch_html(const pfc::string8 &url, const pfc::string8 &params, pfc::string8 &html, abort_callback &p_abort, bool use_oauth) {

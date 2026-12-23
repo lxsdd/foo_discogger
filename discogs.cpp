@@ -3276,7 +3276,7 @@ void Discogs::Artist::load(threaded_process_status &p_status, abort_callback &p_
 
 		if (btransient) {
 			url << "https://api.discogs.com/artists/" << id;
-			discogs_interface->fetcher->fetch_html(url, "", json, p_abort);
+			discogs_interface->fetcher->fetch_search_html(url, "", json, p_abort);
 		}
 		else {
 			if (offline_avail_data) {
@@ -3296,7 +3296,7 @@ void Discogs::Artist::load(threaded_process_status &p_status, abort_callback &p_
                     p_abort.check();
                     p_status.set_item("Offline artist profile unavailable; fetching online...");
                     url << "https://api.discogs.com/artists/" << id;
-                    discogs_interface->fetcher->fetch_html(url, "", json, p_abort);
+                    discogs_interface->fetcher->fetch_search_html(url, "", json, p_abort);
                     btransient = true;
                 }
 			}
@@ -3389,7 +3389,7 @@ void Discogs::Artist::load_mem_only(threaded_process_status& p_status, abort_cal
 		pfc::string8 url;
 
 		url << "https://api.discogs.com/artists/" << id;
-		discogs_interface->fetcher->fetch_html(url, "", json, p_abort);
+		discogs_interface->fetcher->fetch_search_html(url, "", json, p_abort);
 
 
 		if (!json.get_length()) {
@@ -3438,7 +3438,7 @@ void Discogs::Release::load(threaded_process_status& p_status, abort_callback& p
 		pfc::string8 json;
 		pfc::string8 url;
 		url << "https://api.discogs.com/releases/" << id;
-		discogs_interface->fetcher->fetch_html(url, "", json, p_abort);
+		discogs_interface->fetcher->fetch_search_html(url, "", json, p_abort);
 
 		JSONParser jp(json);
 		parseRelease(this, jp.root);
@@ -3490,7 +3490,7 @@ void Discogs::Release::load(threaded_process_status &p_status, abort_callback &p
 
 			pfc::string8 url;
 			url << "https://api.discogs.com/releases/" << id;
-			discogs_interface->fetcher->fetch_html(url, "", json, p_abort);
+			discogs_interface->fetcher->fetch_search_html(url, "", json, p_abort);
 		}
 		else {
 			discogs_interface->get_entity_offline_cache(ol::GetFrom::Release, artist_id, release_id, json, p_abort, "Fetching offline release...", p_status);
@@ -3564,7 +3564,7 @@ void Discogs::Release::load_my_rating(threaded_process_status &p_status, abort_c
 		pfc::string8 json;
 		pfc::string8 url;
 		url << "https://api.discogs.com/releases/" << id << "/rating/" << discogs_interface->get_username(p_status, p_abort);
-		discogs_interface->fetcher->fetch_html(url, "", json, p_abort);
+		discogs_interface->fetcher->fetch_search_html(url, "", json, p_abort);
 
 		JSONParser jp(json);
 		parseReleaseRating(this, jp.root);
@@ -3589,7 +3589,7 @@ void Discogs::MasterRelease::load(threaded_process_status &p_status, abort_callb
 		pfc::string8 json;
 		pfc::string8 url;
 		url << "https://api.discogs.com/masters/" << id;
-		discogs_interface->fetcher->fetch_html(url, "", json, p_abort);
+		discogs_interface->fetcher->fetch_search_html(url, "", json, p_abort);
 
 		JSONParser jp(json);
 		parseMasterRelease(this, jp.root);

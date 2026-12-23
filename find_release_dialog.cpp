@@ -1188,6 +1188,9 @@ LRESULT CFindReleaseDialog::OnButtonSearch(WORD /*wNotifyCode*/, WORD wID, HWND 
 		#if defined(DISCOGGER_RUNNER_MEDIA_QA)
 		discogger_live_search_qa::routed.store(1);
 		#endif
+        // Shift+Search and Shift+Enter force a new response generation.
+        if ((::GetKeyState(VK_SHIFT) & 0x8000) != 0 && discogs_interface)
+            discogs_interface->fetcher->clear_search_cache();
 		route_artist_search(trot_text, true, bid);
 
 	}

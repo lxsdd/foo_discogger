@@ -1486,7 +1486,11 @@ void search_artist_process_callback::safe_run(threaded_process_status &p_status,
 #endif
 	pfc::string8 msg;
 
-	msg << "fetching online artist list...";
+	msg << "fetching artist list...";
+    const auto owner = discogs_interface->fetcher->search_store();
+    std::unique_ptr<discogger_search::response_store::session> batch;
+    if (CONF.cache_max_objects > 0)
+        batch = std::make_unique<discogger_search::response_store::session>(*owner, m_search.c_str(), p_abort);
 
  	if (m_va & SearchMode::AT) {
 
@@ -1508,6 +1512,10 @@ void search_artist_process_callback::safe_run(threaded_process_status &p_status,
 
 	}
 
+    p_abort.check();
+    if (batch && !m_optional_limit.discovery_failed && !m_optional_limit.http_status &&
+        !m_optional_limit.reached() && (m_artist_exact_matches.get_count() || m_artist_other_matches.get_count()))
+        batch->commit();
 	p_status.set_item(msg);
 }
 

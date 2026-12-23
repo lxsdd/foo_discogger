@@ -1,6 +1,7 @@
 #pragma once
 
 #include "exception.h"
+#include "discogger_search_responses.h"
 #include "liboauthcpp\liboauthcpp.h"
 #include <chrono>
 #include <mutex>
@@ -87,6 +88,8 @@ private:
     std::shared_ptr<OAuth::Token> request_token;
     std::shared_ptr<const char> m_request_attempt;
     // OAUTH_STATE_END
+    std::weak_ptr<oauth_state> search_owner;
+    std::shared_ptr<discogger_search::response_store> responses;
 
 	// Guards all rate state after construction; never held over HTTP or sleeps.
 	std::mutex m_rate_mutex;
@@ -105,6 +108,26 @@ private:
         const pfc::string8& content_type);
 
 public:
+    std::shared_ptr<discogger_search::response_store> search_store() {
+        std::lock_guard<std::mutex> lock(m_oauth_mutex);
+        if (!responses || search_owner.lock() != m_oauth_state) {
+            responses = std::make_shared<discogger_search::response_store>();
+            search_owner = m_oauth_state;
+        }
+        return responses;
+    }
+    void clear_search_cache() {
+        std::lock_guard<std::mutex> lock(m_oauth_mutex);
+        responses.reset(); // In-flight sessions cannot repopulate the new cache.
+    }
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+    long long runner_test_search_reuse();
+private:
+    int fixture_requests = -1;
+public:
+#endif
+    void fetch_search_html(const pfc::string8& url, const pfc::string8& params,
+                           pfc::string8& html, abort_callback& abort);
 	Fetcher() {
 		m_last_fetch = chrono::steady_clock::now();
 		m_fetch_wait_rolling_avg = 1;
