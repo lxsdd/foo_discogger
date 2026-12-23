@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "personal_auth.h"
 
 #include "tag_mappings_dialog.h"
 #include "discogs_interface.h"
@@ -57,7 +58,7 @@ void CConfigurationDialog::InitTabs() {
 	tab_table.append_single(tab_entry("Cache", caching_dialog_proc, IDD_DIALOG_CONF_CACHING));
 	tab_table.append_single(tab_entry("Artwork", art_dialog_proc, IDD_DIALOG_CONF_ART));
 	tab_table.append_single(tab_entry("UI Options", ui_dialog_proc, IDD_DIALOG_CONF_UI));
-	tab_table.append_single(tab_entry("OAuth", oauth_dialog_proc, IDD_DIALOG_CONF_OAUTH));
+	tab_table.append_single(tab_entry("Account", oauth_dialog_proc, IDD_DIALOG_CONF_OAUTH));
 }
 
 bool CConfigurationDialog::preferences_ready() const {
@@ -276,8 +277,13 @@ void CConfigurationDialog::pushcfg(bool reset) {
 
 		CONF.save(CConf::cfgFilter::CONF, conf);
 		CONF.load();
+        if (g_hWndCurrentTab == g_hWndTabDialog[CONF_OATH_TAB]) {
+            setting_dlg = true;
+            init_oauth_dialog(g_hWndCurrentTab, false);
+            setting_dlg = false;
+        }
 
-		if (brefresh_tagmap_multivalues) {
+        if (brefresh_tagmap_multivalues) {
 			update_loaded_tagmaps_multivalues();
 		}
 		if (fonts_changed) {
@@ -849,11 +855,15 @@ void CConfigurationDialog::init_oauth_dialog(HWND wnd, bool subclass) {
 	m_hwndSecretEdit = ::GetDlgItem(wnd, IDC_EDIT_OAUTH_SECRET);
 	m_hwndOAuthMsg = ::GetDlgItem(wnd, IDC_STATIC_CFG_OAUTH_MSG);
 
-	uSetWindowText(m_hwndTokenEdit, conf.oauth_token);
-	uSetWindowText(m_hwndSecretEdit, conf.oauth_token_secret);
-
-	uSetWindowText(m_hwndOAuthMsg, "Click to test if OAuth is working.");
-
+    remove_account = false;
+    ::SendMessage(m_hwndTokenEdit, EM_SETLIMITTEXT, 512, 0);
+    uSetWindowText(m_hwndTokenEdit, "");
+    const bool saved = std::string_view(conf.oauth_token_secret.get_ptr()) == discogger_auth::marker;
+    uSetWindowText(m_hwndOAuthMsg, saved ?
+        (discogger_auth::recover(conf.oauth_token.get_ptr()).empty() ?
+         "Cannot unlock the saved token. Enter a replacement." : "Personal token saved. Click Test to verify.") :
+        (conf.oauth_token.get_length() ? "Legacy OAuth credentials retained. Enter a personal token to reconnect." :
+         "Paste your personal token above."));
 }
 
 void CConfigurationDialog::show_oauth_msg(pfc::string8 msg, bool iserror) {
@@ -1304,14 +1314,27 @@ bool CConfigurationDialog::cfg_ui_has_changed() {
 
 void CConfigurationDialog::save_oauth_dialog(HWND wnd, bool dlgbind) {
 
-	foo_conf* conf_ptr = dlgbind ? &conf_edit : &conf;
-
-	pfc::string8 text;
-	uGetDlgItemText(wnd, IDC_EDIT_OAUTH_TOKEN, text);
-	conf_ptr->oauth_token = text.c_str();
-
-	uGetDlgItemText(wnd, IDC_EDIT_OAUTH_SECRET, text);
-	conf_ptr->oauth_token_secret = text.c_str();
+    foo_conf& target = dlgbind ? conf_edit : conf;
+    pfc::string8 input;
+    uGetDlgItemText(wnd, IDC_EDIT_OAUTH_TOKEN, input);
+    if (remove_account) {
+        target.oauth_token = "";
+        target.oauth_token_secret = "";
+        return;
+    }
+    target.oauth_token = conf.oauth_token;
+    target.oauth_token_secret = conf.oauth_token_secret;
+    if (!input.get_length()) return;
+    const auto encoded = discogger_auth::protect(input.get_ptr());
+    if (encoded.empty()) {
+        uSetWindowText(m_hwndOAuthMsg, discogger_auth::valid(input.get_ptr()) ?
+            "Windows could not protect this token. Nothing saved." :
+            "Paste only the token, without spaces or a header.");
+        return;
+    }
+    target.oauth_token = encoded.c_str();
+    target.oauth_token_secret = discogger_auth::marker;
+    uSetWindowText(m_hwndOAuthMsg, "Token ready. Test before applying.");
 }
 
 bool CConfigurationDialog::cfg_oauth_has_changed() {
@@ -1319,9 +1342,9 @@ bool CConfigurationDialog::cfg_oauth_has_changed() {
 	bool bres = false;
 	bool bcmp = false;
 
-	bcmp = pfc::strcmp_partial(conf.oauth_token, conf_edit.oauth_token);
+	bcmp = !(conf.oauth_token == conf_edit.oauth_token);
 	bres |= bcmp;
-	bcmp = pfc::strcmp_partial(conf.oauth_token_secret, conf_edit.oauth_token_secret);
+	bcmp = !(conf.oauth_token_secret == conf_edit.oauth_token_secret);
 	bres |= bcmp;
 
 	return bres;
@@ -1770,16 +1793,23 @@ INT_PTR WINAPI CConfigurationDialog::on_oauth_dialog_message(HWND wnd, UINT msg,
 					break;
 
 				case IDC_BTN_OAUTH_AUTHORIZE:
-					on_authorize_oauth(g_hWndTabDialog[CONF_OATH_TAB]);
+					::ShellExecuteW(wnd, L"open", L"https://www.discogs.com/settings/developers", nullptr, nullptr, SW_SHOWNORMAL);
 					break;
 
 				case IDC_BTN_OAUTH_GENERATE:
-					on_generate_oauth(g_hWndTabDialog[CONF_OATH_TAB]);
+					setting_dlg = true;
+                    uSetWindowText(m_hwndTokenEdit, "");
+                    setting_dlg = false;
+                    remove_account = true;
+                    save_oauth_dialog(wnd, true);
+                    uSetWindowText(m_hwndOAuthMsg, "Click Apply to remove saved credentials.");
+                    OnChanged();
 					break;
 				default:
 					if ((HIWORD(wp) == BN_CLICKED) || (HIWORD(wp) == EN_UPDATE)) {
 						if (!setting_dlg) {
-							save_oauth_dialog(wnd, true);
+							remove_account = false;
+                            save_oauth_dialog(wnd, true);
 							OnChanged();
 						}
 					}
@@ -2001,21 +2031,27 @@ void CConfigurationDialog::on_delete_history(HWND wnd, size_t max, bool zap) {
 }
 
 void CConfigurationDialog::on_test_oauth(HWND wnd) {
-
-	pfc::string8 text;
-	uGetDlgItemText(wnd, IDC_EDIT_OAUTH_TOKEN, text);
-	pfc::string8 token = pfc::string8(text);
-
-	uGetDlgItemText(wnd, IDC_EDIT_OAUTH_SECRET, text);
-	pfc::string8 token_secret = pfc::string8(text);
-
+    pfc::string8 input;
+    uGetDlgItemText(wnd, IDC_EDIT_OAUTH_TOKEN, input);
+    if (remove_account || (input.get_length() && !discogger_auth::valid(input.get_ptr()))) {
+        show_oauth_msg("Enter a valid personal token first.", true);
+        return;
+    }
+    const auto encoded = input.get_length() ? discogger_auth::protect(input.get_ptr()) :
+        (std::string_view(conf.oauth_token_secret.get_ptr()) == discogger_auth::marker ?
+         std::string(conf.oauth_token.get_ptr()) : std::string());
+    if (discogger_auth::recover(encoded).empty()) {
+        show_oauth_msg("No usable token. Paste your personal token.", true);
+        return;
+    }
+    pfc::string8 token(encoded.c_str()), token_secret(discogger_auth::marker);
 	service_ptr_t<test_oauth_process_callback> task = new service_impl_t<test_oauth_process_callback>(token, token_secret);
 
 	m_tp.get()->run_modeless(task,
 		threaded_process::flag_show_item |
 		threaded_process::flag_show_abort,
 		m_hWnd,
-		"Testing Discogs OAuth support..."
+		"Checking Discogs account..."
 	);
 }
 

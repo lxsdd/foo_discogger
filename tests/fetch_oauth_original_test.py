@@ -25,6 +25,17 @@ else:
     fields=header[header.index('\t// OAuth stuff'):header.index('\t// Guards all rate state')]
     lifecycle='Fetcher():consumer(nullptr),oauth(nullptr),access_token(nullptr),request_token(nullptr){} ~Fetcher(){delete oauth;delete access_token;delete consumer;delete request_token;} bool has_client(){return oauth!=nullptr;}'
 harness=r'''
+#include <string>
+#include "HTTP_HEADER_PATH"
+#ifdef _WIN32
+#define NOMINMAX
+#include "PERSONAL_HEADER_PATH"
+#else
+namespace discogger_auth {
+constexpr char marker[] = "discogger:personal:dpapi:v1";
+std::string header(std::string_view) { return {}; }
+}
+#endif
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -95,6 +106,7 @@ struct Client{
 #define REQUEST_TOKEN_URL "https://api.discogs.com/oauth/request_token"
 #define AUTHORIZE_URL "https://www.discogs.com/oauth/authorize"
 #define ACCESS_TOKEN_URL "https://api.discogs.com/oauth/access_token"
+bool valid_identity(const char* body){return std::string(body)=="synthetic-request";}
 class Fetcher {
 public:
  FIELDS
@@ -136,6 +148,28 @@ void signing_race(){
   assert(signed_value=="synthetic-key:old:url");assert(f.oauth_sign_url_header("url","").value=="synthetic-key:new:url");
 }
 int main(int argc,char** argv){
+#ifdef _WIN32
+ {
+  const std::string synthetic = "SyntheticFixtureOnly12345678901234567890";
+  const auto sealed = discogger_auth::protect(synthetic);
+  assert(!sealed.empty() && sealed.find(synthetic)==std::string::npos);
+  assert(discogger_auth::recover(sealed)==synthetic);
+  assert(discogger_auth::protect(synthetic+"\r\nX: bad").empty());
+  assert(discogger_auth::recover(sealed.substr(4)).empty());
+  Fetcher probe;
+  probe.update_oauth(sealed.c_str(),discogger_auth::marker);
+  abort_callback cancel;
+  probe.test_oauth(sealed.c_str(),discogger_auth::marker,cancel);
+  for(auto url:{"https://api.discogs.com/oauth/identity","https://api.discogs.com/database/search"})
+   assert(probe.oauth_sign_url_header(url,"").value=="Authorization: Discogs token="+synthetic);
+  for(auto url:{"https://api.discogs.com.invalid/", "http://api.discogs.com/", "https://i.discogs.com/"}) {
+   bool denied=false;
+   try{probe.oauth_sign_url_header(url,"");}catch(const network_exception&){denied=true;}
+   assert(denied);
+  }
+  std::cout<<"R100 protected token roundtrip, origin, identity and search header PASS\n";
+ }
+#endif
  assert(argc==2); std::string selected=argv[1];unsigned cases=0;
  if(selected=="allocation"||selected=="all"){
   Fetcher f;f.set_oauth("old","secret");
@@ -224,7 +258,7 @@ int main(int argc,char** argv){
 #endif
  std::cout<<"OAUTH_ORIGINAL_PASS cases="<<cases<<'\n';
 }
-'''.replace('FIELDS',fields).replace('LIFECYCLE',lifecycle).replace('METHODS',methods)
+'''.replace('HTTP_HEADER_PATH',(ROOT/'http_status_util.h').as_posix()).replace('PERSONAL_HEADER_PATH',(ROOT/'personal_auth.h').as_posix()).replace('FIELDS',fields).replace('LIFECYCLE',lifecycle).replace('METHODS',methods)
 with tempfile.TemporaryDirectory(prefix='discogger-oauth-') as tmp:
  cpp=Path(tmp)/'oauth.cpp';cpp.write_text(harness)
  exe=Path(tmp)/('oauth.exe' if a.compiler=='cl' else 'oauth')

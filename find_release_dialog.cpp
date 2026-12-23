@@ -405,7 +405,7 @@ bool OAuthCheck(const foo_conf& conf) {
 		}
 
 		if (CConfigurationDialog* dlg = g_discogs->configuration_dialog) {
-			dlg->show_oauth_msg("Please configure OAuth.", true);
+			dlg->show_oauth_msg("Enter your personal token on the Account tab.", true);
 			::SetFocus(dlg->m_hWnd);
 		}
 		return false;

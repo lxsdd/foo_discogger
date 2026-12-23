@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "fetcher.h"
+#include "personal_auth.h"
 #include "jansson/jansson.h"
 #include "http_status_util.h"
 #include "interruptible_wait.h"
@@ -645,6 +646,15 @@ void Fetcher::fetch_html_simple_log(const pfc::string8& url, const pfc::string8&
 	html = pfc::string8((char*)buffer.get_ptr(), buffer.get_size());
 }
 
+static bool valid_identity(const char* body) {
+    json_error_t error{};
+    auto* root = json_loads(body, 0, &error);
+    auto* id = json_is_object(root) ? json_object_get(root, "id") : nullptr;
+    const bool valid = json_is_integer(id) && json_integer_value(id) > 0;
+    if (root) json_decref(root);
+    return valid;
+}
+
 void Fetcher::set_oauth(const pfc::string8 &token, const pfc::string8 &token_secret) {
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
 	// Test-only process-memory OAuth injection. Never compile secrets into the DLL,
@@ -701,27 +711,28 @@ void Fetcher::update_oauth(const pfc::string8 &token, const pfc::string8 &token_
 }
 
 void Fetcher::test_oauth(const pfc::string8 &token, const pfc::string8 &token_secret, abort_callback &p_abort) {
-    pfc::string8 url;
-    {
-        std::lock_guard<std::mutex> lock(m_oauth_mutex);
-        OAuth::Consumer c = OAuth::Consumer(CONSUMER_KEY, CONSUMER_SECRET);
-        OAuth::Token at = OAuth::Token(token.get_ptr(), token_secret.get_ptr());
-        OAuth::Client oa = OAuth::Client(&c, &at);
-
-        const char *identity = "https://api.discogs.com/oauth/identity"; 
-        url << identity << "?";
-        url << oa.getURLQueryString(OAuth::Http::Get, identity, "").c_str();
-    }
-
-	pfc::string8 html;
-	// throws network_exception on error
-	fetch_html(url, "", html, p_abort, false);
+    // Exercise the same header and HTTPS transport as search, without
+    // changing the current account, its response cache or its pending PIN.
+    Fetcher probe;
+    probe.update_oauth(token, token_secret);
+    pfc::string8 html;
+    probe.fetch_html("https://api.discogs.com/oauth/identity", "", html, p_abort, true);
+    p_abort.check();
+    if (!valid_identity(html.get_ptr()))
+        throw network_exception("Discogs returned no account identity.");
 }
 
 pfc::string8 Fetcher::oauth_sign_url_header(const pfc::string8& url, const pfc::string8& params) {
     std::lock_guard<std::mutex> lock(m_oauth_mutex);
     auto state = m_oauth_state;
     if (!state) throw network_exception("OAuth is not initialized.");
+    if (std::string_view(state->secret.get_ptr()) == discogger_auth::marker) {
+        if (!discogger_net::is_discogs_api_url(url.get_ptr()))
+            throw network_exception("Blocked credentials outside Discogs API.");
+        const auto header = discogger_auth::header(state->token.get_ptr());
+        if (header.empty()) throw network_exception("Cannot unlock token. Replace it in Discogger > Account.");
+        return header.c_str();
+    }
     pfc::string8 signed_url(url);
     if (params.get_length()) signed_url << "?" << params;
     return state->client->getFormattedHttpHeader(OAuth::Http::Get, signed_url.get_ptr()).c_str();

@@ -51,13 +51,13 @@ public:
 class http_401_exception : public http_exception
 {
 public:
-	http_401_exception() : http_exception(401, "Authorization Failed (401) [Is OAuth working?]") {}
+	http_401_exception() : http_exception(401, "Discogs rejected credentials (401). Replace your token in Discogger > Account.") {}
 };
 
 class http_401_Search_exception : public http_exception
 {
 public:
-	http_401_Search_exception() : http_exception(401, "Authorization Failed (401) \n[Is the query syntax valid? Is OAuth working?]\n") {}
+	http_401_Search_exception() : http_exception(401, "Discogs search denied (401). Check your personal token in Discogger > Account.") {}
 };
 
 class http_429_exception : public http_exception

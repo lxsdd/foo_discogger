@@ -199,6 +199,7 @@ public:
 #endif
 	LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
 
+	bool remove_account = false;
 	HWND m_hwndTokenEdit;
 	HWND m_hwndSecretEdit;
 	HWND m_hwndOAuthMsg;

@@ -276,22 +276,18 @@ IDD_DIALOG_CONF_OAUTH DIALOGEX 0, 0, 319, 270
 STYLE DS_SETFONT | DS_FIXEDSYS | DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
-    LTEXT           "OAuth is required to use Discogs API, use your Discogs account for authentication...",IDC_STATIC_CFG_OAUTH_HEADER,6,8,283,17
-    LTEXT           "Step 1",IDC_GRP_STATIC_CFG_OATH_STEP_1,6,23,308,12
-    LTEXT           "Click Authorize and log into Discogs to authorize the application.\nCopy the code Discogs provides into the box below:",IDC_STATIC_CFG_OAUTH_CLK_A,17,39,274,19
-    PUSHBUTTON      "Authorize",IDC_BTN_OAUTH_AUTHORIZE,12,64,36,14
-    LTEXT           "PIN Code:",IDC_STATIC_CFG_OAUTH_PIN,53,65,38,12,SS_CENTERIMAGE
-    EDITTEXT        IDC_EDIT_OAUTH_PIN,92,65,148,12,ES_AUTOHSCROLL,WS_EX_CLIENTEDGE
-    LTEXT           "Step 2",IDC_GRP_STATIC_CFG_OATH_STEP_2,6,86,308,12
-    PUSHBUTTON      "Generate",IDC_BTN_OAUTH_GENERATE,12,100,36,14
-    LTEXT           "Click to generate your token and secret.",IDC_STATIC_CFG_OAUTH_CLK_B,53,103,140,9
-    LTEXT           "Token:",IDC_STATIC_CFG_OAUTH_TOKEN,17,116,25,12,SS_CENTERIMAGE
-    EDITTEXT        IDC_EDIT_OAUTH_TOKEN,53,116,187,12,ES_AUTOHSCROLL,WS_EX_CLIENTEDGE
-    LTEXT           "Secret:",IDC_STATIC_CFG_OAUTH_SECRET,17,130,32,12,SS_CENTERIMAGE
-    EDITTEXT        IDC_EDIT_OAUTH_SECRET,53,130,187,12,ES_AUTOHSCROLL,WS_EX_CLIENTEDGE
-    LTEXT           "Step 3",IDC_GRP_STATIC_CFG_OATH_STEP_3,6,147,308,12
-    PUSHBUTTON      "Test",IDC_BTN_OAUTH_TEST,12,167,36,14
-    LTEXT           "OAuth message",IDC_STATIC_CFG_OAUTH_MSG,53,170,132,9
+    LTEXT           "Connect your Discogs account with a personal access token. No app registration or PIN is needed.",IDC_STATIC_CFG_OAUTH_HEADER,8,7,301,22
+    LTEXT           "1. Get a personal token",IDC_GRP_STATIC_CFG_OATH_STEP_1,6,32,308,12
+    LTEXT           "Sign in to Discogs and open Settings > Developers. Copy your personal access token or generate one. Never share it.",IDC_STATIC_CFG_OAUTH_CLK_A,12,48,295,23
+    PUSHBUTTON      "Open Discogs settings",IDC_BTN_OAUTH_AUTHORIZE,12,73,104,15
+    LTEXT           "2. Enter or replace your token",IDC_GRP_STATIC_CFG_OATH_STEP_2,6,98,308,12
+    LTEXT           "&Token",IDC_STATIC_CFG_OAUTH_TOKEN,12,117,32,12,SS_CENTERIMAGE
+    EDITTEXT        IDC_EDIT_OAUTH_TOKEN,46,116,253,14,ES_PASSWORD | ES_AUTOHSCROLL,WS_EX_CLIENTEDGE
+    LTEXT           "Saved for this Windows user. Applying a new token replaces old credentials. Leave blank to keep them.",IDC_STATIC_CFG_OAUTH_CLK_B,12,137,291,23
+    LTEXT           "3. Test the connection, then click Apply",IDC_GRP_STATIC_CFG_OATH_STEP_3,6,167,308,12
+    PUSHBUTTON      "&Test",IDC_BTN_OAUTH_TEST,12,186,45,15
+    LTEXT           "Account status",IDC_STATIC_CFG_OAUTH_MSG,64,186,235,35
+    PUSHBUTTON      "Remove saved credentials",IDC_BTN_OAUTH_GENERATE,12,230,119,15
     LTEXT           "Network throttling regulates network traffic to maximize download speed.",IDC_STATIC_CONF_NET_TITLE,6,191,233,8,NOT WS_VISIBLE | WS_DISABLED
 END
 

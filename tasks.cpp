@@ -2440,24 +2440,24 @@ void test_oauth_process_callback::start(HWND parent) {
 
 void test_oauth_process_callback::safe_run(threaded_process_status &p_status, abort_callback &p_abort) {
 	if (test_token.get_length() && test_token_secret.get_length()) {
-		p_status.set_item("Testing OAuth identity...");
+		p_status.set_item("Checking Discogs identity...");
 		discogs_interface->fetcher->test_oauth(test_token, test_token_secret, p_abort);
 	}
 	else {
-		add_error("Error: You must generate OAuth tokens first.");
+		add_error("Error: Enter a personal token in Discogger > Account.");
 	}
 }
 
 void test_oauth_process_callback::on_success(HWND p_wnd) {
 	//not checking dlg (m_hWnd is the process HWND parent)
 	CConfigurationDialog* dlg = g_discogs->configuration_dialog;
-	dlg->show_oauth_msg("OAuth is working!", false);
+	dlg->show_oauth_msg("Discogs identity verified.", false);
 	::SetFocus(g_discogs->configuration_dialog->m_hWnd);
 }
 
 void test_oauth_process_callback::on_error(HWND p_wnd) {
 	CConfigurationDialog* dlg = g_discogs->configuration_dialog;
-	dlg->show_oauth_msg("OAuth failed.", true);
+	dlg->show_oauth_msg("Verification failed. Check the token and connection.", true);
 	::SetFocus(g_discogs->configuration_dialog->m_hWnd);
 }
 
