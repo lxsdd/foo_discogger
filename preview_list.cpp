@@ -10,7 +10,7 @@ const size_t SHOWING_IMAGE_NDX = 1;
 CPreviewList::CPreviewList(IListControlOwnerDataSource* ilo)
 	: CListControlOwnerData(ilo) {
 
-	CPreviewTagsDialog* dlg = dynamic_cast<CPreviewTagsDialog*>(m_host);
+	// Owner is still under construction here.
 }
 
 void CPreviewList::set_image_list() {
@@ -26,10 +26,12 @@ void CPreviewList::Default_Action() {
 	size_t isel = GetSingleSel();
 	const int icount = GetItemCount();
 
+	if (icount <= 0 || isel >= static_cast<size_t>(icount)) return;
 	bit_array_bittable selmask(icount);
 	selmask.set(isel, true);
 	CPreviewTagsDialog* dlg = dynamic_cast<CPreviewTagsDialog*>(m_host);
 
+	if (!dlg) return;
 	dlg->context_menu_switch(m_hWnd, { 0 }, CPreviewTagsDialog::ID_PREVIEW_CMD_EDIT_RESULT_TAG, selmask, {});
 }
 

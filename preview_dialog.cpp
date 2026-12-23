@@ -1181,11 +1181,10 @@ LRESULT CPreviewTagsDialog::OnCustomDraw(int idCtrl, LPNMHDR lParam, BOOL& bHand
 		return CDRF_DODEFAULT;
 	}
 	LPNMLVCUSTOMDRAW lplvcd = (LPNMLVCUSTOMDRAW)lParam;
-	int pos = (int)lplvcd->nmcd.dwItemSpec;
 	int sub_item;
 	bool bresults = m_tag_writer->tag_results.size();
-	const tag_mapping_entry* entry = bresults ?
-		m_tag_writer->tag_results[pos]->tag_entry: nullptr;
+    // CDDS_PREPAINT has no valid row. Only a subitem notification
+    // provides the index, and the previous generation can still repaint.
 
 	switch (lplvcd->nmcd.dwDrawStage) {
 
@@ -1209,7 +1208,12 @@ LRESULT CPreviewTagsDialog::OnCustomDraw(int idCtrl, LPNMHDR lParam, BOOL& bHand
 		return CDRF_NOTIFYSUBITEMDRAW;
 
 	case CDDS_SUBITEM | CDDS_ITEMPREPAINT: {
-		sub_item = lplvcd->iSubItem;
+		const size_t pos = lplvcd->nmcd.dwItemSpec;
+        if (pos >= m_tag_writer->tag_results.get_count()) return CDRF_DODEFAULT;
+        const auto row = m_tag_writer->tag_results[pos];
+        if (!row || !row->tag_entry) return CDRF_DODEFAULT;
+        const auto* entry = row->tag_entry;
+        sub_item = lplvcd->iSubItem;
 		if (entry && (sub_item == 0 || sub_item == 1)) {
 			bool bresview = get_preview_mode() == PreView::Normal;
 			bool bchgdiscarded = false && !m_tag_writer->tag_results[pos]->result_approved &&

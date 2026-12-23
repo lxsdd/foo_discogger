@@ -3,6 +3,8 @@
 #include "guids_discogger.h"
 
 #include "tasks.h"
+#include "track_matching_dialog.h"
+#include "preview_dialog.h"
 #include "find_release_dialog.h"
 #include "tag_mappings_dialog.h"
 #include "configuration_dialog.h"
@@ -214,6 +216,36 @@ public:
 };
 
 
+// An existing wizard owns its original selection. Never start a second
+// worker or silently replace its tracks when the command is invoked again.
+static HWND active_discogger_wizard() {
+    if (!g_discogs) return nullptr;
+    if (g_discogs->preview_tags_dialog && ::IsWindow(g_discogs->preview_tags_dialog->m_hWnd))
+        return g_discogs->preview_tags_dialog->m_hWnd;
+    if (g_discogs->track_matching_dialog && ::IsWindow(g_discogs->track_matching_dialog->m_hWnd))
+        return g_discogs->track_matching_dialog->m_hWnd;
+    if (g_discogs->find_release_dialog && ::IsWindow(g_discogs->find_release_dialog->m_hWnd))
+        return g_discogs->find_release_dialog->m_hWnd;
+    return nullptr;
+}
+
+static void restore_discogger_wizard(HWND window) {
+    if (!::IsWindow(window)) return;
+    if (!::IsWindowEnabled(window)) {
+        const HWND popup = ::GetLastActivePopup(window);
+        if (popup && ::IsWindowVisible(popup)) window = popup;
+    }
+    ::ShowWindow(window, ::IsIconic(window) ? SW_RESTORE : SW_SHOW);
+    if (!::MonitorFromWindow(window, MONITOR_DEFAULTTONULL)) {
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        if (::GetMonitorInfo(::MonitorFromWindow(core_api::get_main_window(), MONITOR_DEFAULTTOPRIMARY), &mi))
+            ::SetWindowPos(window, nullptr, mi.rcWork.left + 12, mi.rcWork.top + 12, 0, 0,
+                           SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    ::SetForegroundWindow(window);
+}
+
 class contextmenu_discogs : public contextmenu_item_simple
 {
 private:
@@ -268,7 +300,11 @@ public:
 			// Empty /context_command selections must not reach m_items[0]
 			// in CFindReleaseDialog::OnInitDialog (including CLI calls).
 			if (p_data.get_count() == 0) return;
-			//lo former, hi current
+			if (const HWND existing = active_discogger_wizard()) {
+                restore_discogger_wizard(existing);
+                return;
+            }
+            //lo former, hi current
 			awt_update_mod_flag(/*fromFlag*/false);
 			bool bchanged = CONF.awt_set_alt_mode(p_index == WriteTagsAlt);
 			if (bchanged) {
@@ -277,7 +313,8 @@ public:
 			if (g_discogs->find_release_dialog) {
 				g_discogs->find_release_dialog->destroy();
 			}
-			g_discogs->find_release_dialog = fb2k::newDialog<CFindReleaseDialog>(core_api::get_main_window(), p_data, CONF);
+			fb2k::newDialog<CFindReleaseDialog>(core_api::get_main_window(), p_data, CONF);
+            restore_discogger_wizard(active_discogger_wizard());
 			if (g_discogs->tag_mappings_dialog) {
 				if (bchanged) {
 					if (g_discogs->tag_mappings_dialog) {
@@ -315,13 +352,8 @@ public:
 		switch (p_index) {
 		case WriteTags:
 		case WriteTagsAlt:
-			p_displayflags =
-			p_data.get_count() != 0 &&
-			!g_discogs->locked_operation &&
-			//todo: rev acquiring lock to remove !find_release_dialog req. 
-			!g_discogs->find_release_dialog &&
-			!g_discogs->track_matching_dialog &&
-			!g_discogs->preview_tags_dialog ? 0 : FLAG_GRAYED;
+            { const bool resume = active_discogger_wizard() != nullptr;
+            p_displayflags = p_data.get_count() != 0 && (resume || !g_discogs->locked_operation) ? 0 : FLAG_GRAYED; }
 			break;
 		case EditTagMappings:
 			p_displayflags = g_discogs->tag_mappings_dialog ? FLAG_GRAYED : 0;

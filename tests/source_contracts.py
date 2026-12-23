@@ -5041,3 +5041,15 @@ assert "reject_variant(remote, local);" in r81_ui and "reject_variant(local, rem
 assert "const HWND select_all = view.GetDlgItem(IDC_BTN_REVIEW_SELECT_ALL);" in r81_ui
 assert "reinterpret_cast<LPARAM>(select_all)" in r81_ui
 print("PASS: mapping transaction refuses invalid presenter rows before task dispatch; native fixture uses an explicit HWND.")
+
+# R101: a second command restores the same wizard before changing write mode.
+command = mainmenu.split("class contextmenu_discogs :",1)[1].split("class contextmenu_discogs_utilities",1)[0]
+assert command.index("restore_discogger_wizard(existing)") < command.index("CONF.awt_set_alt_mode")
+assert "MonitorFromWindow" in mainmenu and "SW_RESTORE" in mainmenu
+find101 = (root / "find_release_dialog.cpp").read_text(encoding="utf-8-sig")
+assert "show();\n            trigger_release(std::to_string(m_tracer.release_id)" in find101
+assert "if (!(bskip_ided && brelease_ided))" in find101
+draw101 = (root / "preview_dialog.cpp").read_text(encoding="utf-8-sig").split("LRESULT CPreviewTagsDialog::OnCustomDraw",1)[1]
+assert draw101.index("case CDDS_SUBITEM | CDDS_ITEMPREPAINT") < draw101.index("dwItemSpec") < draw101.index("pos >= m_tag_writer->tag_results.get_count()") < draw101.index("tag_results[pos]")
+assert "(CPreviewList*)ilo_get_uilist" not in (root / "preview_ILO.cpp").read_text()
+print("PASS: R101 wizard restoration and preview row bounds")

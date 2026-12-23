@@ -1,3 +1,4 @@
+#pragma once
 #include "libPPUI/CListControlOwnerData.h"
 
 class CPreviewList : public CListControlOwnerData {
@@ -7,7 +8,7 @@ public:
 	CPreviewList(IListControlOwnerDataSource* ilo);
 
 	~CPreviewList() {
-		DeleteObject(m_hImageList);
+		if (m_hImageList.m_hImageList) m_hImageList.Destroy();
 	}
 	void Inititalize() {
 

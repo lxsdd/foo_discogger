@@ -7,6 +7,7 @@
 #include "tag_writer.h"
 
 #include "preview_ILO.h"
+#include "preview_list.h"
 #include "tristate_skip_artwork.h"
 #include "discogger_preview_ownership.h"
 
@@ -182,7 +183,7 @@ private:
 private:
 
 	HWND m_results_list;
-	CListControlOwnerData m_uilist;
+	CPreviewList m_uilist;
 	CTristate m_tristate;
 
 	fb2k::CDarkModeHooks m_dark;

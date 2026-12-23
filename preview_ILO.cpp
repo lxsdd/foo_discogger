@@ -8,7 +8,7 @@
 #include <stdexcept>
 
 void ILOD_preview::Enabled(bool enable) {
-	CPreviewList* uilist = (CPreviewList*)ilo_get_uilist();
+	auto* uilist = ilo_get_uilist();
 	uilist->EnableWindow(enable);
 }
 
@@ -18,7 +18,7 @@ void ILOD_preview::SetResults(const std::weak_ptr<void>& ptag_writer, PreView pr
 	m_preview_mode = preview_mode;
 	m_v_stats = m_vstats;
 
-	CPreviewList* uilist = (CPreviewList*)ilo_get_uilist();
+	auto* uilist = ilo_get_uilist();
 	ListView_SetItemCountEx(uilist->m_hWnd, listGetItemCount(nullptr), 0);
 	uilist->Invalidate();
 }
@@ -241,7 +241,7 @@ pfc::string8 ILOD_preview::listGetSubItemText(ctx_t ctx, size_t item, size_t sub
 // fb2k lib - action, edit, clicked - not implemented
 
 void ILOD_preview::listSelChanged(ctx_t) {
-	CPreviewList* uilist = (CPreviewList*)ilo_get_uilist();
+	auto* uilist = ilo_get_uilist();
 	if (uilist->TableEdit_IsActive()) {
 		uilist->TableEdit_Abort(true);
 		const auto selected = uilist->GetSingleSel();
@@ -250,8 +250,8 @@ void ILOD_preview::listSelChanged(ctx_t) {
 }
 
 void ILOD_preview::listItemAction(ctx_t, size_t) {
-	CPreviewList* uilist = (CPreviewList*)ilo_get_uilist();
-	uilist->Default_Action();
+	auto* uilist = ilo_get_uilist();
+	if (auto* list = dynamic_cast<CPreviewList*>(uilist)) list->Default_Action();
 }
 
 bool ILOD_preview::listEditCanAdvanceHere(ctx_t, size_t item, size_t subItem, uint32_t whatHappened) {
@@ -303,14 +303,14 @@ void ILOD_preview::listSetEditField(ctx_t ctx, size_t item, size_t subItem, cons
 }
 
 bool ILOD_preview::listIsColumnEditable(ctx_t, size_t subItem) {
-	CPreviewList* uilist = (CPreviewList*)ilo_get_uilist();
+	auto* uilist = ilo_get_uilist();
 	size_t item = uilist->GetFocusItem();
 	return subItem == 1 && is_result_editable(item);
 }
 
 void ILOD_preview::listSubItemClicked(ctx_t ctx, size_t item, size_t subItem) {
     if (subItem == 1 && is_result_editable(item) && listIsColumnEditable(ctx, subItem)) {
-        CPreviewList* uilist = (CPreviewList*)ilo_get_uilist();
+        auto* uilist = ilo_get_uilist();
         uilist->TableEdit_Start(item, 1);
     }
 }

@@ -173,7 +173,7 @@ CFindReleaseDialog::~CFindReleaseDialog() {
 			g_clear_va_ma_releases();
 		}
 #endif
-		g_discogs->find_release_dialog = nullptr;
+		if (g_discogs->find_release_dialog == this) g_discogs->find_release_dialog = nullptr;
 	}
 }
 
@@ -603,6 +603,7 @@ void CFindReleaseDialog::GetCurrentSearchArtist(pfc::string8& out) {
 
 
 LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
+    g_discogs->find_release_dialog = this;
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
 	discogger_live_search_qa::reset(); // New native dialog, not each search invocation.
 #endif
@@ -892,7 +893,7 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 		bool brelease_ided = m_tracer.release_tag && m_tracer.release_id != pfc_infinite;
 		bool bskip_ided = conf.skip_mng_flag & SkipMng::RELEASE_DLG_IDED;
 
-		bool cfg_always_load_artist_ided_preview = /*force*/true && !CONF.awt_get_alt_mode();
+
 
 		if (CONF.awt_get_alt_mode()) {
 			//do not route artist
@@ -908,16 +909,8 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 				broute = true;
 				broute_idded = m_tracer.artist_tag;
 			}
-			else 
-			{
-				if (cfg_always_load_artist_ided_preview && m_tracer.artist_tag) {
-
-					//route
-					broute = true;
-					broute_idded = true;
-				}
-			}
-
+            // Direct release lookup owns the initial worker. Do not start
+            // an artist worker which could lock it out during WM_INITDIALOG.
 			bool va_no_id = m_query_mode & SearchMode::VA && !broute_idded && !search_query::isVAQueryMinimal(m_qdm_search_query);
 			if (va_no_id) {
 				SetSearchModeText("Use query syntax 'artist= various && title= ...' or enter an individual artist/appearance.", false);
@@ -970,7 +963,9 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 		if (!CONF.awt_get_alt_mode() && bskip_ided && brelease_ided) {
 
 			//.. skip find release dialog
-			trigger_release(std::to_string(m_tracer.release_id).c_str());
+			// Keep a usable owner until matching has actually opened.
+            show();
+            trigger_release(std::to_string(m_tracer.release_id).c_str());
 
 			//..
 
@@ -1013,9 +1008,10 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 
 LRESULT CFindReleaseDialog::OnDestroy(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
 
-	pushcfg();
-	if (g_discogs) {
-		//destroy artist panel instance
+    if (g_discogs && g_discogs->find_release_dialog == this) g_discogs->find_release_dialog = nullptr;
+    pushcfg();
+    if (g_discogs) {
+        //destroy artist panel instance
 		if (g_discogs->find_release_artist_dialog
 			&& (conf.find_release_dlg_flags & (FLG_PROFILE_DLG_SHOW | FLG_PROFILE_DLG_ATTACHED)) == (FLG_PROFILE_DLG_SHOW | FLG_PROFILE_DLG_ATTACHED)) {
 			g_discogs->find_release_artist_dialog->DestroyWindow();
