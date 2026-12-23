@@ -5054,3 +5054,23 @@ assert draw101.index("case CDDS_SUBITEM | CDDS_ITEMPREPAINT") < draw101.index("d
 assert "(CPreviewList*)ilo_get_uilist" not in (root / "preview_ILO.cpp").read_text()
 print("PASS: R101 wizard restoration and preview row bounds")
 assert "master_release(master_release), artist(nullptr), finfo(info)" in (root/"multiformat.h").read_text()
+
+# R105 dialog-specific help must cover each active resource, including IDs
+# shared across different preference pages. Never reflect credential text.
+tips = (root / "discogger_tooltips.h").read_text(encoding="ascii")
+assert "TTF_SUBCLASS" in tips and "GetWindowText" not in tips
+import re as hints_re
+rc_data = (root / "foo_discogger.rc").read_bytes()
+rc_text = rc_data.decode("utf-16" if rc_data.startswith(bytes([255,254])) else "utf-8-sig")
+for section in hints_re.finditer(r"^(IDD_DIALOG_\w+) DIALOGEX.*?^END",rc_text,hints_re.M|hints_re.S):
+    page = section[1]
+    if page in ("IDD_DIALOG_CONF_DATABASE","IDD_DIALOG_TAG_MAPPINGS_CREDITS"): continue
+    if page == "IDD_DIALOG_FIND_RELEASE_MINI": page="IDD_DIALOG_FIND_RELEASE"
+    for line in section[0].splitlines():
+        if not hints_re.match(r"\s*(CONTROL|EDITTEXT|PUSHBUTTON|DEFPUSHBUTTON|COMBOBOX|LISTBOX|CHECKBOX|RADIOBUTTON)",line): continue
+        control=hints_re.search(r"\b(IDC_\w+|IDOK|IDCANCEL)\b",line)
+        if control and control[1]!="IDC_STATIC":
+            assert "{"+page+", "+control[1]+", L" in tips,(page,control[1])
+assert "artist= Orinoko" in tips and "Search Discogs..." in menu_text
+assert "smaller_artist_pages" in pagination_code and "per_page=50" in pagination_code
+print("PASS: R105 English help coverage, search entry and bounded pagination retry")

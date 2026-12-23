@@ -1,4 +1,5 @@
 ﻿#include "stdafx.h"
+#include "discogger_tooltips.h"
 #include "resource.h"
 #include "conf.h"
 #include "find_release_artist_dlg.h"
@@ -71,6 +72,7 @@ void CFindReleaseArtistDialog::UpdateProfile(Artist_ptr& artist, pfc::string8 mo
 
 LRESULT CFindReleaseArtistDialog::OnInitDialog(HWND hWnd, LPARAM lParam)
 {
+    discogger_help::install(m_hWnd, IDD_DIALOG_FIND_ARTIST);
 	SetIcon(g_discogs->icon);
 	m_resize_helper.process_message(m_hWnd, WM_INITDIALOG, (WPARAM)hWnd, lParam);
 	m_resize_helper.add_sizegrip();

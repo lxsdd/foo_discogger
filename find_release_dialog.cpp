@@ -1,5 +1,6 @@
 #include "discogger_artist_selection_completion.h"
 #include "stdafx.h"
+#include "discogger_tooltips.h"
 #include "tests/native_stage_timings.h"
 #include <cstdlib>
 #include <cstring>
@@ -105,10 +106,11 @@ void load_global_icons() {
 
 // constructor
 
-CFindReleaseDialog::CFindReleaseDialog(HWND p_parent, metadb_handle_list items, foo_conf cfg) : m_items(items), conf(cfg),
+CFindReleaseDialog::CFindReleaseDialog(HWND p_parent, metadb_handle_list items, foo_conf cfg, bool manual_search) : m_items(items), conf(cfg),
 		ceqwb_artist_search(), cewb_release_filter(), cewb_release_url(),
 		m_dctree(this, &m_tracer), m_alist(this, &m_tracer),
 		m_query_mode(SearchMode::DEFAULT_SEARCH) {
+    m_manual_search = manual_search;
 
 	if (!CONF.awt_get_alt_mode()) {
 		IDD = IDD_DIALOG_FIND_RELEASE;
@@ -536,25 +538,9 @@ void CFindReleaseDialog::UpdateSearchModeDisplayMode(const char* artist) {
 	bool b_AT = (bool)(m_query_mode & SearchMode::AT);
 
 	::EnableWindow(m_chkbox_rolemain, !b_AT);
-	if (b_AT && m_search_expression.get_length()) {
-		uSetWindowText(m_edit_artist, m_search_expression);
-	}
-	else if ((m_query_mode & SearchMode::VA) && m_search_expression.get_length()) {
-		uSetWindowText(m_edit_artist, m_search_expression);
-	}
-	else {
-		if (m_search_expression.get_length()) {
-			uSetWindowText(m_edit_artist, m_search_expression);
-		}
-		else {
-			if (artist) {
-				uSetWindowText(m_edit_artist, artist);
-			}
-			else {
-				//..
-			}
-		}
-	}
+    // A worker completion must not overwrite edits made after dispatch.
+    if (artist && !::GetWindowTextLengthW(m_edit_artist) && ::GetFocus() != m_edit_artist)
+        uSetWindowText(m_edit_artist, artist);
 		uSetWindowText(m_static_search_msg, GetSearchModeMsg());
 }
 
@@ -603,6 +589,7 @@ void CFindReleaseDialog::GetCurrentSearchArtist(pfc::string8& out) {
 
 
 LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
+    discogger_help::install(m_hWnd, IDD_DIALOG_FIND_RELEASE);
     g_discogs->find_release_dialog = this;
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
 	discogger_live_search_qa::reset(); // New native dialog, not each search invocation.
@@ -678,13 +665,22 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 	bool skip_all = false;
 
 	// On init query enabled
-	bool cfg_on_init_query_enabled = conf.on_init_query_flags & InitQueryMng::INIT_QUERY_FLAG_ENABLED;
+	const bool configured_query = (conf.on_init_query_flags & InitQueryMng::INIT_QUERY_FLAG_ENABLED) != 0;
+    const bool single = m_items.get_count() == 1 && !CONF.awt_get_alt_mode();
+    const bool performer = single && m_frm_artist.get_length();
+    const bool sampler = performer && m_frm_album_artist.get_length() &&
+        !pfc::stringLite::g_equalsCaseInsensitive(m_frm_artist, m_frm_album_artist);
+    // Keep the real album artist in the tags and explicit custom expressions.
+    // The automatic single-track query uses the performer, not the DJ.
+    const bool guided = performer && (m_manual_search || !configured_query) &&
+        (m_frm_track_title.get_length() || m_frm_album.get_length());
+    bool cfg_on_init_query_enabled = configured_query || guided;
 	bool cfg_on_init_query_artist_as_credit = conf.on_init_query_flags & InitQueryMng::INIT_QUERY_ART_AS_CRED_IN_VA;
 	bool cfg_on_init_query_custom_tf_enabled = conf.on_init_query_flags & InitQueryMng::INIT_QUERY_CUST_TF_ENABLED;
 
 	// VA autoload (requires artist ids)
 	bool bva_auto_load = !(conf.skip_mng_flag & SkipMng::RELEASE_DLG_VA_AUTO_LOAD);
-	bva_auto_load &= m_tracer.is_multi_artist(); // bva_in_frm_title;
+	bva_auto_load &= m_tracer.is_multi_artist() && !guided; // bva_in_frm_title;
 
 	//init tree filter options - versions and main role checkboxes
 
@@ -697,8 +693,7 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 
 	// album artist or artist name
 
-	const char* artist = (m_frm_album_artist.get_length() ? m_frm_album_artist.c_str() :
-		m_frm_artist.get_length() ? m_frm_artist.c_str() : "");
+	const bool artist = m_frm_album_artist.get_length() || m_frm_artist.get_length();
 
 	pfc::string8 strArtistFromTitle;
 	pfc::string8 strTitleFromTitle;
@@ -717,9 +712,10 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 	done = search_query::sanitize_various_artists_with_csv(conf.various_prefixes.c_str(), m_frm_artist);
 
 	pfc::string8 out;
-	pfc::string8 tmp_edit_artist_route = m_frm_album_artist;
+	const auto& initial_artist = performer ? m_frm_artist : m_frm_album_artist;
+    pfc::string8 tmp_edit_artist_route = initial_artist;
 	pfc::string8 tmp_edit_artist = m_frm_album_artist;
-	pfc::string8 tmp_edit_artist_no_query = m_frm_album_artist;
+	pfc::string8 tmp_edit_artist_no_query = initial_artist;
 
 	std::pair<std::string, std::string> exp_pair ={};
 	std::pair<std::string, std::string> exp_pair_all = {};
@@ -730,14 +726,22 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 
 		bool bres = false;
 
-		if (cfg_on_init_query_custom_tf_enabled) {
-			out = frm_custom_tf;
+		if (guided) {
+            out << "artist= " << m_frm_artist;
+            if ((sampler || !m_frm_album.get_length()) && m_frm_track_title.get_length())
+                out << " & track= " << m_frm_track_title;
+            else
+                out << " & title= " << m_frm_album;
+            bres = true;
+        }
+        else if (cfg_on_init_query_custom_tf_enabled) {
+            out = frm_custom_tf;
 			bres = true;
 		}
 		else {
 			//todo:
 			size_t def_ndx = conf.on_init_query_def;
-			bres = search_query::GetSuggestion(m_frm_album_artist, m_frm_artist, m_frm_album, m_frm_track_title, frm_sani_artist, "", def_ndx, out);
+			bres = search_query::GetSuggestion(initial_artist, m_frm_artist, m_frm_album, m_frm_track_title, frm_sani_artist, "", def_ndx, out);
 		}
 
 		m_qdm_search_query.clear();
@@ -745,7 +749,7 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 
 		if (bres) {
 
-			if (b_is_various && !cfg_on_init_query_custom_tf_enabled) {
+			if (b_is_various && !guided && !cfg_on_init_query_custom_tf_enabled) {
 				if (m_qdm_search_query.at("artist=").first.size()) {
 
 					QueryDefMap qdm_temp;
@@ -794,7 +798,7 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 	}
 
 	SetSearchModeFlag(SearchMode::VA_AUTO_LOAD, bva_auto_load);
-	SetSearchModeFlag(SearchMode::VA, b_is_various);
+	SetSearchModeFlag(SearchMode::VA, b_is_various && !guided);
 
 	//init artist search/release ID textboxes
 
@@ -907,7 +911,7 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 
 				//route
 				broute = true;
-				broute_idded = m_tracer.artist_tag;
+				broute_idded = m_tracer.artist_tag && !sampler && !(m_query_mode & SearchMode::AT);
 			}
             // Direct release lookup owns the initial worker. Do not start
             // an artist worker which could lock it out during WM_INITDIALOG.
@@ -919,7 +923,7 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 			//do not route 'VA without ids
 			broute &= !va_no_id;
 
-			if (broute) {
+			if (broute && !m_manual_search && (!guided || (m_query_mode & SearchMode::AT))) {
 				//todo_ rev tmp
 				pfc::string8 artist_meta;
 				if (tmp_edit_artist_route.get_length()) {
@@ -942,11 +946,17 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 
 	block_filter_box_events(true);
 
-	uSetWindowText(m_edit_filter, strTitleFromTitle.get_length() ? strTitleFromTitle : m_frm_album);
+	if (m_query_mode & SearchMode::AT) uSetWindowText(m_edit_filter, "");
+    else uSetWindowText(m_edit_filter, strTitleFromTitle.get_length() ? strTitleFromTitle : m_frm_album);
 
 	block_filter_box_events(false);
 
-	if (OAuthCheck(conf)) {
+	if (m_manual_search) {
+        uSetWindowText(m_edit_filter, "");
+        uSetWindowText(m_edit_release, "");
+        SetSearchModeText("Search by artist and title, or paste a release ID and click Next.", false);
+    }
+    if (OAuthCheck(conf)) {
 
 		bool brelease_ided = m_tracer.release_tag && m_tracer.release_id != pfc_infinite;
 		bool bskip_ided = conf.skip_mng_flag & SkipMng::RELEASE_DLG_IDED;
@@ -960,7 +970,7 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 			uSetWindowText(m_edit_release, rel_id);
 		}
 
-		if (!CONF.awt_get_alt_mode() && bskip_ided && brelease_ided) {
+		if (!m_manual_search && !CONF.awt_get_alt_mode() && bskip_ided && brelease_ided) {
 
 			//.. skip find release dialog
 			// Keep a usable owner until matching has actually opened.
@@ -1912,7 +1922,7 @@ void CFindReleaseDialog::convey_artist_list_selection(cupdRelSrc cupdsrc) {
 void CFindReleaseDialog::route_artist_search(pfc::string8 artistname, bool dlgbutton, bool idded) {
 
 	bool b_idded_from_init = !dlgbutton && idded;
-	bool b_skipping_idded = !dlgbutton && conf.skip_mng_flag & SkipMng::RELEASE_DLG_IDED;
+	bool b_skipping_idded = !dlgbutton && m_tracer.has_release() && (conf.skip_mng_flag & SkipMng::RELEASE_DLG_IDED);
 
 	bool b_query_from_init = search_query::IsRunnable(artistname);
 
@@ -1922,9 +1932,8 @@ void CFindReleaseDialog::route_artist_search(pfc::string8 artistname, bool dlgbu
 
 	updRelSrc updsrc = updRelSrc::Undef;
 
-	bool by_any = dlgbutton ||
-					conf.enable_autosearch ||
-					(m_tracer.has_artist() && cfg_fast_load_artist_if_idded);
+	bool by_any = dlgbutton || conf.enable_autosearch ||
+        (idded && m_tracer.has_artist() && cfg_fast_load_artist_if_idded && conf.auto_rel_load_on_open);
 
 	bool by_name = artistname.get_length();
 	bool by_id = false;

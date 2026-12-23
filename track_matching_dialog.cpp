@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "discogger_tooltips.h"
 #include "tests/native_stage_timings.h"
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
 #include <future>
@@ -80,6 +81,7 @@ public:
         DLGRESIZE_CONTROL(IDOK, DLSZ_MOVE_X | DLSZ_MOVE_Y)
     END_DLGRESIZE_MAP()
     LRESULT OnInitDialog(UINT, WPARAM, LPARAM, BOOL&) {
+        discogger_help::install(m_hWnd, IDD_DIALOG_MATCH_REVIEW);
         DlgResize_Init(false, true);
         m_dark.AddDialog(m_hWnd);
         m_dark.AddControls(m_hWnd);
@@ -3246,6 +3248,7 @@ void CTrackMatchingDialog::pending_previews_done(size_t n) {
 }
 
 LRESULT CTrackMatchingDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
+    discogger_help::install(m_hWnd, IDD_DIALOG_MATCH_TRACKS);
 
 	showtitle();
 	SetIcon(g_discogs->icon);
@@ -3355,7 +3358,8 @@ LRESULT CTrackMatchingDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPA
 		if (m_tag_writer->m_match_status == MATCH_SUCCESS &&
 			(m_conf.skip_mng_flag & SkipMng::RELEASE_DLG_MATCHED)) {
 			if (generate_track_mappings(m_tag_writer->m_track_mappings)) {
-				bool show_preview = !(m_conf.skip_mng_flag & SkipMng::PREVIEW_DLG);
+				bool show_preview = !(m_conf.skip_mng_flag & SkipMng::PREVIEW_DLG) ||
+                    CONF.remove_other_tags || CONF.album_art_overwrite || CONF.artist_art_overwrite;
 				try {
 					service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, show_preview/*false*/);
 					task->start();
@@ -3981,6 +3985,10 @@ LRESULT CTrackMatchingDialog::OnButtonPreviewTags(WORD /*wNotifyCode*/, WORD wID
 }
 
 LRESULT CTrackMatchingDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
+    if (CONF.remove_other_tags || CONF.album_art_overwrite || CONF.artist_art_overwrite) {
+        BOOL handled = TRUE;
+        return OnButtonPreviewTags(0, IDC_BTN_PREVIEW_TAGS, nullptr, handled);
+    }
 #ifdef SIM_VA_MA_BETA
 	if (m_conf.find_release_dlg_flags & CFindReleaseDialog::FLG_VA_AS_MA) {
 		//log

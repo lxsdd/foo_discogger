@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "discogger_tooltips.h"
 #include "discogger_result_alignment.h"
 
 #include <GdiPlus.h>
@@ -254,6 +255,7 @@ CPreviewTagsDialog::~CPreviewTagsDialog() {
 }
 
 LRESULT CPreviewTagsDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
+    discogger_help::install(m_hWnd, IDD_DIALOG_PREVIEW_TAGS);
 
 	showtitle();
 	SetIcon(g_discogs->icon);
@@ -888,6 +890,16 @@ LRESULT CPreviewTagsDialog::OnChangePreviewMode(WORD /*wNotifyCode*/, WORD wID, 
 }
 
 LRESULT CPreviewTagsDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
+    const bool replacing_images = m_tristate.GetState() != BST_CHECKED &&
+        ((CONF.save_album_art && CONF.album_art_overwrite) || (CONF.save_artist_art && CONF.artist_art_overwrite));
+    if (CONF.remove_other_tags || replacing_images) {
+        std::wstring warning;
+        if (CONF.remove_other_tags) warning += L"Unmapped tags such as BPM, KEY or custom fields may be deleted.\n";
+        if (replacing_images) warning += L"Existing image files may be overwritten.\n";
+        warning += L"Continue with these settings?";
+        if (::MessageBoxW(m_hWnd, warning.c_str(), L"Discogger - Review changes",
+            MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES) return TRUE;
+    }
 
 	if (m_uilist.TableEdit_IsActive()) {
 		m_uilist.TableEdit_Abort(true);

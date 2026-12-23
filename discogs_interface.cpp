@@ -1161,16 +1161,17 @@ pfc::array_t<JSONParser_ptr> DiscogsInterface::get_all_pages(pfc::string8& url, 
 	return get_all_pages(url, params, max_to_abort, p_abort, msg, p_status);
 }
 
-pfc::array_t<JSONParser_ptr> DiscogsInterface::get_all_pages(pfc::string8 &url, pfc::string8 params, size_t& max_to_abort, abort_callback &p_abort, const char *msg, threaded_process_status &p_status) {
+pfc::array_t<JSONParser_ptr> DiscogsInterface::get_all_pages(pfc::string8 &url, pfc::string8 params, size_t& max_to_abort, abort_callback &p_abort, const char *msg, threaded_process_status &p_status, bool smaller_artist_pages) {
+    const auto original_params = params;
     pfc::array_t<JSONParser_ptr> results;
     if (params.get_length()) params << "&";
-    params << "per_page=100";
+    params << (smaller_artist_pages ? "per_page=50" : "per_page=100");
     size_t page = 1, last = 0, first_items = 0, first_per_page = 0;
 
     for (;;) {
         p_abort.check();
         pfc::string8 status(msg);
-        if (page > 1) status << " page " << page << "/" << last << " (100 x page)";
+        if (page > 1) status << " page " << page << "/" << last;
         p_status.set_item(status);
         pfc::string8 page_params;
         page_params << params << "&page=" << page;
@@ -1195,9 +1196,19 @@ pfc::array_t<JSONParser_ptr> DiscogsInterface::get_all_pages(pfc::string8 &url, 
         if (!page_entries) page_entries = json_object_get(jp->root, "versions");
         if (!json_is_array(page_entries) ||
             !discogger_cache::valid_online_payload_count(
-                page, returned_pages, per_page, items, json_array_size(page_entries)))
-            throw foo_discogs_exception(
+                page, returned_pages, per_page, items, json_array_size(page_entries))) {
+            const bool artist = url.has_prefix("https://api.discogs.com/artists/") &&
+                std::string_view(url.c_str()).find("/releases") != std::string_view::npos;
+            if (artist && !smaller_artist_pages) {
+                p_abort.check();
+                results.set_size(0);
+                return get_all_pages(url, original_params, max_to_abort, p_abort,
+                    "Retrying artist releases in smaller pages...", p_status, true);
+            }
+            throw foo_discogs_exception(artist ?
+                "Incomplete artist discography. Use Search Discogs with artist and title, or paste a release ID and click Next." :
                 "Discogs returned a missing or incomplete result page; refresh and retry.");
+        }
 
 
         if (page == 1) {

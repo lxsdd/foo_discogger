@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "discogger_tooltips.h"
 #include <fcntl.h>
 #include <io.h>
 #include <fstream>
@@ -114,6 +115,7 @@ void CTagMappingDialog::UpdateAltMode(bool erase) {
 }
 
 LRESULT CTagMappingDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
+    discogger_help::install(m_hWnd, IDD_DIALOG_TAG_MAPPINGS);
 
 	SetIcon(g_discogs->icon);
 	UpdateAltMode();

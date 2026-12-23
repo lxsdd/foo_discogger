@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "discogger_tooltips.h"
 
 #include "libPPUI/clipboard.h"
 #include "preview_dialog.h"
@@ -86,6 +87,7 @@ static BOOL GetChildWindowRect(HWND wnd, UINT id, RECT* child)
 //
 
 LRESULT CPreviewLeadingTagDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
+    discogger_help::install(m_hWnd, IDD_DIALOG_PREVIEW_LEADING_TAG);
 
 	init_tabs_defs();
 

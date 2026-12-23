@@ -251,6 +251,7 @@ class contextmenu_discogs : public contextmenu_item_simple
 private:
 	enum MenuIndex
 	{
+        SearchDiscogs,
 		WriteTags,
 		WriteTagsAlt,
 		EditTagMappings,
@@ -264,13 +265,14 @@ public:
 	}
 
 	unsigned get_num_items() override {
-		return 4;
+		return 5;
 	}
 
 	void get_item_name(unsigned p_index, pfc::string_base& p_out) override {
 		switch (p_index) {
-		case WriteTags:
-			p_out = "Write tags...";
+		case SearchDiscogs: p_out = "Search Discogs..."; break;
+        case WriteTags:
+            p_out = "Write tags...";
 			break;
 		case WriteTagsAlt:
 			p_out = "Plain write tags...";
@@ -295,7 +297,8 @@ public:
 		}
 
 		switch (p_index) {
-		case WriteTags:
+		case SearchDiscogs:
+        case WriteTags:
 		case WriteTagsAlt: {
 			// Empty /context_command selections must not reach m_items[0]
 			// in CFindReleaseDialog::OnInitDialog (including CLI calls).
@@ -313,7 +316,7 @@ public:
 			if (g_discogs->find_release_dialog) {
 				g_discogs->find_release_dialog->destroy();
 			}
-			fb2k::newDialog<CFindReleaseDialog>(core_api::get_main_window(), p_data, CONF);
+			fb2k::newDialog<CFindReleaseDialog>(core_api::get_main_window(), p_data, CONF, p_index == SearchDiscogs);
             restore_discogger_wizard(active_discogger_wizard());
 			if (g_discogs->tag_mappings_dialog) {
 				if (bchanged) {
@@ -350,7 +353,8 @@ public:
 		}
 
 		switch (p_index) {
-		case WriteTags:
+		case SearchDiscogs:
+        case WriteTags:
 		case WriteTagsAlt:
             { const bool resume = active_discogger_wizard() != nullptr;
             p_displayflags = p_data.get_count() != 0 && (resume || !g_discogs->locked_operation) ? 0 : FLAG_GRAYED; }
@@ -368,8 +372,10 @@ public:
 	GUID get_item_guid(unsigned p_index) override {
 
 		switch (p_index) {
-		case WriteTags:
-			return guid_WriteTags;
+		case SearchDiscogs:
+            return GUID{0x71a1ce64,0xd947,0x4326,{0x8a,0x73,0x4c,0x25,0xf5,0x37,0xf8,0xbc}};
+        case WriteTags:
+            return guid_WriteTags;
 		case WriteTagsAlt:
 			return guid_WriteTagsAlt;
 		case EditTagMappings:
@@ -382,17 +388,18 @@ public:
 
 	bool get_item_description(unsigned p_index, pfc::string_base& p_out) override {
 		switch (p_index) {
-		case WriteTags:
-			p_out = "Write tags";
+		case SearchDiscogs: p_out = "Find a release by artist and title or paste its ID. No changes until you confirm."; break;
+        case WriteTags:
+            p_out = "Open or resume the search, match tracks and review tags";
 			break;
 		case WriteTagsAlt:
-			p_out = "Plain write tags";
+			p_out = "Open the compact release ID and URL dialog";
 			break;
 		case EditTagMappings:
-			p_out = "Edit tag mappings";
+			p_out = "Choose which Discogs fields may be written or updated";
 			break;
 		case Configuration:
-			p_out = "Configuration";
+			p_out = "Set account, search, matching, artwork and cache options";
 			break;
 		}
 		return true;

@@ -34,7 +34,7 @@ public:
 
 	// constructor / destructor
 
-	CFindReleaseDialog(HWND p_parent, metadb_handle_list items, foo_conf cfg);
+	CFindReleaseDialog(HWND p_parent, metadb_handle_list items, foo_conf cfg, bool manual_search = false);
 
 	~CFindReleaseDialog();
 
@@ -692,6 +692,7 @@ private:
 	HWND m_static_search_msg = nullptr;
 	HWND m_chkbox_rolemain = nullptr;
 	
+	bool m_manual_search = false;
 	pfc::string8 m_frm_album;
 	pfc::string8 m_frm_artist;
 	pfc::string8 m_frm_album_artist;

@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "discogger_tooltips.h"
 #include "personal_auth.h"
 
 #include "tag_mappings_dialog.h"
@@ -87,6 +88,7 @@ static BOOL GetChildWindowRect(HWND wnd, UINT id, RECT* child)
 }
 
 LRESULT CConfigurationDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
+    discogger_help::install(m_hWnd, IDD_DIALOG_CONF);
 	m_tabs_ready = false;
 	if (!g_discogs || !discogs_interface || !discogs_interface->fetcher ||
 		g_discogs->configuration_dialog != this) {
@@ -1384,6 +1386,7 @@ INT_PTR WINAPI CConfigurationDialog::on_tagging_dialog_message(HWND wnd, UINT ms
 	case WM_INITDIALOG:
 		setting_dlg = true;
 		init_tagging_dialog(wnd, true);
+            discogger_help::install(wnd, IDD_DIALOG_CONF_TAGGING);
 		setting_dlg = false;
 		return TRUE;
 	case WM_COMMAND:
@@ -1446,12 +1449,18 @@ INT_PTR WINAPI CConfigurationDialog::on_caching_dialog_message(HWND wnd, UINT ms
 		case WM_INITDIALOG:
 			setting_dlg = true;
 			init_caching_dialog(wnd, true);
+            discogger_help::install(wnd, IDD_DIALOG_CONF_CACHING);
 			setting_dlg = false;
 			return TRUE;
 		case WM_COMMAND:
 			if (!preferences_ready()) return FALSE;
 			bool brefresh_mem_cache_buttons = false;
-			if (LOWORD(wp) == IDC_BTN_CLEAR_CACHE_RELEASES) {
+			if (LOWORD(wp) == IDC_CLEAR_SEARCH_RESPONSES) {
+                discogs_interface->fetcher->clear_search_cache();
+                uSetDlgItemText(wnd, IDC_CLEAR_SEARCH_RESPONSES, "Search cache cleared");
+                return TRUE;
+            }
+            if (LOWORD(wp) == IDC_BTN_CLEAR_CACHE_RELEASES) {
 				discogs_interface->reset_release_cache();
 				brefresh_mem_cache_buttons = true;
 			}
@@ -1505,6 +1514,7 @@ INT_PTR WINAPI CConfigurationDialog::on_searching_dialog_message(HWND wnd, UINT 
 		case WM_INITDIALOG:
 			setting_dlg = true;
 			init_searching_dialog(wnd, true);
+            discogger_help::install(wnd, IDD_DIALOG_CONF_FIND_RELEASE);
 			setting_dlg = false;
 			return TRUE;
 		case WM_COMMAND: {
@@ -1564,6 +1574,7 @@ INT_PTR WINAPI CConfigurationDialog::on_searching_adv_dialog_message(HWND wnd, U
 	case WM_INITDIALOG:
 		setting_dlg = true;
 		init_searching_adv_dialog(wnd, true);
+            discogger_help::install(wnd, IDD_DIALOG_CONF_FIND_ADV_RELEASE);
 		setting_dlg = false;
 		return TRUE;
 	case WM_COMMAND: {
@@ -1624,6 +1635,7 @@ INT_PTR WINAPI CConfigurationDialog::on_matching_dialog_message(HWND wnd, UINT m
 		case WM_INITDIALOG:
 			setting_dlg = true;
 			init_matching_dialog(wnd, true);
+            discogger_help::install(wnd, IDD_DIALOG_CONF_MATCHING);
 			setting_dlg = false;
 			return TRUE;
 		case WM_COMMAND: {
@@ -1671,6 +1683,7 @@ INT_PTR WINAPI CConfigurationDialog::on_art_dialog_message(HWND wnd, UINT msg, W
 		case WM_INITDIALOG:
 			setting_dlg = true;
 			init_art_dialog(wnd, true);
+            discogger_help::install(wnd, IDD_DIALOG_CONF_ART);
 			setting_dlg = false;
 			return TRUE;
 		case WM_COMMAND: {
@@ -1706,6 +1719,7 @@ INT_PTR WINAPI CConfigurationDialog::on_ui_dialog_message(HWND wnd, UINT msg, WP
 		case WM_INITDIALOG:
 			setting_dlg = true;
 			init_ui_dialog(wnd, true);
+            discogger_help::install(wnd, IDD_DIALOG_CONF_UI);
 			setting_dlg = false;
 			return TRUE;
 		case WM_COMMAND: {
@@ -1782,6 +1796,7 @@ INT_PTR WINAPI CConfigurationDialog::on_oauth_dialog_message(HWND wnd, UINT msg,
 		case WM_INITDIALOG:
 			setting_dlg = true;
 			init_oauth_dialog(wnd, true);
+            discogger_help::install(wnd, IDD_DIALOG_CONF_OAUTH);
 			setting_dlg = false;
 			return TRUE;
 

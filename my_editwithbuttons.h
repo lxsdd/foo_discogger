@@ -19,10 +19,11 @@ public:
 	CHAIN_MSG_MAP(TParent)
 	END_MSG_MAP()
 
-	UINT OnEditGetDlgCode(LPMSG lpMsg) {
-		if (!lpMsg) return FALSE;
-		SetMsgHandled(!!NoEscSteal); return 0;
-	}
+    UINT OnEditGetDlgCode(LPMSG) {
+        // Preserve the native edit's DLGC_WANTCHARS, selection and arrows.
+        SetMsgHandled(FALSE);
+        return 0;
+    }
 
 	CMyEditWithButtons() : CEditWithButtons(), m_stdf_call_history(nullptr)
 	{
@@ -138,9 +139,9 @@ public:
 	END_MSG_MAP()
 
 	UINT OnEditGetDlgCode(LPMSG lpMsg) {
-		if (!lpMsg) return FALSE;
+		if (!lpMsg) { SetMsgHandled(FALSE); return 0; }
 		if (!m_stdf_call_history_query_shortcut) {
-			SetMsgHandled(!!NoEscSteal); return 0;
+			SetMsgHandled(FALSE); return 0;
 		}
 		switch (lpMsg->message) {
 		case WM_KEYDOWN:
@@ -172,17 +173,17 @@ public:
 						SetWindowText(updValCopy.c_str());
 						::SetFocus(this->m_hWnd);
 					}
-					SetMsgHandled(!!NoEscSteal);
-					return 0;
+					SetMsgHandled(TRUE);
+                    return DLGC_WANTMESSAGE;
 				}
 
 				default:
-					SetMsgHandled(!!NoEscSteal); return 0;
+					SetMsgHandled(FALSE); return 0;
 				}
 			}
 			[[fallthrough]];
 		default:
-			SetMsgHandled(!!NoEscSteal); return 0;
+			SetMsgHandled(FALSE); return 0;
 		}
 	}
 

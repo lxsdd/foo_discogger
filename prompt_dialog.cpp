@@ -1,8 +1,10 @@
 #include "stdafx.h"
+#include "discogger_tooltips.h"
 #include "foo_discogs.h"
 #include "prompt_dialog.h"
 
 LRESULT CPromptDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
+    discogger_help::install(m_hWnd, IDD_DIALOG_PROMPT);
 
 	SetIcon(g_discogs->icon);
 	uSetDlgItemText(m_hWnd, IDC_PROMPT_LABEL, m_ask);

@@ -140,7 +140,7 @@ BEGIN
     LTEXT           "Writing tags",IDC_GRP_STATIC_CFG_WRITE_TAGS,6,25,308,12
     CONTROL         "Skip preview tags dialog",IDC_CHK_SKIP_PREVIEW_DIALOG,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,41,134,10
-    CONTROL         "Remove any pre-existing tags (excl. those defined in Tag mapping)",IDC_CHK_REMOVE_OTHER_TAGS,
+    CONTROL         "Delete unmapped tags (may remove BPM, KEY and custom fields)",IDC_CHK_REMOVE_OTHER_TAGS,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,53,235,10
     LTEXT           "Excluding (comma separated):",IDC_STATIC,28,67,115,9
     EDITTEXT        IDC_EDIT_REMOVE_EXCLUDING_TAGS,28,77,278,14,ES_AUTOHSCROLL,WS_EX_CLIENTEDGE
@@ -197,6 +197,8 @@ BEGIN
     EDITTEXT        IDC_EDIT_CFG_CACHE_EXP_DAYS,226,197,26,14,ES_CENTER | ES_AUTOHSCROLL
     LTEXT           "Artist releases expire after (hours):",IDC_STATIC_CFG_ARTIST_CACHE_HOURS,14,218,125,10
     EDITTEXT        IDC_EDIT_CFG_ARTIST_CACHE_HOURS,146,215,35,14,ES_CENTER | ES_AUTOHSCROLL
+    PUSHBUTTON      "Clear search cache",IDC_CLEAR_SEARCH_RESPONSES,185,239,119,15
+    LTEXT           "Search responses: 5 min, up to 256 entries / 16 MB. Shift+Search refreshes.",IDC_STATIC,14,257,300,10
     LTEXT           "Cache path: <profile>/foo_discogger-cache",IDC_STATIC_CFG_CACHE_PATH,14,242,161,10
 END
 
