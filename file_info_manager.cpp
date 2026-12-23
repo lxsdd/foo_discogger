@@ -69,18 +69,25 @@ discogger_write_safety::failed_write_audit discogger_audit_failed_write(
 bool file_info_manager::read_infos() {
     // Clear previous snapshot permissions before any operation that may fail.
     begin_physical_read();
+    read_stage = "target admission";
     if (items.get_count() != info_wrappers.get_count()) return false;
     if (discogger_inspect_file_targets(items, false) != discogger_write_safety::target_batch_decision::ready) return false;
     for (size_t i = 0; i < info_wrappers.get_count(); ++i)
         if (!info_wrappers[i]) return false;
-	static_api_ptr_t<metadb_io> api;
-	if (api->load_info_multi(items, metadb_io::load_info_default, core_api::get_main_window(), 0) != metadb_io::load_info_success) {
-		return false;
-	}
+    // Physical files are read directly. Only virtual tracks need a metadb
+    // projection, which cannot authorize a physical write.
+    bool needs_projection = false;
+    for (size_t i = 0; i < items.get_count(); ++i)
+        if (items[i]->get_subsong_index() != 0) needs_projection = true;
+    if (needs_projection) {
+        static_api_ptr_t<metadb_io> api;
+        if (api->load_info_multi(items, metadb_io::load_info_default, core_api::get_main_window(), 0) != metadb_io::load_info_success)
+            return false;
+    }
 	const size_t m = items.get_count();
 	size_t loaded_count = 0;
     for (size_t n = 0; n < m; n++) {
-        bool val = items[n]->get_info(info_wrappers[n]->info);
+        bool val = items[n]->get_subsong_index() == 0 || items[n]->get_info(info_wrappers[n]->info);
         // Host metadb projections can lag behind physical writes for MP3 as
         // well as embedded-CUE FLAC. Never authorize a physical tag edit using
         // an outdated or cue-projected snapshot. Read physical subsong zero
@@ -90,14 +97,18 @@ bool file_info_manager::read_infos() {
             try {
                 const char* path = items[n]->get_path();
                 if (!path || !*path) throw std::runtime_error("missing physical path");
+                read_stage = "native identity";
                 auto identify = discogger_write_safety::make_artwork_native_identity_reader();
                 const auto before_identity = identify(path);
                 if (before_identity.empty()) throw std::runtime_error("missing physical identity");
                 abort_callback_dummy abort;
                 service_ptr_t<input_info_reader> reader;
+                read_stage = "decoder open";
                 input_entry::g_open_for_info_read(reader, nullptr, path, abort);
+                read_stage = "decoder metadata";
                 file_info_impl physical;
                 reader->get_info(0, physical, abort);
+                read_stage = "identity recheck";
                 if (!discogger_write_safety::metadata_snapshot_identity_matches(before_identity, identify(path)))
                     throw std::runtime_error("physical identity changed during read");
                 info_wrappers[n]->info = physical;
@@ -111,6 +122,7 @@ bool file_info_manager::read_infos() {
     }
     const bool complete = m_initial_read.finish(true, m, loaded_count);
     if (!complete) begin_physical_read(); // no partially loaded batch stays selected
+    if (complete) read_stage = "snapshot revoked";
     return complete;
 }
 
