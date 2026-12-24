@@ -5083,3 +5083,9 @@ dialog109 = (root / "find_release_dialog.cpp").read_text(encoding="utf-8-sig")
 assert 'uSetWindowText(m_edit_release, "");' in dialog109.split("Never carry an old release")[1].split("route_artist_search(")[0]
 assert "by_id_cfg_fast = by_id &&" in dialog109
 print("PASS: R109 release reset, catalog restart and physical artwork binding")
+
+assert 'out << "credit= " << m_frm_artist << " & track= " << m_frm_track_title' in dialog109
+assert 'if (!m_manual_search && !CONF.awt_get_alt_mode())' in dialog109
+assert 'Discogger - Review artwork again' in artwork_tasks
+assert (root / "fetcher.cpp").read_bytes().count(b"Drop partial response before retry.") == 2
+print("PASS: sampler credit, manual selection, explicit artwork review and response reset")

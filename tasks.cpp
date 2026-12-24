@@ -478,9 +478,14 @@ void write_tags_task::on_success(HWND p_wnd) {
                             metadata_identity_reader()))
                         throw std::runtime_error("unverified artwork continuity");
                 } catch (...) {
-                    throw foo_discogs_exception(
-                        "Dependent artwork withheld: reviewed file identity continuity is not established. "
-                        "Any completed tag changes remain committed; reload and explicitly review artwork before retrying.");
+                    // A host rewrite can replace the original file. Never transfer approval.
+                    uMessageBox(core_api::get_main_window(),
+                        "Artwork was not saved because the original file identity could not be confirmed. "
+                        "Completed tag changes are preserved.\n\n"
+                        "Check the files. To save the artwork, open Search Discogs again, "
+                        "select the same release and review the preview before saving.",
+                        "Discogger - Review artwork again", MB_OK | MB_ICONWARNING | MB_APPLMODAL);
+                    return;
                 }
                 service_ptr_t<download_art_task> task =
                     new service_impl_t<download_art_task>(release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities);

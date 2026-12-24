@@ -97,7 +97,7 @@ inline constexpr hint hints[] = {
     {IDD_DIALOG_CONF_OAUTH, IDC_EDIT_OAUTH_TOKEN, L"Paste only the personal token. Leave blank to keep your login. Never share it."},
     {IDD_DIALOG_CONF_OAUTH, IDC_BTN_OAUTH_TEST, L"Check your identity online. Click Apply to save the token."},
     {IDD_DIALOG_CONF_OAUTH, IDC_BTN_OAUTH_GENERATE, L"Click Apply to remove this login from this PC. Revoke the token separately on Discogs."},
-    {IDD_DIALOG_FIND_RELEASE, IDC_EDIT_SEARCH, L"Enter an artist, URL or query such as artist= Orinoko & title= Island. Edit the text and click Search."},
+    {IDD_DIALOG_FIND_RELEASE, IDC_EDIT_SEARCH, L"Enter an artist, URL or query such as artist= Orinoko & title= Island. Use credit= for a performer on a compilation. Click Search."},
     {IDD_DIALOG_FIND_RELEASE, IDC_BTN_SEARCH, L"Start a new search and clear the previous release ID. Hold Shift to fetch fresh results."},
     {IDD_DIALOG_FIND_RELEASE, IDC_CHK_FIND_REL_DB_SEARCH_LIKE, L"Include partial names."},
     {IDD_DIALOG_FIND_RELEASE, IDC_CHK_SEARCH, L"Switch to advanced search."},

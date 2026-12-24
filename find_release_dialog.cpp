@@ -728,11 +728,15 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 		bool bres = false;
 
 		if (guided) {
-            out << "artist= " << m_frm_artist;
-            if ((sampler || !m_frm_album.get_length()) && m_frm_track_title.get_length())
-                out << " & track= " << m_frm_track_title;
-            else
-                out << " & title= " << m_frm_album;
+            // A sampler performer is a credit, while the DJ can be the release artist.
+            if (sampler && m_frm_album.get_length() && m_frm_track_title.get_length()) {
+                out << "credit= " << m_frm_artist << " & track= " << m_frm_track_title
+                    << " & title= " << m_frm_album;
+            } else {
+                out << "artist= " << m_frm_artist;
+                if (m_frm_album.get_length()) out << " & title= " << m_frm_album;
+                else out << " & track= " << m_frm_track_title;
+            }
             bres = true;
         }
         else if (cfg_on_init_query_custom_tf_enabled) {
@@ -962,8 +966,8 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 		bool brelease_ided = m_tracer.release_tag && m_tracer.release_id != pfc_infinite;
 		bool bskip_ided = conf.skip_mng_flag & SkipMng::RELEASE_DLG_IDED;
 
-		//autofill release id
-		if (!CONF.awt_get_alt_mode()) {
+		// Only the standard flow may restore the file release ID.
+		if (!m_manual_search && !CONF.awt_get_alt_mode()) {
 			pfc::string8 rel_id;
 			if (brelease_ided) {
 				rel_id << m_tracer.release_id;
@@ -989,7 +993,10 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 			//default buttons
 
 			UINT default_button = 0;
-			if (m_tracer.has_amr() || m_tracer.release_tag) {
+			if (m_manual_search) {
+                default_button = IDC_EDIT_SEARCH;
+            }
+            else if (m_tracer.has_amr() || m_tracer.release_tag) {
 				default_button = IDC_BTN_PROCESS_RELEASE;
 			}
 			else if (!artist) {

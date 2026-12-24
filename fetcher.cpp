@@ -462,7 +462,8 @@ void Fetcher::fetch_url_impl(const pfc::string8 &url, const pfc::string8 &params
             }
             catch (foobar2000_io::exception_io &) {
 
-				if (tries > 5) throw;
+				out.set_size(0); // Drop partial response before retry.
+                if (tries > 5) throw;
 
 				// Host transport errors may contain the fully signed OAuth URL.
                 // Never send raw SDK exception text to diagnostics.
@@ -608,7 +609,8 @@ void Fetcher::fetch_html_simple_log(const pfc::string8& url, const pfc::string8&
 			}
 			catch (foobar2000_io::exception_io&) {
 
-				if (tries > 5) throw;
+				buffer.set_size(0); // Drop partial response before retry.
+                if (tries > 5) throw;
 
 				// Host transport errors may contain the fully signed OAuth URL.
                 // Never send raw SDK exception text to diagnostics.
