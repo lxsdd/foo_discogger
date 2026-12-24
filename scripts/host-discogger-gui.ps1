@@ -15,8 +15,8 @@ if (@(Get-Process -Name foobar2000 -ErrorAction SilentlyContinue).Count) {
     throw 'Unrelated foobar2000 process: not isolated.'
 }
 $specs = @{
-    Win32 = @{ Url='https://www.foobar2000.org/files/foobar2000_v2.26.1.exe'; Hash='849BC4424326DA81049746E9A2255A3A707E56B76CC69ED11714ED23C69ECE52'; PE=0x014c; Dir='user-components' }
-    x64 = @{ Url='https://www.foobar2000.org/files/foobar2000-x64_v2.26.1.exe'; Hash='72FE15A88B085EE4E49D68114E2BB9655000C2E0FDF40DCC128BBEF8BCAF3600'; PE=0x8664; Dir='user-components-x64' }
+    Win32 = @{ Url='https://www.foobar2000.org/files/foobar2000_v2.26.5.exe'; Hash='510579AB8EAFC35076F8ABA665081FCB32D3411BB272914B6D1BADB1F0B7A236'; PE=0x014c; Dir='user-components' }
+    x64 = @{ Url='https://www.foobar2000.org/files/foobar2000-x64_v2.26.5.exe'; Hash='96A88D75997DC5649E5396D14C314C2462D9DF518C00334BA8B39AAAF2BD7D7D'; PE=0x8664; Dir='user-components-x64' }
 }
 $spec=$specs[$Architecture]
 function Assert-PE([string]$File,[int]$Expected) {
@@ -304,19 +304,17 @@ function Write-DiscoggerCrashEvidence {
 }
 try {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    # Two preceding SHA-pinned shared foobar host-smokes downloaded the
-    # original installers to the *same job's* content-addressed RUNNER_TEMP.
-    # This full GUI test must not repeat the blocked upstream download.
+    # The job verifies these exact 2.26.5 installers before starting native UI tests.
     $cacheDir=Join-Path $env:RUNNER_TEMP 'foobar2000-verified-installer-v1'
-    $cacheName="$Architecture-2.26.1-$($spec.Hash.ToLowerInvariant()).exe"
+    $cacheName="$Architecture-2.26.5-$($spec.Hash.ToLowerInvariant()).exe"
     $installer=Join-Path $cacheDir $cacheName
     if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
-        throw "DISCOGGER_GUI_INSTALLER_CACHE_MISSING_${Architecture}: pinned shared host-smoke must run first; GUI_NOT_TESTED"
+        throw "DISCOGGER_GUI_INSTALLER_CACHE_MISSING_${Architecture}: verify-installer-cache must run first; GUI_NOT_TESTED"
     }
     if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ine $spec.Hash) {
         throw "DISCOGGER_GUI_INSTALLER_HASH_MISMATCH_${Architecture}: refusing modified cached executable; GUI_NOT_TESTED"
     }
-    Write-Host "DISCOGGER_GUI_INSTALLER_SOURCE=VERIFIED_JOB_LOCAL_CACHE arch=$Architecture version=2.26.1"
+    Write-Host "DISCOGGER_GUI_INSTALLER_SOURCE=VERIFIED_JOB_LOCAL_CACHE arch=$Architecture version=2.26.5"
 
     $install=Start-Process -FilePath $installer -ArgumentList @('/S',"/D=$hostDir") -Wait -PassThru
     if($install.ExitCode -ne 0){throw "Official installer exited $($install.ExitCode)"}

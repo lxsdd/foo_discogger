@@ -105,6 +105,7 @@ private:
 	void init_current_tab();
 
 	bool m_tabs_ready = false;
+    std::shared_ptr<int> account_probe;
 	bool preferences_ready() const;
 	bool build_current_cfg(bool reset);
 	void pushcfg(bool reset);

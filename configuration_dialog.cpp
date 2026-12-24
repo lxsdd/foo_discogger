@@ -353,7 +353,8 @@ LRESULT CConfigurationDialog::OnCustomMsg_VA_as_MA_Reset(UINT /*uMsg*/, WPARAM /
 #endif
 
 LRESULT CConfigurationDialog::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled) {
-	if (preferences_ready() && conf.last_conf_tab != static_cast<int>(g_current_tab)) {
+	account_probe.reset();
+    if (preferences_ready() && conf.last_conf_tab != static_cast<int>(g_current_tab)) {
 		CONF.save_active_config_tab(static_cast<int>(g_current_tab));
 	}
 	m_tabs_ready = false;
@@ -1818,6 +1819,7 @@ INT_PTR WINAPI CConfigurationDialog::on_oauth_dialog_message(HWND wnd, UINT msg,
 					break;
 
 				case IDC_BTN_OAUTH_GENERATE:
+                    account_probe.reset();
 					setting_dlg = true;
                     uSetWindowText(m_hwndTokenEdit, "");
                     setting_dlg = false;
@@ -1829,7 +1831,8 @@ INT_PTR WINAPI CConfigurationDialog::on_oauth_dialog_message(HWND wnd, UINT msg,
 				default:
 					if ((HIWORD(wp) == BN_CLICKED) || (HIWORD(wp) == EN_UPDATE)) {
 						if (!setting_dlg) {
-							remove_account = false;
+							account_probe.reset();
+                            remove_account = false;
                             save_oauth_dialog(wnd, true);
 							OnChanged();
 						}
@@ -2066,7 +2069,9 @@ void CConfigurationDialog::on_test_oauth(HWND wnd) {
         return;
     }
     pfc::string8 token(encoded.c_str()), token_secret(discogger_auth::marker);
-	service_ptr_t<test_oauth_process_callback> task = new service_impl_t<test_oauth_process_callback>(token, token_secret);
+	account_probe = std::make_shared<int>(0);
+    service_ptr_t<test_oauth_process_callback> task = new service_impl_t<test_oauth_process_callback>(token, token_secret, account_probe, wnd);
+    uSetWindowText(m_hwndOAuthMsg, "Checking Discogs account...");
 
 	m_tp.get()->run_modeless(task,
 		threaded_process::flag_show_item |

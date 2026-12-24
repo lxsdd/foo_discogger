@@ -834,7 +834,7 @@ void CFindReleaseTree::on_get_artist_done(cupdRelSrc cupdsrc, const Artist_ptr a
 
 	{
 		try {
-			std::lock_guard<std::mutex> guard(g_discogs->tree_locked_mutex);
+			discogger_tree::scoped_tree_access guard(g_discogs->tree_locked_mutex);
 
             m_hit = nullptr;
             m_pending_version_hits.clear();
@@ -910,7 +910,7 @@ void CFindReleaseTree::on_get_artist_done(cupdRelSrc cupdsrc, const Artist_ptr a
 
 	{
 		try {
-			std::lock_guard<std::mutex> guard(g_discogs->tree_locked_mutex);
+			discogger_tree::scoped_tree_access guard(g_discogs->tree_locked_mutex);
 			bool bak_disp_info = m_dispinfo_enabled;
 			if (!m_dlg->config().auto_load_releases_on_select_ready()) {
 				m_dispinfo_enabled = false;
@@ -2590,6 +2590,12 @@ bool CFindReleaseTree::runner_qa_staged_master_publication() {
             wchar_t text[4]={L'!',L'!',L'!',L'!'};
             display.item.pszText=text;
             display.item.cchTextMax=2;
+            {
+                discogger_tree::scoped_tree_access updating(g_discogs->tree_locked_mutex);
+                OnReleaseTreeGetInfo(0,&display.hdr,handled);
+                if (text[0] || text[1]!=L'!') return false;
+            }
+            text[0]=L'!';
             OnReleaseTreeGetInfo(0,&display.hdr,handled);
             if (!text[0] || text[0]==L'!' || text[1] || text[2]!=L'!' || text[3]!=L'!') return false;
             display.item.cchTextMax=1;
@@ -2832,10 +2838,19 @@ LRESULT CFindReleaseTree::OnReleaseTreeExpanding(int, LPNMHDR hdr, BOOL&) {
 
 LRESULT CFindReleaseTree::OnReleaseTreeGetInfo(WORD /*wNotifyCode*/, LPNMHDR hdr, BOOL& /*bHandled*/) {
 
-	if (hdr == nullptr || hdr->hwndFrom != m_hwndTreeView || !g_discogs ||
-		!m_rt_cache.vec_Size() || !m_dispinfo_enabled) return FALSE;
-
-	std::lock_guard<std::mutex> guard(g_discogs->tree_locked_mutex);
+	if (hdr == nullptr || hdr->hwndFrom != m_hwndTreeView || !g_discogs) return FALSE;
+    if (discogger_tree::scoped_tree_access::active()) {
+        auto& pending = reinterpret_cast<NMTVDISPINFO*>(hdr)->item;
+        if ((pending.mask & TVIF_TEXT) && pending.pszText &&
+            pending.pszText != LPSTR_TEXTCALLBACKW && pending.cchTextMax > 0)
+            pending.pszText[0] = 0;
+        if (pending.mask & TVIF_CHILDREN) pending.cChildren = I_CHILDRENCALLBACK;
+        if (pending.mask & TVIF_IMAGE) pending.iImage = I_IMAGECALLBACK;
+        if (pending.mask & TVIF_SELECTEDIMAGE) pending.iSelectedImage = I_IMAGECALLBACK;
+        return FALSE;
+    }
+    discogger_tree::scoped_tree_access guard(g_discogs->tree_locked_mutex);
+    if (!m_dispinfo_enabled || !m_rt_cache.vec_Size()) return FALSE;
 
 	std::shared_ptr<filter_cache>& cache_ptr = m_rt_cache.get_bulk();
 

@@ -170,17 +170,14 @@ void CArtistList::on_get_artist_done(cupdRelSrc updsrc, const Artist_ptr artist)
 
 		CFindReleaseDialog* dlg = static_cast<CFindReleaseDialog*>(m_host);
 
-		{
-			std::lock_guard<std::mutex> guard(dlg->m_loading_selection_rw_mutex);
-
-			const auto profile_id = artist ? discogger_ui::artist_id_or_invalid(artist->id.get_ptr()) : pfc_infinite;
-			if (profile_id != pfc_infinite && dlg->m_loading_selection_id == profile_id) {
-
-				g_discogs->find_release_dialog->UpdateArtistProfile(artist);
-
-				dlg->m_loading_selection_id = pfc_infinite;
-			}
-		}
+        bool accepted = false;
+        {
+            std::lock_guard<std::mutex> guard(dlg->m_loading_selection_rw_mutex);
+            const auto profile_id = artist ? discogger_ui::artist_id_or_invalid(artist->id.get_ptr()) : pfc_infinite;
+            accepted = profile_id != pfc_infinite && dlg->m_loading_selection_id == profile_id;
+            if (accepted) dlg->m_loading_selection_id = pfc_infinite;
+        }
+        if (accepted) dlg->UpdateArtistProfile(artist);
 		return;
 	}
 	else if (updsrc == updRelSrc::ArtistList) {
@@ -190,20 +187,17 @@ void CArtistList::on_get_artist_done(cupdRelSrc updsrc, const Artist_ptr artist)
 		if (completed_id != pfc_infinite) {
 
 			CFindReleaseDialog* dlg = static_cast<CFindReleaseDialog*>(m_host);
-			{
-				std::lock_guard<std::mutex> guard(dlg->m_loading_selection_rw_mutex);
-
-				if (discogger_ui::accept_artist_list_completion(
-                    completed_id, selected_id, dlg->m_loading_selection_id, pfc_infinite)) {
-
-					fill_artist_list(false /*not from dlg*/, true, updsrc);
-
-					set_find_release_artist(artist);
-
-					dlg->m_loading_selection_id = pfc_infinite;
-				}
-			}
-
+            bool accepted = false;
+            {
+                std::lock_guard<std::mutex> guard(dlg->m_loading_selection_rw_mutex);
+                accepted = discogger_ui::accept_artist_list_completion(
+                    completed_id, selected_id, dlg->m_loading_selection_id, pfc_infinite);
+                if (accepted) dlg->m_loading_selection_id = pfc_infinite;
+            }
+            if (accepted) {
+                fill_artist_list(false /*not from dlg*/, true, updsrc);
+                set_find_release_artist(artist);
+            }
 			queue_artist_redraw(m_hWnd);
 
 		}

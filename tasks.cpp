@@ -62,7 +62,7 @@ void foo_discogs_threaded_process_callback::on_done(HWND p_wnd, bool p_was_abort
 			if (fatal_error) {
 				if (const char* context = fatal_failure_context()) add_error(context, true);
 			}
-			display_errors();
+			if (!inline_error()) display_errors();
 			if (fatal_error) {
 				on_error(p_wnd);
 			}
@@ -466,7 +466,13 @@ void write_tags_task::on_success(HWND p_wnd) {
                     [&](size_t i) { return physical_items[i]->get_path(); },
                     metadata_identity_reader()))
                 throw foo_discogs_exception("Tagging stopped: reviewed artwork targets changed. Reload and review files.");
-            artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities]() {
+            const bool single_cover = !bcustom_art_save && physical_items.get_count() == 1 &&
+                config.save_album_art && !config.embed_album_art && !config.album_art_overwrite &&
+                !config.album_art_fetch_all && !config.save_artist_art && !config.embed_artist_art &&
+                static_cast<const pfc::string8&>(config.album_art_directory_string).equals("$directory_path(%path%)") &&
+                static_cast<const pfc::string8&>(config.album_art_filename_string).equals("cover$ifequal(%IMAGE_NUMBER%,1,,_%IMAGE_NUMBER%)");
+            artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities, single_cover]() {
+                auto identities = reviewed_identities;
                 // Metadata readback remains independent of file-ID continuity.
                 // A legitimate host replacement may have persisted the requested
                 // tags, but without continuity evidence it needs fresh review
@@ -478,7 +484,28 @@ void write_tags_task::on_success(HWND p_wnd) {
                             metadata_identity_reader()))
                         throw std::runtime_error("unverified artwork continuity");
                 } catch (...) {
-                    // A host rewrite can replace the original file. Never transfer approval.
+                    // Never inherit approval across a host replacement. Only a
+                    // fresh physical read and explicit approval of the replacement
+                    // can authorize one non-overwriting external cover.
+                    if (single_cover && physical_items[0]->get_subsong_index() == 0) {
+                        file_info_manager fresh(physical_items);
+                        if (!fresh.read_infos()) throw foo_discogs_exception("Artwork stopped. Reload the file to review its tags.");
+                        const auto& item = fresh.info_wrappers[0];
+                        const char* saved = item->info.meta_get("DISCOGS_RELEASE_ID", 0);
+                        if (!saved || item->info.meta_get_count("DISCOGS_RELEASE_ID") != 1 ||
+                            !release_id.equals(saved) || item->physical_identity.empty() ||
+                            item->physical_identity == reviewed_identities->at(0))
+                            throw foo_discogs_exception("Artwork stopped. Check the current file and Discogs release ID.");
+                        const auto path = discogger_native_media_path(physical_items[0]->get_path());
+                        pfc::string8 prompt;
+                        prompt << "The file identity changed after saving tags. The current file has Discogs release "
+                            << release_id << ":\n\n" << path.c_str()
+                            << "\n\nSave a separate cover beside this file? Existing images will not be overwritten. No tags will be written again.";
+                        if (uMessageBox(core_api::get_main_window(), prompt.get_ptr(),
+                            "Discogger - Confirm separate cover", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_APPLMODAL) != IDYES)
+                            return;
+                        identities = std::make_shared<const std::vector<std::string>>(1, item->physical_identity);
+                    } else {
                     uMessageBox(core_api::get_main_window(),
                         "Artwork was not saved because the original file identity could not be confirmed. "
                         "Completed tag changes are preserved.\n\n"
@@ -486,9 +513,10 @@ void write_tags_task::on_success(HWND p_wnd) {
                         "select the same release and review the preview before saving.",
                         "Discogger - Review artwork again", MB_OK | MB_ICONWARNING | MB_APPLMODAL);
                     return;
+                    }
                 }
                 service_ptr_t<download_art_task> task =
-                    new service_impl_t<download_art_task>(release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities);
+                    new service_impl_t<download_art_task>(release_id, physical_items, bfile_match, artwork_lease, artwork_request, identities);
                 task->start();
             };
 		}
@@ -2453,19 +2481,18 @@ void test_oauth_process_callback::safe_run(threaded_process_status &p_status, ab
 	}
 }
 
-void test_oauth_process_callback::on_success(HWND p_wnd) {
-	//not checking dlg (m_hWnd is the process HWND parent)
-	CConfigurationDialog* dlg = g_discogs->configuration_dialog;
-	dlg->show_oauth_msg("Discogs identity verified.", false);
-	::SetFocus(g_discogs->configuration_dialog->m_hWnd);
+void test_oauth_process_callback::report(const char* text) {
+    if (current.expired() || !::IsWindow(page)) return;
+    uSetDlgItemText(page, IDC_STATIC_CFG_OAUTH_MSG, text);
 }
 
-void test_oauth_process_callback::on_error(HWND p_wnd) {
-	CConfigurationDialog* dlg = g_discogs->configuration_dialog;
-	dlg->show_oauth_msg("Verification failed. Check the token and connection.", true);
-	::SetFocus(g_discogs->configuration_dialog->m_hWnd);
+void test_oauth_process_callback::on_success(HWND) {
+    report("Discogs identity verified.");
 }
 
+void test_oauth_process_callback::on_error(HWND) {
+    report("Verification failed. Check the token and connection.");
+}
 
 void authorize_oauth_process_callback::start(HWND parent) {
 	threaded_process::g_run_modal(this,

@@ -656,7 +656,7 @@ assert ">(payload->infos_to_write, outptr)" in manager
 assert manager.index("payload->staged_infos.append_copy(wrapper->info)") < manager.index("api->update_info_async_simple(")
 assert "m_gate.finish(success" in manager
 assert "m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved)" in tasks
-assert "artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities]" in tasks
+assert "artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities, single_cover]" in tasks
 assert tasks.index("artwork_after_tags = [release_id") < tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved)")
 assert "new service_impl_t<download_art_task>" in tasks[tasks.index("artwork_after_tags = [release_id"):tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved)")]
 print("PASS: dependent artwork is gated by asynchronous physical tag completion; positive/negative portable gate tests are separate.")
@@ -1922,10 +1922,9 @@ assert "host-discogger-gui.ps1" in host_wf.split("Parse strict PowerShell DLL bu
 gui_smoke = (root / "scripts/host-discogger-gui.ps1").read_text(encoding="utf-8-sig")
 assert (root / "foo_discogger.dll.db").read_bytes().startswith(b"SQLite format 3\x00")
 assert "foo_discogger.dll.db" in gui_smoke
-# Full native GUI reuses only the byte-identical installer that the pinned
-# shared host-smoke downloaded in the same ephemeral Windows job.
+# Full native GUI reuses the 2.26.5 installer verified in the same Windows job.
 assert "foobar2000-verified-installer-v1" in gui_smoke
-assert "$Architecture-2.26.1-$($spec.Hash.ToLowerInvariant()).exe" in gui_smoke
+assert "$Architecture-2.26.5-$($spec.Hash.ToLowerInvariant()).exe" in gui_smoke
 assert "Test-Path -LiteralPath $installer -PathType Leaf" in gui_smoke
 assert "(Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ine $spec.Hash" in gui_smoke
 assert "DISCOGGER_GUI_INSTALLER_CACHE_MISSING_" in gui_smoke
@@ -3861,7 +3860,7 @@ assert len(gui_pin_rows) == 2 and set(package_pins) == {"Win32", "x64"}
 assert {arch: (sha.lower(), directory) for arch, url, sha, directory in gui_pin_rows} == package_pins
 for arch, url, sha, directory in gui_pin_rows:
     assert re.fullmatch(r"[0-9A-Fa-f]{64}", sha)
-    assert "/foobar2000" in url and "_v2.26.1.exe" in url
+    assert "/foobar2000" in url and "_v2.26.5.exe" in url
 assert 'installer = installer_path(runner, arch)' in package_host
 assert validation.index("HARD GATE - real foobar2000 x64 component host load") < validation.index("python scripts/host-discogger-package.py --verify-installer-cache") < validation.index("HARD GATE - Discogger first-run SQLite configuration and Win32 native GUI")
 print("PASS: exact Win32/x64 installer pins agree with original native GUI harness; both caches verified before native GUI and package tests.")
@@ -5089,3 +5088,17 @@ assert 'if (!m_manual_search && !CONF.awt_get_alt_mode())' in dialog109
 assert 'Discogger - Review artwork again' in artwork_tasks
 assert (root / "fetcher.cpp").read_bytes().count(b"Drop partial response before retry.") == 2
 print("PASS: sampler credit, manual selection, explicit artwork review and response reset")
+
+# R110 reproduce the nested tree notification with a live lock in native QA.
+assert tree_frag.index("scoped_tree_access::active()") < tree_frag.index("scoped_tree_access guard(") < tree_frag.index("m_rt_cache.vec_Size()")
+assert "scoped_tree_access updating(g_discogs->tree_locked_mutex)" in tree_source
+for unit in ("find_release_dialog.cpp", "find_release_tree.cpp"):
+    assert "lock_guard<std::mutex> guard(g_discogs->tree_locked_mutex)" not in (root/unit).read_text(encoding="utf-8-sig")
+probe = (root/"tasks.h").read_text(encoding="utf-8-sig").split("class test_oauth_process_callback",1)[1].split("class authorize_oauth",1)[0]
+assert "const pfc::string8 test_token;" in probe and "const pfc::string8 test_token_secret;" in probe
+assert "current.expired() || !::IsWindow(page)" in tasks
+assert "MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION" in tasks
+assert "single_cover && physical_items[0]->get_subsong_index() == 0" in tasks
+assert "item->physical_identity == reviewed_identities->at(0)" in tasks
+assert "item->info.meta_get_count" in tasks
+print("PASS: R110 reentrant display, owned probe credentials and replacement cover review")

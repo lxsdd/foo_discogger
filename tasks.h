@@ -41,6 +41,7 @@ protected:
 	// Fatal task errors may follow earlier physical writes. Derived writers can
 	// supply an actionable partial-commit warning before the single error popup.
 	virtual const char* fatal_failure_context() const { return nullptr; }
+    virtual bool inline_error() const { return false; }
 
 private:
 	void run(threaded_process_status &p_status, abort_callback &p_abort) override final;
@@ -539,12 +540,20 @@ private:
 class test_oauth_process_callback : public foo_discogs_threaded_process_callback
 {
 public:
-	test_oauth_process_callback(const pfc::string8 &token, const pfc::string8 &token_secret) : test_token(token), test_token_secret(token_secret) {}
-	void start(HWND parent);
+	test_oauth_process_callback(const pfc::string8 &token, const pfc::string8 &token_secret,
+        const std::shared_ptr<int>& ticket, HWND account) :
+        test_token(token), test_token_secret(token_secret), current(ticket), page(account) {}
+    void start(HWND parent);
 
 private:
-	const pfc::string8 &test_token;
-	const pfc::string8 &test_token_secret;
+    // The preference handler returns before this worker reads either string.
+    const pfc::string8 test_token;
+    const pfc::string8 test_token_secret;
+    const std::weak_ptr<int> current;
+    const HWND page;
+    bool inline_error() const override { return true; }
+    void report(const char* text);
+    void on_abort(HWND) override { report("Verification cancelled. Click Test to retry."); }
 
 	void safe_run(threaded_process_status &p_status, abort_callback &p_abort) override;
 	void on_success(HWND p_wnd) override;

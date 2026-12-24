@@ -97,7 +97,7 @@ def build_archive(root, component, records, sha, scratch):
         dlls[arch] = dll
 
     contents = {MEMBERS[0]: dlls["Win32"], **help_files, "x64/" + MEMBERS[0]: dlls["x64"]}
-    name = "foo_discogger_lxsdd_R109.fb2k-component"
+    name = "foo_discogger_lxsdd_R110.fb2k-component"
     path = scratch / name
     with zipfile.ZipFile(path, "x", compression=zipfile.ZIP_STORED) as archive:
         for member, payload in contents.items():

@@ -1261,14 +1261,14 @@ void CFindReleaseDialog::on_get_artist_done(cupdRelSrc updsrc, Artist_ptr& artis
 	if (cupdsrc == updRelSrc::ArtistSearchAT || cupdsrc.oninit || cupdsrc == updRelSrc::ArtistList || (!cupdsrc.oninit && cupdsrc == updRelSrc::ArtistProfile && cupdsrc.extended)) {
 
 		{
-			std::lock_guard<std::mutex> guard(g_discogs->tree_locked_mutex);
+			discogger_tree::scoped_tree_access guard(g_discogs->tree_locked_mutex);
 			m_dctree.EnableDispInfo(false);
 		}
 
 		m_dctree.on_get_artist_done(cupdsrc, artist);
 
 		{
-			std::lock_guard<std::mutex> guard(g_discogs->tree_locked_mutex);
+			discogger_tree::scoped_tree_access guard(g_discogs->tree_locked_mutex);
 			m_dctree.EnableDispInfo(true);
 		}
 
@@ -1420,7 +1420,7 @@ void CFindReleaseDialog::on_search_artist_done(const pfc::array_t<Artist_ptr>& p
     SetSearchModeText(msg);
 
 	{
-		std::lock_guard<std::mutex> guard(g_discogs->tree_locked_mutex);
+		discogger_tree::scoped_tree_access guard(g_discogs->tree_locked_mutex);
 		m_dctree.EnableDispInfo(true);
 		//todo:
         const HWND tree_window = m_release_tree;
@@ -1507,7 +1507,7 @@ void CFindReleaseDialog::on_search_artist_done(const pfc::array_t<Artist_ptr>& p
         break;
     }
 
-	std::lock_guard<std::mutex> guard(g_discogs->tree_locked_mutex);
+	discogger_tree::scoped_tree_access guard(g_discogs->tree_locked_mutex);
 	m_dctree.EnableDispInfo(true);
     const HWND tree_window = m_release_tree;
     fb2k::inMainThread([tree_window] {
@@ -1571,7 +1571,7 @@ void CFindReleaseDialog::apply_filter(pfc::string8 strFilter, bool force_redraw,
 
 	// forwarded apply_filter
 	{
-		std::lock_guard<std::mutex> guard(g_discogs->tree_locked_mutex);
+		discogger_tree::scoped_tree_access guard(g_discogs->tree_locked_mutex);
 		m_dctree.EnableDispInfo(false);
 
 		bool rolemainAT = m_query_mode & SearchMode::AT || m_query_mode & SearchMode::VA;

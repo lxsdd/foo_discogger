@@ -20,8 +20,8 @@ from host_package_layout import (native_package_layout, write_seed_mirrors, veri
 MEMBERS = ("foo_discogger.dll", "foo_discogs_help.html", "titleformat_help.css", "foo_discogger.dll.db")
 DB = MEMBERS[-1]
 INSTALLERS = {
-    "Win32": ("849bc4424326da81049746e9a2255a3a707e56b76cc69ed11714ed23c69ece52", "user-components"),
-    "x64": ("72fe15a88b085ee4e49d68114e2bb9655000c2e0fdf40dcc128bbef8bcaf3600", "user-components-x64"),
+    "Win32": ("510579ab8eafc35076f8aba665081fcb32d3411bb272914b6d1badb1f0b7a236", "user-components"),
+    "x64": ("96a88d75997dc5649e5396d14c314c2462d9df518c00334ba8b39aaaf2bd7d7d", "user-components-x64"),
 }
 SENTINEL = ("Discogger synthetic restart credit", None, "runner only", "%artist%")
 
@@ -40,7 +40,7 @@ def installer_path(runner, arch, pins=INSTALLERS):
     expected_hash, _ = pins[arch]
     require(re.fullmatch(r"[0-9a-f]{64}", expected_hash) is not None, "invalid installer SHA-256 pin: " + arch)
     cache = runner / "foobar2000-verified-installer-v1"
-    path = cache / f"{arch}-2.26.1-{expected_hash}.exe"
+    path = cache / f"{arch}-2.26.5-{expected_hash}.exe"
     require(path.is_file() and not path.is_symlink() and path.resolve(strict=True) == path.absolute(),
             "pinned host installer missing or linked: " + arch)
     require(digest(path.read_bytes()) == expected_hash, "pinned host installer hash mismatch: " + arch)
@@ -50,7 +50,22 @@ def installer_path(runner, arch, pins=INSTALLERS):
 def verify_installer_cache():
     require(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true", "Windows runner only")
     runner = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-    for arch in INSTALLERS:
+    # The shared smoke action pins its own baseline. Stage the tested host
+    # independently, verify bytes before publishing to the job-local cache.
+    import urllib.request
+    cache = runner / "foobar2000-verified-installer-v1"
+    cache.mkdir(exist_ok=True)
+    require(not cache.is_symlink() and cache.resolve(strict=True) == cache.absolute(), "unsafe host cache")
+    for arch, (expected, _) in INSTALLERS.items():
+        path = cache / f"{arch}-2.26.5-{expected}.exe"
+        if not path.exists():
+            suffix = "-x64" if arch == "x64" else ""
+            url = f"https://www.foobar2000.org/files/foobar2000{suffix}_v2.26.5.exe"
+            with urllib.request.urlopen(url, timeout=60) as response:
+                body = response.read(64 * 1024 * 1024)
+            require(digest(body) == expected, "host download hash mismatch")
+            with path.open("xb") as output:
+                output.write(body)
         installer_path(runner, arch)
         print(f"DISCOGGER_PACKAGE_INSTALLER_{arch}=PASS", flush=True)
 
@@ -435,7 +450,7 @@ def selftest():
             else:
                 raise AssertionError("unsafe installer accepted")
         for arch, (sha, directory) in pins.items():
-            path = cache / f"{arch}-2.26.1-{sha}.exe"
+            path = cache / f"{arch}-2.26.5-{sha}.exe"
             rejects_installer(arch, pins, "missing or linked")
             path.write_bytes(payloads[arch])
             assert installer_path(runner, arch, pins) == path

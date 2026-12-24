@@ -285,27 +285,30 @@ void Fetcher::fetch_url_impl(const pfc::string8 &url, const pfc::string8 &params
     if (throttle_wait) discogger_net::interruptible_wait(throttle_wait, p_abort);
 
 	try {
-		const http_request::ptr request = client->create_request("GET");
-
-		//OAuth header
-		if (use_oauth) {
-			request->add_header(oauth_sign_url_header(url, params));
-		}
-
-		//Accept-Encoding header
-		request->add_header(dllinflateInit2 != NULL ? "Accept-Encoding: gzip, deflate" : "Accept-Encoding: identity");
-
-		//Accept user User-Agent and header
-		request->add_header(USER_AGENT);
-		pfc::string8 accept_header;
-		accept_header << "Accept: " << content_type;
-		request->add_header(accept_header);
-
 		int tries = 1; //3x on error loading resource
 
 		while (1) {
             pfc::string8 retry_after_header;
 			try {
+                p_abort.check();
+                // A failed request and its response stream are never reused.
+				const http_request::ptr request = client->create_request("GET");
+
+				//OAuth header
+				if (use_oauth) {
+					request->add_header(oauth_sign_url_header(url, params));
+				}
+
+				//Accept-Encoding header
+				request->add_header(dllinflateInit2 != NULL ? "Accept-Encoding: gzip, deflate" : "Accept-Encoding: identity");
+
+				//Accept user User-Agent and header
+				request->add_header(USER_AGENT);
+				pfc::string8 accept_header;
+				accept_header << "Accept: " << content_type;
+				request->add_header(accept_header);
+
+
 
 				file::ptr f;
 				f = request->run_ex(clean_url.get_ptr(), p_abort);
@@ -519,26 +522,29 @@ void Fetcher::fetch_html_simple_log(const pfc::string8& url, const pfc::string8&
 	log_msg("Discogs HTTP request (URL and query redacted).");
 
 	try {
-		const http_request::ptr request = client->create_request("GET");
-
-		//HEADERS
-		//Accept-Encoding header
-		request->add_header(dllinflateInit2 != NULL ? "Accept-Encoding: gzip, deflate" : "Accept-Encoding: identity");
-
-		//Accept user User-Agent and header
-		request->add_header(USER_AGENT);
-		pfc::string8 accept_header;
-		accept_header << "Accept: " << content_type;
-		request->add_header(accept_header);
-
-		//END HEADERS
-
 		int tries = 1; //3x on error loading resource
 		file::ptr f;
 
 		while (1) {
 
 			try {
+                p_abort.check();
+                // A failed request and its response stream are never reused.
+				const http_request::ptr request = client->create_request("GET");
+
+				//HEADERS
+				//Accept-Encoding header
+				request->add_header(dllinflateInit2 != NULL ? "Accept-Encoding: gzip, deflate" : "Accept-Encoding: identity");
+
+				//Accept user User-Agent and header
+				request->add_header(USER_AGENT);
+				pfc::string8 accept_header;
+				accept_header << "Accept: " << content_type;
+				request->add_header(accept_header);
+
+				//END HEADERS
+
+
 
 				f = request->run_ex(clean_url.get_ptr(), p_abort);
 

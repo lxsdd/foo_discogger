@@ -1,5 +1,23 @@
 #pragma once
 #include <atltypes.h>
+#include <mutex>
+
+// A TreeView can ask for text synchronously while its rows are being
+// rebuilt. Only the owning thread must defer those callbacks. Other threads
+// retain ordinary mutex exclusion. Never inspect a partially published row.
+namespace discogger_tree {
+class scoped_tree_access {
+    std::lock_guard<std::mutex> hold;
+    static bool& entered() noexcept {
+        static thread_local bool inside = false;
+        return inside;
+    }
+public:
+    explicit scoped_tree_access(std::mutex& mutex) : hold(mutex) { entered() = true; }
+    ~scoped_tree_access() { entered() = false; }
+    static bool active() noexcept { return entered(); }
+};
+}
 #include <windef.h>
 #include "resource.h"
 

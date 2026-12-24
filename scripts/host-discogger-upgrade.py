@@ -20,7 +20,7 @@ spec.loader.exec_module(package_host)
 BASE_SHA = '65d99aa91059a1dab4ed627422eab1bcb84d4b0a'
 BASE_TREE = '09cb80603d47d8799e7ee9cd58571c18545d71c1'
 BASE_VERSION = '1.0.22.3'
-MOD_VERSION = '1.0.22.109'
+MOD_VERSION = '1.0.22.110'
 MEMBERS = package_host.MEMBERS
 DB = package_host.DB
 require = package_host.require
