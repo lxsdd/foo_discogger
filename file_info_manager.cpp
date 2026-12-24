@@ -18,22 +18,16 @@
 static auto metadata_identity_reader() {
     return [inspect = discogger_write_safety::make_artwork_native_identity_reader()](const char* path) {
         if (!path || !*path) throw std::runtime_error("Missing metadata path");
-        std::string native(path);
-        if (_strnicmp(path, "file://", 7) == 0) native.erase(0,7);
-        else if (native.find("://") != std::string::npos)
-            throw discogger_write_safety::artwork_identity_error("Non-file URI");
+        pfc::string8 resolved;
+        abort_callback_dummy abort;
+        if (!foobar2000_io::filesystem::g_get_native_path(path, resolved, abort) || resolved.is_empty())
+            throw discogger_write_safety::artwork_identity_error("No native file path from foobar2000.");
+        std::string native(resolved.get_ptr());
         for (auto& ch : native) if (ch == '/') ch = '\\';
         if (native.size() > 3 && native[0] == '\\' && native[2] == ':' && native[3] == '\\')
             native.erase(0,1);
         if (native.size() > 6 && native.compare(0,4,"\\\\?\\") == 0 &&
             native[5] == ':' && native[6] == '\\') native.erase(0,4);
-        if (discogger_write_safety::artwork_plan_path_key(native.c_str()).empty()) {
-            pfc::string8 input(path), local;
-            extract_native_path(input, local);
-            native = local.get_ptr();
-            if (discogger_write_safety::artwork_plan_path_key(native.c_str()).empty())
-                throw discogger_write_safety::artwork_identity_error("Unsupported local file path. Check for reserved names or nonstandard path components.");
-        }
         return inspect(native.c_str());
     };
 }
