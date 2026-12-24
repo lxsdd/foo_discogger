@@ -12,6 +12,23 @@
 #include <string>
 #include <utility>
 
+// Use the host's local file URI conversion for Windows identity checks only.
+// The decoder still receives the original path and the native validator
+// rejects device paths, alternate streams and ambiguous components.
+static auto metadata_identity_reader() {
+    return [inspect = discogger_write_safety::make_artwork_native_identity_reader()](const char* path) {
+        if (!path || !*path) throw std::runtime_error("Missing metadata path");
+        pfc::string8 local(path);
+        extract_native_path(local, local);
+        std::string native(local.get_ptr());
+        if (native.size() > 6 && native.compare(0,4,"\\\\?\\") == 0 &&
+            native[5] == ':' && native[6] == '\\') native.erase(0,4);
+        if (native.size() > 3 && native[0] == '/' && native[2] == ':' &&
+            (native[3] == '/' || native[3] == '\\')) native.erase(0,1);
+        return inspect(native.c_str());
+    };
+}
+
 discogger_write_safety::failed_write_audit discogger_audit_failed_write(
     const discogger_async_tag_payload& payload, size_t read_limit) noexcept {
     using state = discogger_write_safety::failed_write_file_state;
@@ -35,7 +52,7 @@ discogger_write_safety::failed_write_audit discogger_audit_failed_write(
                 throw std::runtime_error("invalid audit snapshot");
             const char* path = item->get_path();
             if (!path || !*path) throw std::runtime_error("missing audit path");
-            auto identify = discogger_write_safety::make_artwork_native_identity_reader();
+            auto identify = metadata_identity_reader();
             const auto before_identity = identify(path);
             if (before_identity.empty() || payload.submitted_identities[i].empty())
                 throw std::runtime_error("missing audit identity");
@@ -98,7 +115,7 @@ bool file_info_manager::read_infos() {
                 const char* path = items[n]->get_path();
                 if (!path || !*path) throw std::runtime_error("missing physical path");
                 read_stage = "native identity";
-                auto identify = discogger_write_safety::make_artwork_native_identity_reader();
+                auto identify = metadata_identity_reader();
                 const auto before_identity = identify(path);
                 if (before_identity.empty()) throw std::runtime_error("missing physical identity");
                 abort_callback_dummy abort;
@@ -113,6 +130,9 @@ bool file_info_manager::read_infos() {
                     throw std::runtime_error("physical identity changed during read");
                 info_wrappers[n]->info = physical;
                 info_wrappers[n]->physical_identity = before_identity;
+            } catch (const discogger_write_safety::artwork_identity_error& e) {
+                read_stage = e.what();
+                val = false;
             } catch (...) {
                 val = false;
             }
@@ -169,7 +189,7 @@ void file_info_manager::write_infos(std::function<void()> after_success,
     // The existing native reader holds queried objects during admission but
     // does not exclusively lock the asynchronous host commit.
     try {
-        auto identify = discogger_write_safety::make_artwork_native_identity_reader();
+        auto identify = metadata_identity_reader();
         const auto identity = discogger_write_safety::inspect_metadata_target_identities(
             count, [&](size_t i) { return info_wrappers[i]->mask; },
             [&](size_t i) { return items[i]->get_path(); }, identify,
@@ -206,7 +226,7 @@ void file_info_manager::write_infos(std::function<void()> after_success,
             // The actual file-level tags live at physical subsong 0, including
             // when the input also exposes virtual tracks from an embedded CUE.
             reader->get_info(0, current_physical, abort);
-            auto identify = discogger_write_safety::make_artwork_native_identity_reader();
+            auto identify = metadata_identity_reader();
             if (!discogger_write_safety::metadata_snapshot_identity_matches(
                     info_wrappers[i]->original_physical_identity, identify(path)))
                 throw foo_discogs_exception("Tagging stopped: physical file identity changed since preview; reload before writing.");

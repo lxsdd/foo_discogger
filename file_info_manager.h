@@ -79,7 +79,7 @@ typedef std::shared_ptr<file_info_impl_wrapper> file_info_impl_wrapper_ptr;
 class file_info_manager : public std::enable_shared_from_this<file_info_manager>
 {
     discogger_write_safety::initial_metadata_read m_initial_read;
-    const char* read_stage = "not started";
+    std::string read_stage = "not started";
 public:
 	metadb_handle_list items;
 	pfc::array_t<file_info_impl_wrapper_ptr> info_wrappers;
