@@ -1184,8 +1184,13 @@ pfc::array_t<JSONParser_ptr> DiscogsInterface::get_all_pages(pfc::string8 &url, 
         const size_t returned_pages = jp->get_object_int("pagination", "pages");
         const size_t per_page = jp->get_object_int("pagination", "per_page");
         const size_t items = jp->get_object_int("pagination", "items");
-        if (!discogger_cache::valid_online_page(page, returned_page, returned_pages,
-                per_page, items, last, first_per_page, first_items))
+        const bool artist = url.has_prefix("https://api.discogs.com/artists/") &&
+            std::string_view(url.c_str()).find("/releases") != std::string_view::npos;
+        const bool stable_page = discogger_cache::valid_online_page(page, returned_page, returned_pages,
+            per_page, items, last, first_per_page, first_items);
+        // Catalogs may change between pages. Restart once from page one
+        // without exposing a partial list or extending the retry budget.
+        if (!stable_page && !(artist && !smaller_artist_pages && page > 1))
             throw foo_discogs_exception("Discogs returned invalid or changing pagination; refresh and retry.");
         // Search, artist releases, collection and master-version endpoints
         // return one of these known paginated arrays. A truncated/missing
@@ -1194,11 +1199,9 @@ pfc::array_t<JSONParser_ptr> DiscogsInterface::get_all_pages(pfc::string8 &url, 
         const json_t* page_entries = json_object_get(jp->root, "results");
         if (!page_entries) page_entries = json_object_get(jp->root, "releases");
         if (!page_entries) page_entries = json_object_get(jp->root, "versions");
-        if (!json_is_array(page_entries) ||
+        if (!stable_page || !json_is_array(page_entries) ||
             !discogger_cache::valid_online_payload_count(
                 page, returned_pages, per_page, items, json_array_size(page_entries))) {
-            const bool artist = url.has_prefix("https://api.discogs.com/artists/") &&
-                std::string_view(url.c_str()).find("/releases") != std::string_view::npos;
             if (artist && !smaller_artist_pages) {
                 p_abort.check();
                 results.set_size(0);

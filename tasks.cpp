@@ -464,7 +464,7 @@ void write_tags_task::on_success(HWND p_wnd) {
             if (!discogger_write_safety::reviewed_artwork_identities_match(
                     *reviewed_identities, physical_items.get_count(),
                     [&](size_t i) { return physical_items[i]->get_path(); },
-                    discogger_write_safety::make_artwork_native_identity_reader()))
+                    metadata_identity_reader()))
                 throw foo_discogs_exception("Tagging stopped: reviewed artwork targets changed. Reload and review files.");
             artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities]() {
                 // Metadata readback remains independent of file-ID continuity.
@@ -475,7 +475,7 @@ void write_tags_task::on_success(HWND p_wnd) {
                     if (!discogger_write_safety::reviewed_artwork_identities_match(
                             *reviewed_identities, physical_items.get_count(),
                             [&](size_t i) { return physical_items[i]->get_path(); },
-                            discogger_write_safety::make_artwork_native_identity_reader()))
+                            metadata_identity_reader()))
                         throw std::runtime_error("unverified artwork continuity");
                 } catch (...) {
                     throw foo_discogs_exception(
@@ -616,7 +616,7 @@ void download_art_task::safe_run(threaded_process_status& p_status, abort_callba
         // Check the original witness in the SAME plan identity capture, not
         // a separate preliminary read that could bind a replacement object.
         const auto* reviewed = m_reviewed_identities ? &m_reviewed_identities->at(index) : nullptr;
-        if (!plan.protect_physical(items[index]->get_path(), reviewed))
+        if (!plan.protect_physical(discogger_native_media_path(items[index]->get_path()).c_str(), reviewed))
             throw foo_discogs_exception("Artwork target identity is ambiguous, duplicated or no longer reviewed. No artwork writer started; reload and review.");
     }
 
@@ -789,7 +789,7 @@ void download_art_paths_task::safe_run(threaded_process_status& p_status, abort_
         }
         discogger_require_physical_targets(m_items);
         for (size_t index = 0; index < m_items.get_count(); ++index) {
-            if (!plan.protect_physical(m_items[index]->get_path()))
+            if (!plan.protect_physical(discogger_native_media_path(m_items[index]->get_path()).c_str()))
                 throw foo_discogs_exception("Artwork plan contains an ambiguous or duplicate physical path. No artwork writer started.");
         }
     } else if (discogger_inspect_file_targets(m_items, false) != discogger_write_safety::target_batch_decision::ready) {

@@ -672,7 +672,8 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
         !pfc::stringLite::g_equalsCaseInsensitive(m_frm_artist, m_frm_album_artist);
     // Keep the real album artist in the tags and explicit custom expressions.
     // The automatic single-track query uses the performer, not the DJ.
-    const bool guided = performer && (m_manual_search || !configured_query) &&
+    const bool custom_query = configured_query && (conf.on_init_query_flags & InitQueryMng::INIT_QUERY_CUST_TF_ENABLED);
+    const bool guided = performer && (m_manual_search || !configured_query || (sampler && !custom_query)) &&
         (m_frm_track_title.get_length() || m_frm_album.get_length());
     bool cfg_on_init_query_enabled = configured_query || guided;
 	bool cfg_on_init_query_artist_as_credit = conf.on_init_query_flags & InitQueryMng::INIT_QUERY_ART_AS_CRED_IN_VA;
@@ -720,7 +721,7 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 	std::pair<std::string, std::string> exp_pair ={};
 	std::pair<std::string, std::string> exp_pair_all = {};
 
-	bool b_is_various = m_frm_album_artist.equals("various");
+	bool b_is_various = !guided && m_frm_album_artist.equals("various");
 
 	if (cfg_on_init_query_enabled && !bva_auto_load) {
 
@@ -1197,7 +1198,9 @@ LRESULT CFindReleaseDialog::OnButtonSearch(WORD /*wNotifyCode*/, WORD wID, HWND 
         // Shift+Search and Shift+Enter force a new response generation.
         if ((::GetKeyState(VK_SHIFT) & 0x8000) != 0 && discogs_interface)
             discogs_interface->fetcher->clear_search_cache();
-		route_artist_search(trot_text, true, bid);
+		// Never carry an old release into a new explicit search, even on failure.
+        if (::IsWindow(m_edit_release)) uSetWindowText(m_edit_release, "");
+        route_artist_search(trot_text, true, bid);
 
 	}
 	else {
@@ -1952,7 +1955,7 @@ void CFindReleaseDialog::route_artist_search(pfc::string8 artistname, bool dlgbu
 		by_id &= m_tracer.has_artist();
 		by_id &= !m_tracer.get_artist_id_is_vun();
 
-		by_id_cfg_fast = m_tracer.has_artist() && cfg_skip_get_artist_if_present;
+		by_id_cfg_fast = by_id && cfg_skip_get_artist_if_present;
 		updsrc = (m_tracer.has_artist() && cfg_fast_load_artist_if_idded) ? updRelSrc::ArtistProfile : updsrc;
 		updsrc = by_id_cfg_fast ? updRelSrc::UndefFast : updRelSrc::Undef;
 		if (by_id) {

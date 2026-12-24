@@ -76,6 +76,9 @@ public:
 typedef std::shared_ptr<file_info_impl_wrapper> file_info_impl_wrapper_ptr;
 
 
+std::function<std::string(const char*)> metadata_identity_reader();
+std::string discogger_native_media_path(const char* path);
+
 class file_info_manager : public std::enable_shared_from_this<file_info_manager>
 {
     discogger_write_safety::initial_metadata_read m_initial_read;

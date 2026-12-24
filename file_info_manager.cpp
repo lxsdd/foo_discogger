@@ -15,19 +15,25 @@
 // Use the host's local file URI conversion for Windows identity checks only.
 // The decoder still receives the original path and the native validator
 // rejects device paths, alternate streams and ambiguous components.
-static auto metadata_identity_reader() {
+std::string discogger_native_media_path(const char* path) {
+    if (!path || !*path) throw std::runtime_error("Missing metadata path");
+    pfc::string8 resolved;
+    abort_callback_dummy abort;
+    if (!foobar2000_io::filesystem::g_get_native_path(path, resolved, abort) || resolved.is_empty())
+        throw discogger_write_safety::artwork_identity_error("No native file path from foobar2000.");
+    std::string native(resolved.get_ptr());
+    for (auto& ch : native) if (ch == '/') ch = '\\';
+    if (native.size() > 3 && native[0] == '\\' && native[2] == ':' && native[3] == '\\')
+        native.erase(0,1);
+    if (native.size() > 6 && native.compare(0,4,"\\\\?\\") == 0 &&
+        native[5] == ':' && native[6] == '\\') native.erase(0,4);
+    return native;
+}
+
+std::function<std::string(const char*)> metadata_identity_reader() {
     return [inspect = discogger_write_safety::make_artwork_native_identity_reader()](const char* path) {
         if (!path || !*path) throw std::runtime_error("Missing metadata path");
-        pfc::string8 resolved;
-        abort_callback_dummy abort;
-        if (!foobar2000_io::filesystem::g_get_native_path(path, resolved, abort) || resolved.is_empty())
-            throw discogger_write_safety::artwork_identity_error("No native file path from foobar2000.");
-        std::string native(resolved.get_ptr());
-        for (auto& ch : native) if (ch == '/') ch = '\\';
-        if (native.size() > 3 && native[0] == '\\' && native[2] == ':' && native[3] == '\\')
-            native.erase(0,1);
-        if (native.size() > 6 && native.compare(0,4,"\\\\?\\") == 0 &&
-            native[5] == ':' && native[6] == '\\') native.erase(0,4);
+        const auto native = discogger_native_media_path(path);
         return inspect(native.c_str());
     };
 }

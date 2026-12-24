@@ -4798,7 +4798,7 @@ assert meta_review.count("reviewed_artwork_identities_match(") == 2
 assert meta_review.index("capture_reviewed_artwork_identities(") < meta_review.index("artwork_after_tags = [release_id")
 assert meta_review.index("reviewed_artwork_identities_match(", meta_review.index("artwork_after_tags = [release_id")) < meta_review.index("new service_impl_t<download_art_task>")
 meta_art_worker = meta_chain.split("void download_art_task::safe_run(", 1)[1].split("download_art_paths_task::download_art_paths_task(", 1)[0]
-assert "plan.protect_physical(items[index]->get_path(), reviewed)" in meta_art_worker
+assert "plan.protect_physical(discogger_native_media_path(items[index]->get_path()).c_str(), reviewed)" in meta_art_worker
 assert "m_reviewed_identities->size() != items.get_count()" in meta_art_worker
 assert "Native rebound artwork target inherited approval." in (root / "tests/native-media-writer-qa.inc").read_text(encoding="utf-8-sig")
 print("PASS: dependent artwork keeps the complete reviewed physical selection through native plan admission.")
@@ -5074,3 +5074,12 @@ for section in hints_re.finditer(r"^(IDD_DIALOG_\w+) DIALOGEX.*?^END",rc_text,hi
 assert "artist= Orinoko" in tips and "Search Discogs..." in menu_text
 assert "smaller_artist_pages" in pagination_code and "per_page=50" in pagination_code
 print("PASS: R105 English help coverage, search entry and bounded pagination retry")
+
+# R109 keep the same physical identity across preview and both artwork paths.
+assert artwork_tasks.count("plan.protect_physical(discogger_native_media_path(") == 2
+assert artwork_tasks.count("metadata_identity_reader()") >= 2
+assert "if (!stable_page || !json_is_array(page_entries)" in pagination_code
+dialog109 = (root / "find_release_dialog.cpp").read_text(encoding="utf-8-sig")
+assert 'uSetWindowText(m_edit_release, "");' in dialog109.split("Never carry an old release")[1].split("route_artist_search(")[0]
+assert "by_id_cfg_fast = by_id &&" in dialog109
+print("PASS: R109 release reset, catalog restart and physical artwork binding")

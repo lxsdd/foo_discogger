@@ -1452,12 +1452,18 @@ INT_PTR WINAPI CConfigurationDialog::on_caching_dialog_message(HWND wnd, UINT ms
             discogger_help::install(wnd, IDD_DIALOG_CONF_CACHING);
 			setting_dlg = false;
 			return TRUE;
-		case WM_COMMAND:
+		case WM_TIMER:
+            if (wp != IDC_CLEAR_SEARCH_RESPONSES) return FALSE;
+            ::KillTimer(wnd, IDC_CLEAR_SEARCH_RESPONSES);
+            uSetDlgItemText(wnd, IDC_CLEAR_SEARCH_RESPONSES, "Clear search cache");
+            return TRUE;
+        case WM_COMMAND:
 			if (!preferences_ready()) return FALSE;
 			bool brefresh_mem_cache_buttons = false;
 			if (LOWORD(wp) == IDC_CLEAR_SEARCH_RESPONSES) {
                 discogs_interface->fetcher->clear_search_cache();
                 uSetDlgItemText(wnd, IDC_CLEAR_SEARCH_RESPONSES, "Search cache cleared");
+                ::SetTimer(wnd, IDC_CLEAR_SEARCH_RESPONSES, 2200, nullptr);
                 return TRUE;
             }
             if (LOWORD(wp) == IDC_BTN_CLEAR_CACHE_RELEASES) {
