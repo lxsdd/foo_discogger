@@ -25,6 +25,8 @@ fixture = r'''
 #include <list>
 #include <memory>
 #include <stdexcept>
+struct exception_aborted {};
+struct foo_discogs_exception {};
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,6 +40,7 @@ namespace pfc {
 struct string8 {
     std::string s;
     string8()=default;
+    size_t get_length() const { return s.size(); }
     string8(const char* x):s(x){}
     const char* get_ptr() const{return s.c_str();}
     operator const char*() const{return get_ptr();}
@@ -126,6 +129,12 @@ int main(){
     check(t.run_hook_columns(row,root(0)).s=="master/500/M-A/-"&&row.id==100);
     during={};
     check(calls==before_nested+2);
+    during=[] {throw foo_discogs_exception{};};
+    check(t.run_hook_columns(row,root(0)).s=="M-A" && row.id==100);
+    during=[] {throw exception_aborted{};};
+    bool stopped=false;
+    try{t.run_hook_columns(row,root(0));}catch(const exception_aborted&){stopped=true;}
+    check(stopped && row.id==-1 && row.col_data_list.empty());
     // Formatting failure propagates; no valid row can be published.
     during=[] {throw std::runtime_error("synthetic formatter failure");};
     bool caught=false;try{t.run_hook_columns(row,child(0,0),stage);}catch(const std::runtime_error&){caught=true;}
