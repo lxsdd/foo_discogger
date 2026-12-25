@@ -23,6 +23,11 @@ on:
     branches:
       - master
   workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Exact reviewed public candidate commit for owner-only live checks
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -270,7 +275,7 @@ jobs:
     # provenance and two complete Win32/x64 component link operations.
     needs: [portable-core, windows-baseline, windows-native-unit]
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
       - uses: microsoft/setup-msbuild@v2
@@ -356,6 +361,42 @@ jobs:
       - name: HARD GATE - actual clean predecessor-to-mod database upgrade (no artifacts)
         shell: pwsh
         run: python scripts/qualify-component-package.py --upgrade
+      - name: Seal the qualified archive for the owner
+        if: github.event_name == 'workflow_dispatch' && github.repository == 'lxsdd/foo_discogger' && github.event.repository.private == false && github.ref == 'refs/heads/chat/discogger-product-development' && github.actor == 'lxsdd' && github.sha == inputs.reviewed_sha
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = @(Get-ChildItem "$env:RUNNER_TEMP/discogger-download/*.fb2k-component")
+          if ($package.Count -ne 1) { throw 'Expected a single universal component' }
+          $bytes = [IO.File]::ReadAllBytes($package[0].FullName)
+          $rsa = [Security.Cryptography.RSA]::Create()
+          $rsa.ImportFromPem([IO.File]::ReadAllText("$pwd/scripts/qa-recipient.pub"))
+          $key = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
+          $iv = [Security.Cryptography.RandomNumberGenerator]::GetBytes(12)
+          $tag = [byte[]]::new(16)
+          $out = [byte[]]::new($bytes.Length)
+          $aes = [Security.Cryptography.AesGcm]::new($key,16)
+          $aes.Encrypt($iv,$bytes,$out,$tag,[Text.Encoding]::ASCII.GetBytes($env:GITHUB_SHA))
+          $wrapped = $rsa.Encrypt($key,[Security.Cryptography.RSAEncryptionPadding]::OaepSHA256)
+          $aes.Dispose()
+          $rsa.Dispose()
+          $buffer = [IO.MemoryStream]::new()
+          foreach ($part in @($wrapped,$iv,$tag,$out)) { $buffer.Write($part,0,$part.Length) }
+          $armored = [Convert]::ToBase64String($buffer.ToArray())
+          Write-Output "SEALED_SHA $((Get-FileHash $package[0].FullName).Hash)"
+          for ($i=0; $i -lt $armored.Length; $i+=4096) {
+            Write-Output "SEALED_DATA $i $($armored.Substring($i,[Math]::Min(4096,$armored.Length-$i)))"
+          }
+      - name: Install disposable host test dependencies
+        if: github.event_name == 'workflow_dispatch' && github.repository == 'lxsdd/foo_discogger' && github.event.repository.private == false && github.ref == 'refs/heads/chat/discogger-product-development' && github.actor == 'lxsdd' && github.sha == inputs.reviewed_sha
+        run: python -m pip install --quiet pywinauto==0.6.9 mutagen==1.47.0 soundfile==0.13.1
+      - name: Verify the regular component on both fresh profiles
+        if: github.event_name == 'workflow_dispatch' && github.repository == 'lxsdd/foo_discogger' && github.event.repository.private == false && github.ref == 'refs/heads/chat/discogger-product-development' && github.actor == 'lxsdd' && github.sha == inputs.reviewed_sha
+        timeout-minutes: 18
+        env:
+          QA_DISC_TOKEN: ${{ secrets.FB2K_DISCOGS_QA_TOKEN }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+        run: python -u scripts/public-host-live.py
 
   # Explicit manual dispatch only; no secrets for public PR/push builds.
   authorized-discogs-live:

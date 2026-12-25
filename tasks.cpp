@@ -1290,17 +1290,10 @@ void get_artist_process_callback::on_success(HWND p_wnd) {
             !g_discogs->find_release_dialog->is_current_search_request(m_search_ticket))
             return;
 
-		try {
-
-			service_ptr_t<on_get_artist_done_process_callback> task =
-				new service_impl_t<on_get_artist_done_process_callback>(m_artist, m_cupdsrc);
-
-			task->start(g_discogs->find_release_dialog->m_hWnd);
-		}
-		catch (locked_task_exception e)
-		{
-			log_msg(e.what());
-		}
+        // Already on the UI thread after both request checks. Starting another
+        // locked worker just to set progress can silently lose a completed load.
+        PFC_ASSERT(core_api::is_main_thread());
+        g_discogs->find_release_dialog->on_get_artist_done(m_cupdsrc, m_artist);
         if (retry_refresh && m_owner_window && ::IsWindow(m_owner_window) &&
             g_discogs && g_discogs->find_release_dialog &&
             g_discogs->find_release_dialog->m_hWnd == m_owner_window &&

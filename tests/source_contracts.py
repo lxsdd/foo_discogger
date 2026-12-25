@@ -5104,3 +5104,12 @@ assert "single_cover && physical_items[0]->get_subsong_index() == 0" in tasks
 assert "item->physical_identity == reviewed_identities->at(0)" in tasks
 assert "item->info.meta_get_count_by_name" in tasks
 print("PASS: R110 reentrant display, owned probe credentials and replacement cover review")
+
+assert 'new service_impl_t<on_get_artist_done_process_callback>' not in artist_completion
+assert 'on_get_artist_done(m_cupdsrc, m_artist)' in artist_completion
+assert validation.count("secrets.FB2K_DISCOGS_QA_TOKEN") == 2
+assert validation.count("github.sha == inputs.reviewed_sha") == 3
+assert validation.count("github.event.repository.private == false") == 3
+assert "BEGIN PUBLIC KEY" in (root / "scripts/qa-recipient.pub").read_text()
+assert "BEGIN PRIVATE" not in (root / "scripts/qa-recipient.pub").read_text()
+print("PASS: direct UI completion and owner-only public runner gates")

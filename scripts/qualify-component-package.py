@@ -247,6 +247,15 @@ def main():
                             record["architecture"], str(Path(scratch) / record["file"]),
                             record["package_sha256"], record["dll_sha256"], record["database_sha256"]],
                            check=True, timeout=600)
+        if (upgrade and os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
+                and os.getenv("GITHUB_REPOSITORY") == "lxsdd/foo_discogger"
+                and os.getenv("GITHUB_REF") == "refs/heads/chat/discogger-product-development"
+                and os.getenv("GITHUB_ACTOR") == "lxsdd" and not delivery.exists()):
+            delivery.mkdir()
+            payload = (Path(scratch) / results[0]["file"]).read_bytes()
+            require(digest(payload) == results[0]["package_sha256"], "qualified archive changed")
+            (delivery / results[0]["file"]).write_bytes(payload)
+            (delivery / "records.json").write_text(json.dumps(results))
     print(json.dumps(results, sort_keys=True))
     if upgrade:
         print("PASS: actual two-binary database upgrade checks; test packages removed, no distribution")

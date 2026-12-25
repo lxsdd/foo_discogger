@@ -79,12 +79,20 @@ pfc::string8 CFindReleaseTree::run_hook_columns(row_col_data& row_data, int item
     if (release) hook.set_release(&release);
     file_info_impl row_info;
     pfc::string8 search_formatted;
-    if (kind == discogger_tree::row_kind::master)
-        CONF.search_master_format_string->run_hook(m_location, &row_info, &hook, search_formatted, nullptr);
-    else if (kind == discogger_tree::row_kind::subrelease)
-        CONF.search_master_sub_format_string->run_hook(m_location, &row_info, &hook, search_formatted, nullptr);
-    else
-        CONF.search_release_format_string->run_hook(m_location, &row_info, &hook, search_formatted, nullptr);
+    try {
+        if (kind == discogger_tree::row_kind::master)
+            CONF.search_master_format_string->run_hook(m_location, &row_info, &hook, search_formatted, nullptr);
+        else if (kind == discogger_tree::row_kind::subrelease)
+            CONF.search_master_sub_format_string->run_hook(m_location, &row_info, &hook, search_formatted, nullptr);
+        else
+            CONF.search_release_format_string->run_hook(m_location, &row_info, &hook, search_formatted, nullptr);
+    } catch (const exception_aborted&) {
+        throw;
+    } catch (const foo_discogs_exception&) {
+        // Keep the validated ID and title if optional display metadata is absent.
+        search_formatted = master && !release ? master->title : release->title;
+        if (!search_formatted.get_length()) return unavailable();
+    }
     row_data.col_data_list.emplace_back(0, search_formatted);
     row_data.id = static_cast<int>(id);
     return search_formatted;
@@ -935,12 +943,14 @@ void CFindReleaseTree::on_get_artist_done(cupdRelSrc cupdsrc, const Artist_ptr a
 				}
 
 		}
-		catch (...) {
-			return;
-		}
-	}
+        catch (...) {
+            m_dispinfo_enabled = true;
+            m_dlg->SetSearchModeText("Unable to display this catalog. Search by title or enter a release ID.", false);
+            throw;
+        }
+    }
 
-	std::pair<pfc::string8, pfc::string8> pair_name_id = std::pair("", "");
+    std::pair<pfc::string8, pfc::string8> pair_name_id = std::pair("", "");
 	if (artist) {
 		pair_name_id = std::pair(artist->name, artist->id);
         if (artist->missing_release_rows) {
