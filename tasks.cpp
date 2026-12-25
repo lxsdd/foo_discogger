@@ -492,7 +492,7 @@ void write_tags_task::on_success(HWND p_wnd) {
                         if (!fresh.read_infos()) throw foo_discogs_exception("Artwork stopped. Reload the file to review its tags.");
                         const auto& item = fresh.info_wrappers[0];
                         const char* saved = item->info.meta_get("DISCOGS_RELEASE_ID", 0);
-                        if (!saved || item->info.meta_get_count("DISCOGS_RELEASE_ID") != 1 ||
+                        if (!saved || item->info.meta_get_count_by_name("DISCOGS_RELEASE_ID") != 1 ||
                             !release_id.equals(saved) || item->physical_identity.empty() ||
                             item->physical_identity == reviewed_identities->at(0))
                             throw foo_discogs_exception("Artwork stopped. Check the current file and Discogs release ID.");

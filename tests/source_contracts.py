@@ -5100,5 +5100,5 @@ assert "current.expired() || !::IsWindow(page)" in tasks
 assert "MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION" in tasks
 assert "single_cover && physical_items[0]->get_subsong_index() == 0" in tasks
 assert "item->physical_identity == reviewed_identities->at(0)" in tasks
-assert "item->info.meta_get_count" in tasks
+assert "item->info.meta_get_count_by_name" in tasks
 print("PASS: R110 reentrant display, owned probe credentials and replacement cover review")
