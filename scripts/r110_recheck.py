@@ -89,7 +89,7 @@ def titles(token):
 def fixture(path,i,title):
     mp3=path.suffix==".mp3"
     with sf.SoundFile(path, "w", samplerate=44100,channels=1) as out:
-        out.buffer_write(bytes((44100*i+1234)*2),dtype="int16")
+        out.buffer_write(bytes((44100*(12+i)+1234)*2),dtype="int16")
     buf=io.BytesIO()
     Image.new("RGB",(48,48),(i*25,80,40)).save(buf,format="PNG")
     pic=buf.getvalue()
@@ -128,7 +128,10 @@ def content(path):
                 break
         frames=raw[n:]
         pics=[x.data for x in FLAC(path).pictures]
-    assert len(frames)>512 and len(pics)==1 and pics[0]
+    assert len(frames)>512, "short payload"
+    assert len(pics)==1 and pics[0], "picture missing"
+    with sf.SoundFile(path) as audio:
+        assert audio.frames>=44100 and audio.samplerate==44100, "invalid audio"
     return hashlib.sha256(frames).digest(),pics
 
 
@@ -164,6 +167,8 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close):
             copy=work/src.name
             copy.write_bytes(src.read_bytes())
             copies.append(copy)
+        before={p.name:content(p) for p in originals.iterdir()}
+        print(arch,"R110_INPUT_VALID",name,len(before),flush=True)
         baseline={p:digest(p) for p in originals.iterdir()}
         args=" ".join('"'+str(p)+'"' for p in copies)
         for route in ["Tagging/Discogger/","Discogger/",""]:
@@ -194,7 +199,7 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close):
         assert set(work.iterdir())==set(copies)
         assert baseline=={p:digest(p) for p in originals.iterdir()}
         for i,(p,title) in enumerate(zip(copies,tracks),1):
-            assert content(p)==content(originals/p.name)
+            assert content(p)==before[p.name]
             readback(p,i,title)
         print(arch,"R110_BATCH_PASS",name,len(copies),"tags audio pictures originals",flush=True)
 
