@@ -129,6 +129,7 @@ namespace Discogs
 		bool loaded_preview = false;
 		bool loaded_releases = false;
 		bool loaded_releases_offline = false;
+        size_t missing_release_rows = 0;
 		bool releases_loaded_from_disk = false;
 		std::chrono::steady_clock::time_point releases_loaded_at{};
 		std::timed_mutex releases_load_mutex;

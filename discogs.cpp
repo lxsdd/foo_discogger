@@ -3679,6 +3679,7 @@ void Discogs::Artist::load_releases(threaded_process_status &p_status, abort_cal
 
         const size_t count = pages.get_count();
         if (!count) throw foo_discogs_exception("Artist release pages were empty; retaining previous results.");
+        size_t missing_rows = 0;
 
         // Validate the actual items in each page, not just the pagination
         // header. A truncated but well-formed HTTP response must never
@@ -3692,11 +3693,29 @@ void Discogs::Artist::load_releases(threaded_process_status &p_status, abort_cal
             if (!json_is_array(entries) ||
                 !discogger_cache::valid_cache_payload_count(
                     i, count, per_page, items, json_array_size(entries))) {
-                throw foo_discogs_exception(
+                const auto gap = btransient && json_is_array(entries)
+                    ? discogger_cache::artist_page_gap(i + 1, count, per_page, items,
+                          json_array_size(entries)) : 0;
+                if (!gap) throw foo_discogs_exception(
                     "Incomplete Discogs artist release page; keeping the previous results.");
+                for (size_t j = 0; j < json_array_size(entries); ++j) {
+                    const auto* row = json_array_get(entries, j);
+                    if (!json_is_object(row) || json_integer_value(json_object_get(row, "id")) <= 0 ||
+                        !json_is_string(json_object_get(row, "title")))
+                        throw foo_discogs_exception("Invalid artist release row; keeping the previous results.");
+                }
+                missing_rows += gap;
             }
         }
 
+        if (missing_rows) {
+            offline_can_write = false;
+            if (loaded_releases) {
+                release_refresh.retry_after_failure(explicit_refresh);
+                log_msg("Discogs returned fewer rows than advertised. Retaining complete artist catalog.");
+                return;
+            }
+        }
         // Stage the entire result before publishing or completing any disk marker.
         Artist staged(id.c_str());
         staged.search_role_list_pos = search_role_list_pos;
@@ -3736,7 +3755,8 @@ void Discogs::Artist::load_releases(threaded_process_status &p_status, abort_cal
         releases_loaded_from_disk = !btransient;
         loaded_releases_offline = cache_ready;
         releases_loaded_at = std::chrono::steady_clock::now();
-        loaded_releases = true;
+        missing_release_rows = missing_rows;
+        loaded_releases = missing_rows == 0;
         releases_load_generation.fetch_add(1, std::memory_order_release);
 	}
 	catch (const exception_aborted&) {

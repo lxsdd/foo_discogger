@@ -943,8 +943,14 @@ void CFindReleaseTree::on_get_artist_done(cupdRelSrc cupdsrc, const Artist_ptr a
 	std::pair<pfc::string8, pfc::string8> pair_name_id = std::pair("", "");
 	if (artist) {
 		pair_name_id = std::pair(artist->name, artist->id);
-		if (!artist->loaded_releases) {
-			bool bpartial = cupdsrc == updRelSrc::ArtistSearchAT || (artist->master_releases.get_count() || artist->releases.get_count());
+        if (artist->missing_release_rows) {
+            pfc::string8 warning;
+            warning << "Partial catalog: Discogs returned " << artist->missing_release_rows
+                    << " fewer entries than listed. Search by title or enter a release ID if needed.";
+            m_dlg->SetSearchModeText(warning, false);
+        }
+        if (!artist->loaded_releases) {
+            bool bpartial = cupdsrc == updRelSrc::ArtistSearchAT || (artist->master_releases.get_count() || artist->releases.get_count());
 			pair_name_id.first << (bpartial ? " (partial)" : "");
 		}
 	}

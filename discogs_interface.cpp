@@ -1197,11 +1197,19 @@ pfc::array_t<JSONParser_ptr> DiscogsInterface::get_all_pages(pfc::string8 &url, 
         // array with a plausible count must never be shown as a complete
         // search result or overwrite the last good cache.
         const json_t* page_entries = json_object_get(jp->root, "results");
-        if (!page_entries) page_entries = json_object_get(jp->root, "releases");
+        const json_t* release_entries = json_object_get(jp->root, "releases");
+        if (!page_entries) page_entries = release_entries;
         if (!page_entries) page_entries = json_object_get(jp->root, "versions");
-        if (!stable_page || !json_is_array(page_entries) ||
+        // Discogs can omit withdrawn records while retaining their positions
+        // in pagination.items. Fetch every page at the original page size.
+        // The artist loader rechecks the envelope and marks these rows partial.
+        const bool sparse_artist = artist && stable_page && release_entries &&
+            page_entries == release_entries &&
+            discogger_cache::artist_page_gap(page, returned_pages, per_page, items,
+                                             json_array_size(page_entries)) != 0;
+        if (!stable_page || !json_is_array(page_entries) || (!sparse_artist &&
             !discogger_cache::valid_online_payload_count(
-                page, returned_pages, per_page, items, json_array_size(page_entries))) {
+                page, returned_pages, per_page, items, json_array_size(page_entries)))) {
             if (artist && !smaller_artist_pages) {
                 p_abort.check();
                 results.set_size(0);

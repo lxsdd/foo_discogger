@@ -81,6 +81,18 @@ inline bool valid_cache_payload_count(std::size_t folder_index, std::size_t fold
 
  // Validate actual online response entry counts. Empty result pages may
  // use pages=0 or pages=1; normalize to the one returned JSON response.
+// Only the public artist discography may be displayed as a partial list.
+// It must still have a valid page cursor and at least one usable row.
+// A positive gap never makes a page eligible for the complete disk cache.
+inline std::size_t artist_page_gap(std::size_t page, std::size_t pages,
+        std::size_t per_page, std::size_t items, std::size_t actual) noexcept {
+    if (!actual || !items || !valid_online_page(page, page, pages, per_page, items,
+                                                pages, per_page, items)) return 0;
+    const auto remaining = items - (page - 1) * per_page;
+    const auto expected = remaining < per_page ? remaining : per_page;
+    return actual < expected ? expected - actual : 0;
+}
+
 inline bool valid_online_payload_count(std::size_t requested_page,
                                        std::size_t reported_pages,
                                        std::size_t per_page,

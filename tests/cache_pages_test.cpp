@@ -3,6 +3,15 @@
 
 int main() {
     using namespace discogger_cache;
+    assert(artist_page_gap(2, 3, 100, 282, 99) == 1);
+    assert(artist_page_gap(1, 1, 100, 92, 91) == 1);
+    assert(artist_page_gap(2, 21, 100, 2100, 99) == 1);
+    assert(artist_page_gap(3, 3, 100, 282, 81) == 1);
+    assert(artist_page_gap(1, 1, 100, 92, 93) == 0);
+    assert(artist_page_gap(1, 1, 100, 92, 0) == 0);
+    assert(artist_page_gap(4, 3, 100, 282, 10) == 0);
+    assert(!valid_cache_payload_count(1, 3, 100, 282, 99));
+    assert(!valid_online_payload_count(2, 3, 100, 282, 99));
     // Discogs live pagination: zero-result pages, consistency across requests,
     // bounded page counts and fail-closed truncated/changed metadata.
     assert(valid_online_page(1, 1, 3, 100, 201, 0, 0, 0));
