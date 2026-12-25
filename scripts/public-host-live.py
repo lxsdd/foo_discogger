@@ -114,7 +114,7 @@ def run(record):
             edit.set_edit_text(token)
             time.sleep(.5)
         if mode=="outage":
-            from r110_recheck import outage
+            from r112_recheck import outage
             outage(exe,arch,lambda:press(pref,1090),lambda message:message in by_id(pref,931).window_text(),wait)
         elif mode in ("enter","saved"):
             press(pref,1090)
@@ -152,9 +152,10 @@ def run(record):
         close(main)
         proc.wait(25)
         main=start()
-        if env.get("R110_RECHECK")=="1":
-            from r110_recheck import batches
+        if env.get("R112_RECHECK")=="1":
+            from r112_recheck import batches, search_regression
             account("outage")
+            search_regression(arch,exe,token,media,dialog,by_id,wait,press,close)
             batches(arch,exe,token,dialog,by_id,wait,press,close)
             account("remove")
             close(main)

@@ -1,4 +1,4 @@
-"""Verify the frozen R110 package using disposable audio and a per-host network block."""
+"""Verify the frozen R112 package using disposable audio and a per-host network block."""
 import hashlib
 import http.client
 import importlib
@@ -16,9 +16,9 @@ from mutagen.id3 import APIC, ID3, TALB, TBPM, TKEY, TIT2, TPE1, TRCK, TXXX
 from PIL import Image
 import soundfile as sf
 
-PACKAGE = "b4b75b585e74a9e767360c9783f83e1feb353dcfa7a1d627a1adbdf430862daf"
-DLL = {"Win32":"f38f1031f9816ae92ce21fc4b834817558792b49310e49603697ac9936d6acea",
-       "x64":"6ce850cfa1dce8fd88c2de12056515d3e407bed17751a105638df069a432f997"}
+PACKAGE = "e2062f193040bd3ff89f6fc89054579d465eee3f2acf187a64e5e16f13b8642a"
+DLL = {"Win32":"7550a8c3511f58fa21042d42ca6d3b32a037d1e5a4f2934f3f5748856bd91c0b",
+       "x64":"0fa01fcf29e9ad66a8e76c9a50d20f5d0b1f8434e470509ab52ccf787e9f207a"}
 ROOT = Path(os.environ["RUNNER_TEMP"])
 
 
@@ -37,7 +37,7 @@ def prepare():
         urllib.request.urlretrieve("https://www.foobar2000.org/files/foobar2000"+suffix+"_v2.26.5.exe",
                                    cache / f"{arch}-2.26.5-{pin}.exe")
         pkg.installer_path(ROOT,arch)
-        records.append(dict(architecture=arch, file="foo_discogger_lxsdd_R110.fb2k-component",
+        records.append(dict(architecture=arch, file="foo_discogger_lxsdd_R112.fb2k-component",
                             package_sha256=PACKAGE, dll_sha256=dll,
                             database_sha256="c1ba96c146f4c376f4e49966823fc4d0f9747202f489c9cbddc2e7b2dda2d7b1"))
     (ROOT/"discogger-download"/"records.json").write_text(json.dumps(records))
@@ -60,14 +60,14 @@ def outage(exe, arch, probe, ready, wait):
         time.sleep(2)
         probe()
         wait("blocked identity",lambda:ready("Verification failed"),95)
-        print(arch,"R110_OUTAGE_DETECTED",flush=True)
+        print(arch,"R112_OUTAGE_DETECTED",flush=True)
     finally:
         firewall("Remove-NetFirewallRule -Name $env:TEST_RULE; "
                  "if (Get-NetFirewallRule -Name $env:TEST_RULE -ErrorAction SilentlyContinue) {throw 'rule retained'}")
     time.sleep(2)
     probe()
     wait("reconnected",lambda:ready("Discogs identity verified"),70)
-    print(arch,"R110_RECOVERY_SAME_DIALOG",flush=True)
+    print(arch,"R112_RECOVERY_SAME_DIALOG",flush=True)
 
 
 def titles(token):
@@ -152,10 +152,77 @@ def readback(path,i,title):
     assert title.casefold() in actual.casefold()
 
 
+def search_regression(arch,exe,token,media,dialog,by_id,wait,press,close):
+    conn=http.client.HTTPSConnection("api.discogs.com",timeout=30)
+    try:
+        conn.request("GET","/releases/814474",headers={"User-Agent":"DiscoggerHostTest/1.0",
+                     "Authorization":"Discogs token="+token})
+        response=conn.getresponse()
+        assert response.status==200
+        compilation=json.loads(response.read(1500000))
+        assert compilation["id"]==814474
+        credit=next(t["title"] for t in compilation["tracklist"]
+                    if any("funabashi" in a["name"].lower() for a in t.get("artists",[])))
+    finally:
+        conn.close()
+    cases=[
+        ("Orinoko","Island","Island","island"),
+        ("Above & Beyond Feat. Richard Bedford","Sun & Moon","Sun & Moon (The Mixes)","sun"),
+        ("Mike Koglin Feat. Tania Laila","Find Me","Find Me (Mixes)","find me"),
+        ("Niklas Harding & Funabashi",credit,"Ibiza '06 (Sampler 02)","ibiza")]
+    for index,(artist,title,album,needle) in enumerate(cases):
+        sample=media.parent/f"guided-{index}.flac"
+        sample.write_bytes(media.read_bytes())
+        m=FLAC(sample)
+        m["artist"]=artist
+        m["albumartist"]="Markus Schulz" if index==3 else artist
+        m["title"]=title
+        m["album"]=album
+        m.save()
+        prior=digest(sample)
+        print(arch,"R112_AUTO_START",needle,flush=True)
+        for prefix in ("Tagging/Discogger/","Discogger/",""):
+            subprocess.run(f'"{exe}" /context_command:"{prefix}Write tags..." "{sample}"',
+                           check=True,cwd=exe.parent,timeout=20)
+            time.sleep(1.5)
+            if dialog(1083):
+                break
+        w=wait("write wizard",lambda:dialog(1083))
+        edit=by_id(w,1083)
+        text=edit.window_text().lower()
+        assert artist.lower().split()[0] in text and "markus schulz" not in text
+        if index==3:
+            assert "credit=" in text and "funabashi" in text and "ibiza" in text
+        tree=by_id(w,1018)
+        wait("auto "+needle,lambda:any(needle in n.text().lower() for n in tree.roots()),95)
+        assert not by_id(w,1092).window_text().strip() or by_id(w,1092).window_text().strip().isdigit()
+        print(arch,"R112_AUTO_RESULT",needle,flush=True)
+        if index==0:
+            # Replace a previous selection with a new search and verify no stale ID remains.
+            tree.roots()[0].select()
+            time.sleep(.5)
+            edit.set_edit_text("artist= Estiva & title= Via Balearia")
+            by_id(w,1099).set_edit_text("")
+            time.sleep(.5)
+            press(w,1086)
+            wait("second query",lambda:any("balearia" in n.text().lower() for n in tree.roots()),75)
+            assert by_id(w,1092).window_text().strip() in ("","38012673")
+            edit.set_edit_text("artist= Björk & title= DiscoggerNoSuchTitle918721")
+            time.sleep(.5)
+            assert "Björk" in edit.window_text()
+            press(w,1086)
+            wait("old selection cleared",lambda:tree.send_message(0x1105)==0,75)
+            time.sleep(2)
+            assert not by_id(w,1092).window_text().strip() and tree.send_message(0x1105)==0
+            print(arch,"R112_EDIT_UNICODE_EMPTY_PASS",flush=True)
+        close(w)
+        assert digest(sample)==prior
+        print(arch,"R112_GUIDED_PASS",needle,flush=True)
+
 def batches(arch,exe,token,dialog,by_id,wait,press,close):
     tracks=titles(token)
     for name in ("mp3","mixed","short-mixed"):
-        print(arch,"R110_START",name,flush=True)
+        print(arch,"R112_START",name,flush=True)
         originals=exe.parent.parent/(name+"-originals")
         work=exe.parent.parent/(name+"-copies")
         assert work.parent.parent.resolve()==ROOT.resolve()
@@ -170,7 +237,7 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close):
             copy.write_bytes(src.read_bytes())
             copies.append(copy)
         before={p.name:content(p) for p in originals.iterdir()}
-        print(arch,"R110_INPUT_VALID",name,len(before),"min_payload",min(v[2] for v in before.values()),flush=True)
+        print(arch,"R112_INPUT_VALID",name,len(before),"min_payload",min(v[2] for v in before.values()),flush=True)
         if name!="short-mixed":
             assert all(v[2]>512 for v in before.values())
         baseline={p:digest(p) for p in originals.iterdir()}
@@ -205,7 +272,7 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close):
         for i,(p,title) in enumerate(zip(copies,tracks),1):
             assert content(p)==before[p.name]
             readback(p,i,title)
-        print(arch,"R110_BATCH_PASS",name,len(copies),"tags audio pictures originals",flush=True)
+        print(arch,"R112_BATCH_PASS",name,len(copies),"tags audio pictures originals",flush=True)
 
 
 if __name__=="__main__":
