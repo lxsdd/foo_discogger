@@ -86,10 +86,10 @@ def titles(token):
         c.close()
 
 
-def fixture(path,i,title):
+def fixture(path,i,title,short):
     mp3=path.suffix==".mp3"
     with sf.SoundFile(path, "w", samplerate=44100,channels=1) as out:
-        out.buffer_write(bytes((44100*(12+i)+1234)*2),dtype="int16")
+        out.buffer_write(bytes((44100*(i if short else 12+i)+1234)*2),dtype="int16")
     buf=io.BytesIO()
     Image.new("RGB",(48,48),(i*25,80,40)).save(buf,format="PNG")
     pic=buf.getvalue()
@@ -128,11 +128,13 @@ def content(path):
                 break
         frames=raw[n:]
         pics=[x.data for x in FLAC(path).pictures]
-    assert len(frames)>512, "short payload"
+    assert frames, "missing payload"
     assert len(pics)==1 and pics[0], "picture missing"
     with sf.SoundFile(path) as audio:
         assert audio.frames>=44100 and audio.samplerate==44100, "invalid audio"
-    return hashlib.sha256(frames).digest(),pics
+        decoded=audio.buffer_read(audio.frames,dtype="int16")
+        assert len(decoded)==audio.frames*audio.channels*2
+    return hashlib.sha256(frames).digest(),pics,len(frames),hashlib.sha256(decoded).digest()
 
 
 def readback(path,i,title):
@@ -152,7 +154,7 @@ def readback(path,i,title):
 
 def batches(arch,exe,token,dialog,by_id,wait,press,close):
     tracks=titles(token)
-    for name in ("mp3","mixed"):
+    for name in ("mp3","mixed","short-mixed"):
         print(arch,"R110_START",name,flush=True)
         originals=exe.parent.parent/(name+"-originals")
         work=exe.parent.parent/(name+"-copies")
@@ -161,14 +163,16 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close):
         work.mkdir()
         copies=[]
         for i,title in enumerate(tracks,1):
-            ext="flac" if name=="mixed" and i%2==0 else "mp3"
+            ext="flac" if name!="mp3" and i%2==0 else "mp3"
             src=originals/f"{i:02}.{ext}"
-            fixture(src,i,title)
+            fixture(src,i,title,name=="short-mixed")
             copy=work/src.name
             copy.write_bytes(src.read_bytes())
             copies.append(copy)
         before={p.name:content(p) for p in originals.iterdir()}
-        print(arch,"R110_INPUT_VALID",name,len(before),flush=True)
+        print(arch,"R110_INPUT_VALID",name,len(before),"min_payload",min(v[2] for v in before.values()),flush=True)
+        if name!="short-mixed":
+            assert all(v[2]>512 for v in before.values())
         baseline={p:digest(p) for p in originals.iterdir()}
         args=" ".join('"'+str(p)+'"' for p in copies)
         for route in ["Tagging/Discogger/","Discogger/",""]:
