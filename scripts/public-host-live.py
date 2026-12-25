@@ -156,7 +156,7 @@ def run(record):
             from r112_recheck import batches, search_regression
             account("outage")
             search_regression(arch,exe,token,media,dialog,by_id,wait,press,close)
-            batches(arch,exe,token,dialog,by_id,wait,press,close)
+            raise RuntimeError("diagnostic run only")
             account("remove")
             close(main)
             proc.wait(25)

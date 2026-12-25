@@ -194,6 +194,27 @@ def search_regression(arch,exe,token,media,dialog,by_id,wait,press,close):
         if index==3:
             assert "credit=" in text and "funabashi" in text and "ibiza" in text
         tree=by_id(w,1018)
+        if index in (1,2):
+            def hit():
+                return any(needle in n.text().lower() for n in tree.roots())
+            for _ in range(75):
+                if hit():
+                    break
+                time.sleep(.4)
+            if not hit():
+                print(arch,"R112_DIAG_EMPTY",needle,tree.send_message(0x1105),len(by_id(w,1099).window_text()),"feat" in text,"mixes" in text,flush=True)
+                by_id(w,1099).set_edit_text("")
+                time.sleep(3)
+                print(arch,"R112_DIAG_CLEAR",needle,hit(),flush=True)
+                if not hit():
+                    edit.set_edit_text("artist= "+artist.split(" Feat.")[0]+" & title= "+title)
+                    time.sleep(.4)
+                    press(w,1086)
+                    time.sleep(10)
+                    print(arch,"R112_DIAG_BASE",needle,hit(),flush=True)
+                close(w)
+                assert digest(sample)==prior
+                continue
         wait("auto "+needle,lambda:any(needle in n.text().lower() for n in tree.roots()),95)
         assert not by_id(w,1092).window_text().strip() or by_id(w,1092).window_text().strip().isdigit()
         print(arch,"R112_AUTO_RESULT",needle,flush=True)
