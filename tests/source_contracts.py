@@ -5113,3 +5113,8 @@ assert validation.count("github.event.repository.private == false") == 3
 assert "BEGIN PUBLIC KEY" in (root / "scripts/qa-recipient.pub").read_text()
 assert "BEGIN PRIVATE" not in (root / "scripts/qa-recipient.pub").read_text()
 print("PASS: direct UI completion and owner-only public runner gates")
+
+direct_ui = (root / "find_release_dialog.cpp").read_text()
+assert "if (direct_catalog ||" in direct_ui
+assert "if (direct_catalog) bskip = false;" in tree_source
+assert "m_results_filter = trim(uGetWindowText(m_edit_filter));" in tree_source

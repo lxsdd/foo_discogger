@@ -1258,7 +1258,11 @@ void CFindReleaseDialog::on_get_artist_done(cupdRelSrc updsrc, Artist_ptr& artis
 		cupdsrc.extended |= conf.auto_load_releases_on_select_ready()/*ol::full_cache() && conf.auto_rel_load_on_select*/;
 	}
 
-	if (cupdsrc == updRelSrc::ArtistSearchAT || cupdsrc.oninit || cupdsrc == updRelSrc::ArtistList || (!cupdsrc.oninit && cupdsrc == updRelSrc::ArtistProfile && cupdsrc.extended)) {
+    // A pasted artist URL is a direct request, not a list selection. Its
+    // worker has already fetched the releases. A list notification is optional.
+    const bool direct_catalog = cupdsrc == updRelSrc::Undef && !cupdsrc.oninit && artist;
+    if (direct_catalog || cupdsrc == updRelSrc::ArtistSearchAT || cupdsrc.oninit ||
+        cupdsrc == updRelSrc::ArtistList || (cupdsrc == updRelSrc::ArtistProfile && cupdsrc.extended)) {
 
 		{
 			discogger_tree::scoped_tree_access guard(g_discogs->tree_locked_mutex);

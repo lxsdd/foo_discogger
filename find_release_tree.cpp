@@ -812,7 +812,9 @@ void CFindReleaseTree::on_get_artist_done(cupdRelSrc cupdsrc, const Artist_ptr a
 	b_no_qdm_skip = Get_Size() && m_find_release_artist.get() && m_find_release_artist.get()->loaded_releases && b_same_id;
 
 	bool bskip = m_dlg->m_qdm_search_query.size() ? b_qdm_skip : b_no_qdm_skip;
-	bskip |= b_same_artist_instance;
+    bskip |= b_same_artist_instance;
+    const bool direct_catalog = cupdsrc == updRelSrc::Undef && !cupdsrc.oninit && artist;
+    if (direct_catalog) bskip = false;
 	// Search preview artist ID 0 is a synthetic bucket, not a stable artist.
 	// A repeated or refreshed search must render its new release candidates.
 	if (cupdsrc == updRelSrc::ArtistSearchAT && artist && artist_id == 0)
@@ -871,9 +873,18 @@ void CFindReleaseTree::on_get_artist_done(cupdRelSrc cupdsrc, const Artist_ptr a
 
 	// INIT HOOK
 	pfc::string8 hint;
-	init_titles(artist, hint);
-	//
-	if (m_dlg->is_filter_autofill_enabled() && artist.get()) {
+    if (direct_catalog) {
+        // Respect what the user typed or cleared while the request was in flight.
+        m_results_filter = trim(uGetWindowText(m_edit_filter));
+    }
+    else {
+        init_titles(artist, hint);
+    }
+    if (direct_catalog) {
+        m_init_master_title = "";
+        m_init_release_title = "";
+    }
+    else if (m_dlg->is_filter_autofill_enabled() && artist.get()) {
 
 		m_results_filter.set_string(hint);
 
