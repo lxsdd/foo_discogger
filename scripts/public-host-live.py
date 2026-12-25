@@ -113,7 +113,10 @@ def run(record):
         if mode=="enter":
             edit.set_edit_text(token)
             time.sleep(.5)
-        if mode in ("enter","saved"):
+        if mode=="outage":
+            from r110_recheck import outage
+            outage(exe,arch,lambda:press(pref,1090),lambda message:message in by_id(pref,931).window_text(),wait)
+        elif mode in ("enter","saved"):
             press(pref,1090)
             wait("identity",lambda:"Discogs identity verified" in by_id(pref,931).window_text(),55)
         elif mode=="remove":
@@ -149,6 +152,18 @@ def run(record):
         close(main)
         proc.wait(25)
         main=start()
+        if env.get("R110_RECHECK")=="1":
+            from r110_recheck import batches
+            account("outage")
+            batches(arch,exe,token,dialog,by_id,wait,press,close)
+            account("remove")
+            close(main)
+            proc.wait(25)
+            main=start()
+            account("removed")
+            close(main)
+            proc.wait(25)
+            return
         account("saved")
         for artist,part in [(8221,"sun"),(7648,"moon"),(4225,"air")]:
             print(arch,"catalog",artist,flush=True)
