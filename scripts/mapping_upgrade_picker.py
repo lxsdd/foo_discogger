@@ -3,6 +3,7 @@ import ctypes as c
 from ctypes import wintypes as w
 from dataclasses import dataclass, replace
 import os
+import time
 from mapping_upgrade_oracle import require
 from mapping_upgrade_picker_input import NativePickerInput, click_exact, type_exact
 
@@ -167,6 +168,9 @@ class NativeFilePicker:
     def initial_fields(self):
         # A visible top-level HWND can precede its filename child controls.
         # Wait only before any action, never on ambiguity or an ownership error.
+        # Let Shell finish creating and positioning the child windows.
+        self.identity()
+        time.sleep(1.0)
         def ready():
             self.identity()
             fields = self.fields()
