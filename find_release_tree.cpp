@@ -2967,6 +2967,13 @@ LRESULT CFindReleaseTree::OnReleaseTreeGetInfo(WORD /*wNotifyCode*/, LPNMHDR hdr
 
 		//node literal...
     pfc::string8 nodetext(row_data->second);
+    // Keep formatted search text and cache keys independent of presentation.
+    // Mark concrete editions separately from expandable master rows.
+    if (m_find_release_artist && cit->second.first.id > 0 &&
+        static_cast<size_t>(cit->second.first.id) <= static_cast<size_t>(INT_MAX)) {
+        nodetext << (myparam.is_master() ? "  [m" : "  [r")
+                 << std::to_string(cit->second.first.id).c_str() << "]";
+    }
 
 		//total tracks...
 		if (ctracks) {
@@ -3052,8 +3059,10 @@ LRESULT CFindReleaseTree::OnReleaseTreeSelChanged(int, LPNMHDR hdr, BOOL& bHandl
 
 		size_t autofill_id = get_autofill_release_id(myparam, it->second.first.id);
 
-		if (autofill_id != ~0)
-			uSetWindowText(m_edit_release, std::to_string(autofill_id).c_str());
+        if (autofill_id != ~size_t(0))
+            uSetWindowText(m_edit_release, std::to_string(autofill_id).c_str());
+        else if (pnmtv->action == TVC_BYMOUSE || pnmtv->action == TVC_BYKEYBOARD)
+            uSetWindowText(m_edit_release, "");
 	}
 
 	bHandled = FALSE;

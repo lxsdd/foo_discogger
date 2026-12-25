@@ -559,7 +559,7 @@ int TagWriter::order_tracks_by_duration(track_mappings_list_type &mappings, bool
     // identified track within the existing per-track tolerance.
     const auto joint = [&]() {
         using namespace discogger_matching;
-        if (citems > joint_assignment_limit) return joint_assignment_result::unavailable;
+        if (citems > manual_review_limit) return joint_assignment_result::unavailable;
         const auto normalized = [](const char* value) {
             return discogger_search::ascii_lower(discogger_search::trim_copy(value));
         };
@@ -1874,7 +1874,7 @@ pfc::string8 TagWriter::describe_match_review(size_t file_index, int disc, int t
         return text.c_str();
     }
     if (total > discogger_matching::joint_assignment_limit)
-        text += "\r\nManual comparison only. Joint assignment is limited to 256 tracks.";
+        text += "\r\nEach independent group can match up to 256 tracks. Check ambiguous or larger groups manually.";
     using discogger_match_policy::review_group;
     // Keep at most four display rows per group while counting every observed
     // candidate. Show stronger comparison clues before duration-only rows,

@@ -130,9 +130,9 @@ def run(record):
     def close(w):
         w.post_message(16)
         wait("close",lambda:not user.IsWindow(w.handle))
-    def search(query):
+    def search(query, source=media):
         for command in ("Tagging/Discogger/Search Discogs...","Discogger/Search Discogs...","Search Discogs..."):
-            subprocess.run(f'"{exe}" /context_command:"{command}" "{media}"',cwd=home,timeout=20,check=True)
+            subprocess.run(f'"{exe}" /context_command:"{command}" "{source}"',cwd=home,timeout=20,check=True)
             time.sleep(1.5)
             if dialog(1083):
                 break
@@ -182,26 +182,86 @@ def run(record):
             close(w)
             check(original==pkg.digest(media.read_bytes()),"unexpected write")
             print(arch,artist,"PASS",flush=True)
+        # Select actual UI rows. Expected IDs are assertions, never search inputs.
+        def choose(w,t,title,expected):
+            def candidates():
+                return [n for n in t.roots() if title.casefold() in n.text().casefold()]
+            rows=wait("title",candidates,85)
+            field=by_id(w,1092)
+            observed=[]
+            for n in rows[:12]:
+                n.select()
+                time.sleep(.35)
+                selected=field.window_text().strip()
+                if selected.isdigit():
+                    observed.append(selected)
+                if selected==expected:
+                    print(arch,"R112_LIST",expected,len(rows),flush=True)
+                    return
+            for n in rows[:4]:
+                if not n.children() and "[m" not in n.text().lower():
+                    continue
+                n.expand()
+                for _ in range(60):
+                    children=n.children()
+                    if children:
+                        break
+                    time.sleep(.25)
+                for child in children[:100]:
+                    if "[r"+expected+"]" in child.text():
+                        child.select()
+                        time.sleep(.4)
+                        if field.window_text().strip()==expected:
+                            print(arch,"R112_EDITION",expected,flush=True)
+                            return
+            print(arch,"R112_WRONG_ROW",expected,observed[:10],flush=True)
+            raise AssertionError("edition")
+        def compare(w):
+            press(w,1198)
+            match=wait("matching",lambda:dialog(2534),90)
+            time.sleep(2)
+            for cid in (1004,1002):
+                item=by_id(match,cid)
+                if item:
+                    item.set_focus()
+                    item.type_keys("{HOME}",set_foreground=False)
+            press(match,2534)
+            review=wait("review",lambda:dialog(2536))
+            contents=by_id(review,2536).window_text().lower()
+            check(contents.strip(),"empty comparison")
+            close(review)
+            wait("review-finished",match.is_enabled)
+            return match,contents
+        for artist,title,expected in [
+            ("Kyau & Albert x Maywave","1000 Years","37332711"),
+            ("Matt Fax","Only You","36397609"),
+            ("Matt Fax","Till You Let Go","36819730"),
+            ("Quivver","Consciousness EP","35534398")]:
+            print(arch,"R112_START",expected,flush=True)
+            copy=folder/(title.replace(" ","-")+"-test.flac")
+            copy.write_bytes(media.read_bytes())
+            tags=FLAC(copy)
+            tags["artist"]=artist
+            tags["title"]=tags["album"]=title
+            tags.save()
+            before=pkg.digest(copy.read_bytes())
+            w,t=search("artist= "+artist+" & title= "+title,copy)
+            choose(w,t,title,expected)
+            match,contents=compare(w)
+            check(title.lower().split()[0] in contents,"review mismatch")
+            close(match)
+            time.sleep(1)
+            if dialog(1083):
+                close(dialog(1083))
+            check(before==pkg.digest(copy.read_bytes()),"review wrote")
+            print(arch,"R112_REVIEW_PASS",expected,flush=True)
         for repeat in range(2):
             w,t=search("artist= Estiva & title= Via Balearia")
-            wait("title",lambda:any("balearia" in n.text().lower() for n in t.roots()),60)
+            choose(w,t,"Via Balearia","38012673")
             if not repeat:
                 close(w)
-        by_id(w,1092).set_edit_text("38012673")
-        press(w,1198)
-        match=wait("matching",lambda:dialog(2534),90)
-        time.sleep(2)
-        for cid in (1004,1002):
-            item=by_id(match,cid)
-            if item:
-                item.set_focus()
-                item.type_keys("{HOME}",set_foreground=False)
-        press(match,2534)
-        review=wait("review",lambda:dialog(2536))
-        check("balearia" in by_id(review,2536).window_text().lower(),"pairing")
-        close(review)
-        wait("review-finished",match.is_enabled)
-        wait("match-active",match.is_enabled)
+        match,contents=compare(w)
+        check("balearia" in contents,"pairing")
         by_id(match,1170).click_input()
         preview=wait("preview",lambda:dialog(1175),90)
         wait("bitmap",lambda:by_id(preview,1175).send_message(0x173,0,0))

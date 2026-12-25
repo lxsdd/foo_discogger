@@ -106,7 +106,7 @@ inline constexpr hint hints[] = {
     {IDD_DIALOG_FIND_RELEASE, IDC_CHK_FIND_RELEASE_FILTER_VERS, L"Apply the filter to individual editions under a master."},
     {IDD_DIALOG_FIND_RELEASE, IDC_EDIT_FILTER, L"Filter the displayed list only. Clear this field if results are missing."},
     {IDD_DIALOG_FIND_RELEASE, IDC_ARTIST_LIST, L"Double-click an artist or press Enter to load their releases."},
-    {IDD_DIALOG_FIND_RELEASE, IDC_RELEASE_TREE, L"Expand a master and choose an edition by year, label and country."},
+    {IDD_DIALOG_FIND_RELEASE, IDC_RELEASE_TREE, L"Expand a master [m] to compare editions. Choose a release [r] by year, label and country. Check the release ID before continuing."},
     {IDD_DIALOG_FIND_RELEASE, IDC_CHK_ONLY_EXACT_MATCHES, L"Show only exact artist names. Turn off to see alternatives."},
     {IDD_DIALOG_FIND_RELEASE, IDC_CHK_RELEASE_SHOW_PROFILE, L"Keep the artist profile with this window."},
     {IDD_DIALOG_FIND_RELEASE, IDC_CHK_FIND_RELEASE_FILTER_ROLEMAIN, L"Show releases where the artist has a main role."},

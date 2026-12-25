@@ -840,6 +840,11 @@ static void runner_qa_release_totals_matching(metadb_handle_list_cref files) {
             check_edition(1, 13, conflict);
             check_edition(4, 3, conflict);
             check_edition(16, 16, conflict); // R94 indexed path and recovery
+            check_edition(15, 17, conflict);
+            check_edition(1, 257, conflict);
+            check_edition(16, 32, conflict);
+            check_edition(32, 32, conflict);
+            check_edition(25, 41, conflict);
         }
     } catch (...) {
         hint(files[0], original);

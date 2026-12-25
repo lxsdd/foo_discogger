@@ -156,7 +156,7 @@ inline constexpr bool review_fits(std::size_t used, std::size_t extra) noexcept 
     return used <= manual_review_limit && extra <= manual_review_limit - used;
 }
 enum class joint_assignment_result { unavailable, none, ambiguous, unique };
-inline joint_assignment_result unique_complete_assignment(
+inline joint_assignment_result solve_assignment_group(
     const std::vector<std::vector<std::size_t>>& edges,
     std::vector<std::size_t>& output) {
     const std::size_t n = edges.size(), missing = static_cast<std::size_t>(-1);
@@ -214,4 +214,56 @@ inline joint_assignment_result unique_complete_assignment(
     output = std::move(assignment);
     return joint_assignment_result::unique;
 }
+// A release can be large while each group of competing tracks is small.
+// Files that share any candidate must stay together, even across disc boundaries.
+// Do not publish a partial mapping if a later group fails.
+inline joint_assignment_result unique_complete_assignment(
+    const std::vector<std::vector<std::size_t>>& edges,
+    std::vector<std::size_t>& output) {
+    const auto n = edges.size();
+    if (n <= joint_assignment_limit) return solve_assignment_group(edges, output);
+    if (n > manual_review_limit) return joint_assignment_result::unavailable;
+    std::vector<std::size_t> parent(n), first(n,n), local(n,n), staged(n,n);
+    for (std::size_t i=0; i<n; ++i) parent[i]=i;
+    const auto root = [&](std::size_t i) {
+        while (parent[i]!=i) {
+            parent[i]=parent[parent[i]];
+            i=parent[i];
+        }
+        return i;
+    };
+    for (std::size_t i=0; i<n; ++i) {
+        if (edges[i].empty()) return joint_assignment_result::none;
+        if (edges[i].size()>joint_assignment_limit) return joint_assignment_result::unavailable;
+        for (auto col : edges[i]) {
+            if (col>=n) return joint_assignment_result::unavailable;
+            if (first[col]==n) first[col]=i;
+            else parent[root(i)]=root(first[col]);
+        }
+    }
+    std::vector<std::vector<std::size_t>> groups(n);
+    for (std::size_t i=0; i<n; ++i) groups[root(i)].push_back(i);
+    for (const auto& rows : groups) {
+        if (rows.empty()) continue;
+        if (rows.size()>joint_assignment_limit) return joint_assignment_result::unavailable;
+        std::vector<std::size_t> columns, mapped;
+        std::vector<std::vector<std::size_t>> block(rows.size());
+        for (std::size_t r=0; r<rows.size(); ++r) {
+            for (auto col : edges[rows[r]]) {
+                if (local[col]==n) {
+                    local[col]=columns.size();
+                    columns.push_back(col);
+                }
+                block[r].push_back(local[col]);
+            }
+        }
+        if (columns.size()!=rows.size()) return joint_assignment_result::none;
+        const auto result=solve_assignment_group(block,mapped);
+        if (result!=joint_assignment_result::unique) return result;
+        for (std::size_t r=0; r<rows.size(); ++r) staged[rows[r]]=columns[mapped[r]];
+    }
+    output.swap(staged);
+    return joint_assignment_result::unique;
+}
+
 } // namespace discogger_matching
