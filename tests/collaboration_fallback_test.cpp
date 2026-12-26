@@ -172,6 +172,11 @@ int main() {
     assert(primary_artist_before_explicit_collaboration("Artist x   ").empty());
     assert(release_discovery_artist("Kyau & Albert x Maywave feat. Singer") == "Kyau & Albert");
     assert(release_discovery_artist("Kyau & Albert") == "Kyau & Albert");
+    assert(guided_collection_title("Sun & Moon (The Mixes)", "Sun & Moon (Acapella)") == "Sun & Moon");
+    assert(guided_collection_title("Find Me (Mixes)", "Find Me") == "Find Me");
+    assert(guided_collection_title("Find Me (Radio Edit)", "Find Me") == "Find Me (Radio Edit)");
+    assert(guided_collection_title("Island (Mixes)", "Unrelated") == "Island (Mixes)");
+    assert(guided_collection_title("Island (Mixes)", "Island Life") == "Island (Mixes)");
     const auto mixed_credit_plan = build_fallback_plan(
         "Kyau & Albert x Maywave feat. Singer", "1000 Years", "");
     assert(mixed_credit_plan.size() == 3);

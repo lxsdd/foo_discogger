@@ -873,14 +873,14 @@ void CFindReleaseTree::on_get_artist_done(cupdRelSrc cupdsrc, const Artist_ptr a
 
 	// INIT HOOK
 	pfc::string8 hint;
-    if (direct_catalog) {
+    if (direct_catalog || cupdsrc == updRelSrc::ArtistSearchAT) {
         // Respect what the user typed or cleared while the request was in flight.
         m_results_filter = trim(uGetWindowText(m_edit_filter));
     }
     else {
         init_titles(artist, hint);
     }
-    if (direct_catalog) {
+    if (direct_catalog || cupdsrc == updRelSrc::ArtistSearchAT) {
         m_init_master_title = "";
         m_init_release_title = "";
     }

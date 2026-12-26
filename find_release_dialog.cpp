@@ -734,7 +734,11 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
                     << " & title= " << m_frm_album;
             } else {
                 out << "artist= " << m_frm_artist;
-                if (m_frm_album.get_length()) out << " & title= " << m_frm_album;
+                if (m_frm_album.get_length()) {
+                    const auto discovery = discogger_search::guided_collection_title(
+                        m_frm_album.c_str(), m_frm_track_title.c_str());
+                    out << " & title= " << discovery.c_str();
+                }
                 else out << " & track= " << m_frm_track_title;
             }
             bres = true;

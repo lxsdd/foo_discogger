@@ -155,6 +155,23 @@ inline std::string primary_artist_before_explicit_collaboration(std::string_view
     const std::string right = trim_copy(artist.substr(first + offset));
     return left.size() >= 2 && right.size() >= 2 ? left : std::string();
 }
+// Collection labels describe the edition, not a particular mix. Use the
+// base only for guided discovery when the track independently agrees.
+// Explicit queries and all comparison/tagging values retain their spelling.
+inline std::string guided_collection_title(std::string_view album, std::string_view track) {
+    const auto full = trim_copy(album);
+    const auto lower = ascii_lower(full);
+    for (std::string_view suffix : {" (the mixes)", " (mixes)", " (the remixes)", " (remixes)"}) {
+        if (lower.size() <= suffix.size() ||
+            lower.compare(lower.size()-suffix.size(),suffix.size(),suffix)!=0) continue;
+        const auto base = trim_copy(full.substr(0,full.size()-suffix.size()));
+        const auto song = ascii_lower(trim_copy(track));
+        const auto key = ascii_lower(base);
+        if (key.size() >= 3 && (song == key ||
+            (song.find(key + " (")==0 && song.back()==')'))) return base;
+    }
+    return full;
+}
 inline std::string release_discovery_artist(std::string_view artist) {
     const std::string featured = primary_artist_before_featuring(artist);
     const std::string collaborating = primary_artist_before_explicit_collaboration(artist);

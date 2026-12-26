@@ -156,7 +156,7 @@ def run(record):
             from r112_recheck import batches, search_regression
             account("outage")
             search_regression(arch,exe,token,media,dialog,by_id,wait,press,close)
-            raise RuntimeError("diagnostic run only")
+            batches(arch,exe,token,dialog,by_id,wait,press,close)
             account("remove")
             close(main)
             proc.wait(25)
@@ -166,6 +166,10 @@ def run(record):
             proc.wait(25)
             return
         account("saved")
+        close(main)
+        proc.wait(25)
+        main=start()
+        account("outage")
         for artist,part in [(8221,"sun"),(7648,"moon"),(4225,"air")]:
             print(arch,"catalog",artist,flush=True)
             w,t=search("https://www.discogs.com/artist/"+str(artist))
@@ -280,6 +284,13 @@ def run(record):
         for cid in (1175,2534,1083):
             if dialog(cid):
                 close(dialog(cid))
+        from r112_recheck import search_regression, batches
+        fresh=folder/"untagged.flac"
+        with sf.SoundFile(fresh, "w", samplerate=44100, channels=1, subtype="PCM_16") as out:
+            for _ in range(60):
+                out.buffer_write(bytes(88200),dtype="int16")
+        search_regression(arch,exe,token,fresh,dialog,by_id,wait,press,close)
+        batches(arch,exe,token,dialog,by_id,wait,press,close)
         account("remove")
         close(main)
         proc.wait(25)
