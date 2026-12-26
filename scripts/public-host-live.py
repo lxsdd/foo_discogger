@@ -205,7 +205,9 @@ def run(record, guards):
                             else:
                                 assert box.window_text()=="17"
                         if i<7:
+                            tab.set_focus()
                             tab.type_keys("{RIGHT}",set_foreground=False)
+                    print(arch,"R118_TABS",len(set(pages)),[len(p) for p in pages],flush=True)
                     assert len(set(pages))==8
                     next(b for b in pref.descendants(class_name="Button") if b.is_visible() and b.window_text().replace("&","").lower()=="ok").post_message(245)
                     wait("settings saved",lambda:not user.IsWindow(pref.handle))
