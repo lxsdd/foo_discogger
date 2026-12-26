@@ -59,8 +59,9 @@ LOCATION
 struct file_info_impl{
  std::vector<std::string> titles,artists;
  double length=0;
+ std::vector<std::string> remixes{},versions{};
  double get_length()const{return length;}
- const std::vector<std::string>& values(const char* key)const{if(std::strcmp(key,"TITLE")==0)return titles;assert(std::strcmp(key,"ARTIST")==0);return artists;}
+ const std::vector<std::string>& values(const char* key)const{if(std::strcmp(key,"TITLE")==0)return titles;if(std::strcmp(key,"REMIX")==0)return remixes;if(std::strcmp(key,"VERSION")==0)return versions;assert(std::strcmp(key,"ARTIST")==0);return artists;}
  size_t meta_get_count_by_name(const char* key)const{return values(key).size();}
  const char* meta_get(const char* key,size_t index)const{return values(key).at(index).c_str();}
 };
