@@ -429,8 +429,7 @@ def run(record):
                 desc=item.element_info.element.GetCurrentPropertyValue(UIA.UIA_LegacyIAccessibleDescriptionPropertyId) or ""
                 if name:
                     rows[name]=desc
-            print(arch,"R116_PLAN",len(rows),sum(bool(v) for v in rows.values()),
-                  [v[:80] for k,v in rows.items() if k in ("TITLE","TRACKNUMBER","DISCOGS_RELEASE_ID")],flush=True)
+            assert len(rows)>=19 and "DISCOGS_RELEASE_ID" in rows
             return rows
         def snapshot(path):
             if path.suffix==".flac":
@@ -453,11 +452,20 @@ def run(record):
             new=snapshot(path)
             delta={k:v for k,v in new.items() if old.get(k)!=v}
             assert old.keys()<=new.keys()
-            print(arch,"R116_DELTA",path.suffix,sorted(delta),sorted(delta.keys()-rows.keys()),flush=True)
-            for k,v in delta.items():
-                if k in rows and not all(x.casefold() in rows[k].casefold() for x in v):
-                    print(arch,"R116_FORMAT",k,repr(rows[k][:60]),repr(str(v)[:60]),flush=True)
-            assert "DISCOGS_RELEASE_ID" in delta and "DISCOGS_RELEASE_ID" in rows
+            aliases={"ALBUMARTIST":"ALBUM ARTIST","DISCTOTAL":"TOTALDISCS","TRACKTOTAL":"TOTALTRACKS"}
+            expected={"ALBUM ARTIST","DATE","DISCNUMBER","GENRE","STYLE","TOTALDISCS","TOTALTRACKS"}
+            expected.update("DISCOGS_"+name for name in ("ARTIST_ID","CATALOG","COUNTRY","LABEL","LABEL_ID","MASTER_RELEASE_ID","RATING","RELEASED","RELEASE_ID","RELEASE_MONTH","RELEASE_YEAR","VOTES"))
+            assert len(delta)==len(expected) and {aliases.get(k,k) for k in delta}==expected
+            for key,actual in delta.items():
+                k=aliases.get(key,key)
+                shown=rows[k].removeprefix("Value(s): ").strip()
+                if k in ("TRACKNUMBER","DISCNUMBER","TOTALTRACKS","TOTALDISCS"):
+                    assert len(actual)==1 and int(actual[0])==int(shown)
+                else:
+                    if shown not in ("; ".join(actual),";".join(actual),", ".join(actual)):
+                        print(arch,"R116_MISMATCH",k,len(actual),len(shown),flush=True)
+                        raise AssertionError("different preview value")
+            print(arch,"R116_EXACT_DELTA",path.suffix,len(delta),flush=True)
         physical=folder/"delta.flac"
         fixture(physical,1,"Via Balearia",False)
         meta=FLAC(physical)
@@ -483,9 +491,12 @@ def run(record):
         tags=ID3(one)
         tags.add(TPE1(encoding=3,text=["Estiva"]))
         tags.add(TALB(encoding=3,text=["Via Balearia"]))
+        from mutagen.id3 import TXXX
+        tags.add(TXXX(encoding=3,desc="CUESHEET",text=['FILE "one.mp3" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00']))
         tags.save(one,padding=lambda _:65536)
         payload=content(one)
         old=snapshot(one)
+        assert "CUESHEET" in old
         pv=open_preview(one)
         rows=plan(pv)
         wait("cover bitmap",lambda:by_id(pv,1175).send_message(0x173,0,0))
