@@ -204,7 +204,9 @@ def search_regression(arch,exe,token,media,dialog,by_id,wait,press,close):
             def island_master():
                 return next((row for row in tree.roots() if "island" in row.text().lower()
                              and re.search(r"\[m[0-9]+\]",row.text())),None)
-            if not island_master():
+            # Guided search includes only matching versions. Request the
+            # full artist catalog for the complete master listing.
+            if index==0:
                 ref=http.client.HTTPSConnection("api.discogs.com",timeout=30)
                 try:
                     ref.request("GET","/releases/28636",headers={"User-Agent":"DiscoggerHostTest/1.0",
@@ -218,10 +220,18 @@ def search_regression(arch,exe,token,media,dialog,by_id,wait,press,close):
                 by_id(w,1099).set_edit_text("")
                 time.sleep(.5)
                 press(w,1086)
+                time.sleep(2)
+                wait("full catalog",lambda:tree.send_message(0x1105)>5,75)
             master=wait("island master",island_master,70)
             master.select()
             tree.set_focus()
-            tree.type_keys("{RIGHT}",set_foreground=False)
+            master.expand()
+            time.sleep(4)
+            parent=island_master()
+            print(arch,"R112_EXPAND",tree.send_message(0x1105),len(parent.children()) if parent else -1,flush=True)
+            if parent and not parent.children():
+                parent.select()
+                tree.type_keys("{RIGHT}",set_foreground=False)
             def editions():
                 parent=island_master()
                 if not parent:
@@ -232,7 +242,7 @@ def search_regression(arch,exe,token,media,dialog,by_id,wait,press,close):
                     if identity:
                         hits[identity.group(1)]=row
                 return hits if len(hits)>1 else None
-            options=wait("island editions",editions,90)
+            options=wait("island editions",editions,45)
             ids=list(options)[:2]
             for rid in (ids[0],ids[1],ids[0]):
                 options[rid].select()
