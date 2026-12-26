@@ -198,15 +198,19 @@ def run(record, guards):
                     for i in range(8):
                         time.sleep(.5)
                         pages.append(frozenset(x.control_id() for x in pref.descendants() if x.is_visible() and x.control_id()>0))
-                        if i==6:
-                            box=by_id(pref,1087)
-                            if value:
-                                box.set_edit_text(value)
-                            else:
-                                assert box.window_text()=="17"
                         if i<7:
                             tab.set_focus()
                             tab.type_keys("{RIGHT}",set_foreground=False)
+                    assert by_id(pref,1123)
+                    tab.set_focus()
+                    tab.type_keys("{HOME}"+"{RIGHT}"*6,set_foreground=False,pause=.25)
+                    box=wait("history size",lambda:by_id(pref,1087))
+                    if value:
+                        box.set_edit_text(value)
+                        box.set_focus()
+                        box.type_keys("{TAB}",set_foreground=False)
+                    else:
+                        assert box.window_text()=="17"
                     print(arch,"R118_TABS",len(set(pages)),[len(p) for p in pages],flush=True)
                     assert len(set(pages))==8
                     next(b for b in pref.descendants(class_name="Button") if b.is_visible() and b.window_text().replace("&","").lower()=="ok").post_message(245)
