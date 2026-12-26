@@ -26,7 +26,7 @@ on:
     inputs:
       recheck_r112:
         type: boolean
-        description: Recheck the approved R116 package without rebuilding it
+        description: Recheck the approved R118 package without rebuilding it
         default: false
       reviewed_sha:
         description: Exact reviewed public candidate commit for owner-only live checks
@@ -405,29 +405,70 @@ jobs:
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
         run: python -u scripts/public-host-live.py
 
-  r112-recheck:
+  r118-coload:
     if: inputs.recheck_r112 && github.event_name == 'workflow_dispatch' && github.repository == 'lxsdd/foo_discogger' && github.event.repository.private == false && github.ref == 'refs/heads/chat/discogger-product-development' && github.actor == 'lxsdd' && github.sha == inputs.reviewed_sha
-    runs-on: windows-2022
+    runs-on: windows-latest
     permissions:
       contents: read
       actions: read
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
+          repository: lxsdd/foo_metadata_isolation-public
+          ref: f8bd97f7bf21e456e05cf87ca091ceba9158e36d
           persist-credentials: false
-      - name: Recover only the approved R116 archive from the public run
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: lxsdd/foobar2000_component_template
+          ref: 31a35947a7527826c2199491692802e3ce3d8bd7
+          path: external/sdk-template
+          persist-credentials: false
+      - name: Verify pinned companion and baseline from one-use draft links
+        shell: pwsh
+        env:
+          STUDIO_URL: ${{ secrets.R118_STUDIO_LINK }}
+          BASELINE_URL: ${{ secrets.R118_BASELINE_LINK }}
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($name in 'STUDIO','BASELINE'){
+            $uri=[Uri][Environment]::GetEnvironmentVariable($name+'_URL')
+            if($uri.Scheme -ne 'https' -or $uri.Host -ne 'release-assets.githubusercontent.com'){throw 'Invalid delivery origin'}
+            $path=Join-Path $env:RUNNER_TEMP "$name.zip"
+            try { Invoke-WebRequest -Uri $uri -OutFile $path -MaximumRedirection 0 } catch { throw 'Companion download unavailable' }
+            $expected=if($name -eq 'STUDIO'){'33327e5ed6874c72c05a0c029a46b721562a9f414876e2ad0ecff47679d0e282'}else{'b4b75b585e74a9e767360c9783f83e1feb353dcfa7a1d627a1adbdf430862daf'}
+            if((Get-FileHash $path).Hash -ne $expected){throw 'Companion mismatch'}
+          }
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build unchanged Metadata Isolation R4 regular binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if((git rev-parse HEAD) -ne 'f8bd97f7bf21e456e05cf87ca091ceba9158e36d'){throw 'R4 pin'}
+          ./ci/test-latest-sdk.ps1
+          $env:CL='/I"'+(Join-Path (Get-Location) 'wtl/Include')+'" '+$env:CL
+          foreach($platform in 'Win32','x64'){
+            msbuild component.sln /t:Build /p:Configuration=Release /p:Platform=$platform /p:PlatformToolset=v145 /p:LanguageStandard=stdcpp23 /m:2 /verbosity:minimal
+            if($LASTEXITCODE){throw 'R4 build'}
+          }
+          ./validate_release_binaries.ps1
+          if($LASTEXITCODE){throw 'R4 binary check'}
+      - name: Recover only the approved R118 archive from the public run
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          PACKAGE_KEY: ${{ secrets.R116_RECHECK_ONCE }}
+          PACKAGE_KEY: ${{ secrets.R118_RECHECK_ONCE }}
         run: |
           $ErrorActionPreference = 'Stop'
           $key = [Convert]::FromBase64String($env:PACKAGE_KEY)
           Remove-Item Env:PACKAGE_KEY
           if ($key.Length -ne 32) { throw 'No session key' }
           $buf = [Text.StringBuilder]::new()
-          gh run view 51988606548 -R lxsdd/foo_discogger --log | ForEach-Object {
+          gh run view 52011576228 -R lxsdd/foo_discogger --log | ForEach-Object {
             if ($_ -match 'SEALED_DATA (\d+) ([a-zA-Z0-9+/=]+)\s*$') {
               if ($buf.Length -ne [int]$Matches[1]) { throw 'Invalid offset' }
               [void]$buf.Append($Matches[2])
@@ -439,22 +480,23 @@ jobs:
           $cipher = [byte[]]::new($plain.Length)
           [Array]::Copy($payload,412,$cipher,0,$plain.Length)
           $aes = [Security.Cryptography.AesGcm]::new($key,16)
-          $aes.Decrypt([byte[]]$payload[384..395],$cipher,[byte[]]$payload[396..411],$plain,[Text.Encoding]::ASCII.GetBytes('9ac210d82998a808c54d001df8faed126fd5d133'))
+          $aes.Decrypt([byte[]]$payload[384..395],$cipher,[byte[]]$payload[396..411],$plain,[Text.Encoding]::ASCII.GetBytes('7683d304542f5edda7c0e15125122c8452c43550'))
           $aes.Dispose()
           $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($plain))
-          if ($hash -ne '95538727606CDE1E9E2D3081A71CEEC97CF76F05B0372646B41429EB788F42C4') { throw 'Archive mismatch' }
+          if ($hash -ne '5453FB7916C9025CE9A75755F7E0D91F2F140E9DE43FAED9871B04F53B4F47B1') { throw 'Archive mismatch' }
           $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/discogger-download"
-          [IO.File]::WriteAllBytes("$dir/foo_discogger_lxsdd_R116.fb2k-component",$plain)
-          Write-Output "R116_VERIFIED $hash"
+          [IO.File]::WriteAllBytes("$dir/foo_discogger_lxsdd_R118.fb2k-component",$plain)
+          Write-Output "R118_VERIFIED $hash"
       - name: Prepare disposable fixtures and pinned hosts
         run: |
-          python -m pip install --quiet pywinauto==0.6.9 mutagen==1.47.0 soundfile==0.13.1 Pillow==12.2.0
-          python scripts/r112_recheck.py
-      - name: Verify physical write guards and hover behavior on both architectures
+          python -m pip install --quiet pywinauto==0.6.9 mutagen==1.47.0 soundfile==0.13.1 Pillow==12.2.0 psutil==7.0.0
+          python candidate/scripts/r112_recheck.py
+      - name: Verify actual companion modules and repeated searches on both architectures
         env:
+          R118_COLOAD: "1"
           QA_DISC_TOKEN: ${{ secrets.FB2K_DISCOGS_QA_TOKEN }}
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
-        run: python -u scripts/public-host-live.py
+        run: python -u candidate/scripts/public-host-live.py
 
   # Explicit manual dispatch only; no secrets for public PR/push builds.
   authorized-discogs-live:

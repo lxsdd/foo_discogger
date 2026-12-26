@@ -56,6 +56,23 @@ def run(record, guards):
     components, dbs, mirrors = pkg.native_package_layout(home,arch)
     data = pkg.unpack(root/"discogger-download"/record["file"],record["package_sha256"],
                       record["dll_sha256"],record["database_sha256"],arch)
+    coload=env.get("R118_COLOAD")=="1"
+    if coload:
+        import zipfile,psutil
+        prefix="x64/" if arch=="x64" else ""
+        if not guards:
+            with zipfile.ZipFile(root/"BASELINE.zip") as z:
+                data={member:z.read(member) for member in pkg.MEMBERS}
+                data["foo_discogger.dll"]=z.read(prefix+"foo_discogger.dll")
+        with zipfile.ZipFile(root/"STUDIO.zip") as z:
+            studio=z.read(prefix+"foo_music_metadata_studio.dll")
+        isolation=Path(env["GITHUB_WORKSPACE"])/"build"/prefix/"foo_metadata_isolation.dll"
+        required={components[0]/"foo_discogger.dll":data["foo_discogger.dll"]}
+        for name,raw in (("foo_music_metadata_studio",studio),("foo_metadata_isolation",isolation.read_bytes())):
+            path=components[0].parent/name/(name+".dll")
+            path.parent.mkdir(parents=True,exist_ok=False)
+            path.write_bytes(raw)
+            required[path]=raw
     for db in dbs:
         db.parent.mkdir(exist_ok=True,parents=True)
     for target in components:
@@ -153,6 +170,45 @@ def run(record, guards):
         close(main)
         proc.wait(25)
         main=start()
+        if coload:
+            rev="R118" if guards else "R110"
+            modules={Path(m.path).resolve() for m in psutil.Process(proc.pid).memory_maps() if m.path.lower().endswith(".dll")}
+            for path,raw in required.items():
+                assert path.resolve() in modules and path.read_bytes()==raw, path.name
+            print(arch,"R117_MODULES",rev,len(required),user.GetDpiForWindow(main.handle),flush=True)
+            account("saved")
+            samples=[]
+            started=time.monotonic()
+            for index in range(31):
+                assert time.monotonic()-started<280
+                subprocess.Popen(f'"{exe}" /context_command:"Tagging/Discogger/Search Discogs..." "{media}"',cwd=home)
+                w=wait("comparison dialog",lambda:dialog(1083),20)
+                edit=wait("comparison edit",lambda:by_id(w,1083))
+                by_id(w,1099).set_edit_text("")
+                edit.set_edit_text("artist= Estiva & title= Via Balearia")
+                time.sleep(.6)
+                tree=by_id(w,1018)
+                assert not tree.send_message(0x1105)
+                tick=time.monotonic()
+                press(w,1086)
+                wait("timed query",lambda:tree.send_message(0x1105)>0,85)
+                elapsed=round((time.monotonic()-tick)*1000)
+                assert any("balearia" in n.text().lower() for n in tree.roots())
+                if guards and index:
+                    status=by_id(w,1011).window_text()
+                    assert re.search(r"memory [1-9]\d*, disk \d+, network 0\]",status)
+                if index:
+                    samples.append(elapsed)
+                else:
+                    print(arch,"R117_COLD_MS",rev,elapsed,flush=True)
+                close(w)
+            samples.sort()
+            print(arch,"R117_WARM_MS",rev,len(samples),(samples[14]+samples[15])/2,samples[28],flush=True)
+            assert pkg.digest(media.read_bytes())==original
+            account("remove")
+            close(main)
+            proc.wait(25)
+            return
         if guards:
             account("saved")
             fresh=folder/"untagged.flac"
