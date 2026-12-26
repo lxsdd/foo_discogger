@@ -451,6 +451,50 @@ def run(record):
         assert content(one)==payload
         dismiss()
         print(arch,"R116_EXTERNAL_COVER",flush=True)
+        def accessible_preview(pv):
+            ui=Desktop(backend="uia").window(handle=pv.handle).wrapper_object()
+            assert ui.is_visible()
+            fields=[x.window_text() for x in ui.descendants() if x.element_info.control_type in ("ListItem","DataItem","Text")]
+            print(arch,"R116_UIA",len(fields),sum("DISCOGS" in f.upper() for f in fields),flush=True)
+            return fields
+        # The second review must not mutate the completed cover or its MP3.
+        done=(guard(one),guard(cover))
+        pv=open_preview(one)
+        accessible_preview(pv)
+        wait("retry cover",lambda:by_id(pv,1175).send_message(0x173,0,0))
+        if by_id(pv,1010).send_message(240):
+            press(pv,1010)
+        by_id(pv,1188).post_message(0xf5)
+        wait("retry complete",lambda:not user.IsWindow(pv.handle),50)
+        time.sleep(2)
+        dismiss()
+        assert done==(guard(one),guard(cover))
+        print(arch,"R116_NOOP_RETRY",flush=True)
+        # Collision with a directory must never replace it or its sentinel.
+        blocked=folder/"blocked-cover"
+        blocked.mkdir()
+        dest=blocked/cover.name
+        dest.mkdir()
+        sentinel=dest/"preserve.txt"
+        sentinel.write_bytes(b"untouched")
+        marker=guard(sentinel)
+        retry=blocked/"copy.mp3"
+        retry.write_bytes(one.read_bytes())
+        protected=guard(retry)
+        pv=open_preview(retry)
+        if by_id(pv,1010).send_message(240):
+            press(pv,1010)
+        by_id(pv,1188).post_message(0xf5)
+        wait("blocked result",lambda:not user.IsWindow(pv.handle) or any("exception" in x.window_text().lower() for x in windows()),50)
+        time.sleep(4)
+        for x in windows():
+            if "exception" in x.window_text().lower():
+                x.post_message(16)
+                time.sleep(1)
+        dismiss()
+        assert marker==guard(sentinel) and protected==guard(retry)
+        assert set(blocked.iterdir())=={retry,dest}
+        print(arch,"R116_BLOCKED_COVER",flush=True)
         settings=page(7)
         apply_page(settings)
         account("remove")
