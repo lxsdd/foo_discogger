@@ -289,8 +289,8 @@ def run(record):
         with sf.SoundFile(fresh, "w", samplerate=44100, channels=1, subtype="PCM_16") as out:
             for _ in range(60):
                 out.buffer_write(bytes(88200),dtype="int16")
-        search_regression(arch,exe,token,fresh,dialog,by_id,wait,press,close)
         batches(arch,exe,token,dialog,by_id,wait,press,close)
+        search_regression(arch,exe,token,fresh,dialog,by_id,wait,press,close)
         account("remove")
         close(main)
         proc.wait(25)

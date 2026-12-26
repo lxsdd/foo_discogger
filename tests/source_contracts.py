@@ -5124,3 +5124,7 @@ result_help = (root/"find_release_dialog.cpp").read_text(encoding="utf-8-sig").s
 assert all(token in result_help for token in ("TTM_GETCURRENTTOOLW", "TVM_GETCOUNT", "rows.get_count()", 'row->id.equals("0")'))
 assert "Optional Discogs discovery failed without complete candidates" not in search_source
 print("PASS: conditional result help and nonmodal optional discovery")
+
+query_parser = (root/"querydefmap.cpp").read_bytes()
+assert b"no_apos.replace_string_ex(no_apos" not in query_parser
+assert b"trot_scaped = query_fld_val_sani;" in query_parser

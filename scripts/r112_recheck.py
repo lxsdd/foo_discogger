@@ -199,9 +199,14 @@ def search_regression(arch,exe,token,media,dialog,by_id,wait,press,close):
         w=wait("write wizard",lambda:dialog(1083))
         if index>=4:
             import ctypes
+            probes=0
             def completed():
+                nonlocal probes
+                probes+=1
                 result=ctypes.c_size_t()
-                assert ctypes.windll.user32.SendMessageTimeoutW(ctypes.c_void_p(w.handle),0,0,0,2,4500,ctypes.byref(result)), "blocked search"
+                if not ctypes.windll.user32.SendMessageTimeoutW(ctypes.c_void_p(w.handle),0,0,0,2,4500,ctypes.byref(result)):
+                    print(arch,"R114_BLOCKED",needle,probes,ctypes.windll.kernel32.GetLastError(),flush=True)
+                    raise AssertionError("blocked search")
                 label=by_id(w,1011)
                 status=label.window_text().lower() if label else ""
                 return "no entries" in status or "search incomplete" in status or by_id(w,1018).send_message(0x1105)>0

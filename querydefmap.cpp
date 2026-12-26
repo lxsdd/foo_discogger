@@ -186,12 +186,10 @@ namespace search_query {
 				query_fld_val_sani = query_fld_val_sani.replace("+ ", "+");
 				query_fld_val_sani = query_fld_val_sani.replace(" +", "+");
 
-				pfc::string8 no_apos = query_fld_val_sani;
-				if (no_apos.replace_string_ex(no_apos, "\'", "")) {
-					//..
-				}
-				pfc::string8 trot_scaped; trot_scaped.move(no_apos);
-				if (!w.first.compare("q=")) {
+				// Preserve apostrophes in artist names. urlEscape encodes them as %27.
+                // replace_string_ex must never reset its own source buffer.
+                pfc::string8 trot_scaped = query_fld_val_sani;
+                if (!w.first.compare("q=")) {
 						pfc::string8 tmp_str;
 						if (trot_scaped.firstChar() != '\"') {
 							tmp_str << "\"";
