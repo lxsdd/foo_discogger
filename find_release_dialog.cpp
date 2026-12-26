@@ -347,23 +347,26 @@ LRESULT CFindReleaseDialog::OnButtonNext(WORD /*wNotifyCode*/, WORD wID, HWND /*
 LRESULT CFindReleaseDialog::OnResultHelp(int, LPNMHDR hdr, BOOL& handled) {
     handled = FALSE;
     if (!hdr || hdr->hwndFrom != ::GetPropW(m_hWnd, L"Discogger.Help")) return 0;
-    TOOLINFOW tool{};
-    tool.cbSize = sizeof(tool);
-    if (!::SendMessageW(hdr->hwndFrom, TTM_GETCURRENTTOOLW, 0, reinterpret_cast<LPARAM>(&tool))) return 0;
-    const auto child = reinterpret_cast<HWND>(tool.uId);
+    auto* request = reinterpret_cast<NMTTDISPINFOW*>(hdr);
+    const auto child = reinterpret_cast<HWND>(hdr->idFrom);
+    bool available = false;
     if (child == ::GetDlgItem(m_hWnd, IDC_RELEASE_TREE)) {
-        handled = !::SendMessageW(child, TVM_GETCOUNT, 0, 0);
+        available = ::SendMessageW(child, TVM_GETCOUNT, 0, 0) != 0;
     } else if (child == ::GetDlgItem(m_hWnd, IDC_ARTIST_LIST)) {
         const auto rows = m_alist.Get_Artists();
-        handled = !rows.get_count();
+        available = rows.get_count() != 0;
         for (const auto& row : rows) {
             if (!row || row->id.is_empty() || row->id.equals("0")) {
-                handled = TRUE;
+                available = false;
                 break;
             }
         }
-    }
-    return handled ? TRUE : FALSE;
+    } else return 0;
+    // Never cache dynamic text across a new query or filter.
+    request->szText[0] = 0;
+    request->lpszText = available ? reinterpret_cast<LPWSTR>(request->lParam) : request->szText;
+    handled = TRUE;
+    return 0;
 }
 
 LRESULT CFindReleaseDialog::OnArtistListDoubleClick(

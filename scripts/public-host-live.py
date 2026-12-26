@@ -416,6 +416,40 @@ def run(record):
             dismiss()
             assert guard(target)==before
             print(arch,"R116_REJECT",case,flush=True)
+        from r112_recheck import fixture,content
+        from mutagen.id3 import ID3,TPE1,TALB
+        from PIL import Image
+        artdir=folder/"cover-test"
+        artdir.mkdir()
+        one=artdir/"one.mp3"
+        fixture(one,1,"Via Balearia",False)
+        tags=ID3(one)
+        tags.add(TPE1(encoding=3,text=["Estiva"]))
+        tags.add(TALB(encoding=3,text=["Via Balearia"]))
+        tags.save(one,padding=lambda _:65536)
+        payload=content(one)
+        pv=open_preview(one)
+        wait("cover bitmap",lambda:by_id(pv,1175).send_message(0x173,0,0))
+        if by_id(pv,1010).send_message(240):
+            press(pv,1010)
+        by_id(pv,1188).click_input()
+        def cover_ready():
+            confirm=next((x for x in windows() if x.window_text()=="Discogger - Confirm separate cover"),None)
+            if confirm:
+                assert confirm.send_message(0x400)&65535==7
+                assert not list(artdir.glob("cover.*"))
+                assert any(f.desc.upper()=="DISCOGS_RELEASE_ID" and f.text==["38012673"] for f in ID3(one).getall("TXXX"))
+                by_id(confirm,6).click_input()
+                wait("confirmed",lambda:not user.IsWindow(confirm.handle))
+                print(arch,"R116_RECONFIRMED",flush=True)
+            return next(artdir.glob("cover.*"),None)
+        cover=wait("separate cover",cover_ready,85)
+        time.sleep(2)
+        with Image.open(cover) as img:
+            img.verify()
+        assert content(one)==payload
+        dismiss()
+        print(arch,"R116_EXTERNAL_COVER",flush=True)
         settings=page(7)
         apply_page(settings)
         account("remove")

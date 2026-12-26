@@ -47,7 +47,7 @@ public:
 
 	LRESULT OnResultHelp(int, LPNMHDR, BOOL&);
     BEGIN_MSG_MAP(CFindReleaseDialog)
-        NOTIFY_CODE_HANDLER(TTN_SHOW, OnResultHelp)
+        NOTIFY_CODE_HANDLER(TTN_GETDISPINFOW, OnResultHelp)
 
 		MSG_WM_TIMER(OnTypeFilterTimer)
 

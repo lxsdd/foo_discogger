@@ -185,7 +185,10 @@ inline void attach(HWND parent, int page) {
         info.hwnd = parent;
         info.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
         info.uId = reinterpret_cast<UINT_PTR>(child);
-        info.lpszText = const_cast<wchar_t*>(tip.text);
+        const bool conditional = page == IDD_DIALOG_FIND_RELEASE &&
+            (tip.control == IDC_ARTIST_LIST || tip.control == IDC_RELEASE_TREE);
+        info.lpszText = conditional ? LPSTR_TEXTCALLBACKW : const_cast<wchar_t*>(tip.text);
+        if (conditional) info.lParam = reinterpret_cast<LPARAM>(tip.text);
         ::SendMessageW(tooltip,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&info));
     }
 }
