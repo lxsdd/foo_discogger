@@ -45,7 +45,7 @@ def press(w, cid):
     wait("ready-"+str(cid), b.is_enabled)
     b.post_message(245)
 
-def run(record):
+def run(record, guards):
     arch = record["architecture"]
     pkg.no_host()
     folder = Path(tempfile.mkdtemp(dir=root))
@@ -153,7 +153,7 @@ def run(record):
         close(main)
         proc.wait(25)
         main=start()
-        if env.get("R116_RECHECK")=="1":
+        if guards:
             account("saved")
             fresh=folder/"untagged.flac"
             with sf.SoundFile(fresh,"w",samplerate=44100,channels=1,subtype="PCM_16") as out:
@@ -293,6 +293,14 @@ def run(record):
                     out.buffer_write(bytes(88200),dtype="int16")
             batches(arch,exe,token,dialog,by_id,wait,press,close)
             search_regression(arch,exe,token,fresh,dialog,by_id,wait,press,close)
+            account("remove")
+            close(main)
+            proc.wait(25)
+            main=start()
+            account("removed")
+            close(main)
+            proc.wait(25)
+            return
         def page(index):
             subprocess.Popen([exe,"/config"],cwd=home)
             settings=wait("preferences page",lambda:next((w for w in windows() if "Preferences" in w.window_text()),None))
@@ -383,7 +391,7 @@ def run(record):
         pv=open_preview(test)
         by_id(pv,1188).post_message(0xf5)
         time.sleep(2)
-        print(arch,"R116_REVIEW",guard(test)==old,[x.class_name() for x in windows()],flush=True)
+        assert guard(test)==old
         warning=wait("review removals",lambda:next((w for w in windows() if w.window_text()=="Discogger - Review changes"),None))
         assert warning.send_message(0x400)&65535==7
         by_id(warning,7).click_input()
@@ -609,7 +617,8 @@ if __name__=="__main__":
     for row in json.loads((root/"discogger-download"/"records.json").read_text()):
         stage="install"
         try:
-            run(row)
+            run(row,False)
+            run(row,True)
         except Exception as exc:
             print(row["architecture"],"FAILED",stage,type(exc).__name__,[t.lineno for t in __import__('traceback').extract_tb(exc.__traceback__)][-6:],flush=True)
             failed=True
