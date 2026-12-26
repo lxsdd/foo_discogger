@@ -344,6 +344,14 @@ bool TagWriter::conflicting_track_version_hints(const track_mappings_list_type& 
             const char* value = info.meta_get("TITLE", j);
             if (value && discogger_search::explicit_track_version_conflict(value, track->title.c_str()))
                 return true;
+            for (const char* field : {"REMIX", "VERSION"}) {
+                const size_t count = info.meta_get_count_by_name(field);
+                for (size_t k=0; k<count; ++k) {
+                    const char* hint = info.meta_get(field,k);
+                    if (value && hint && discogger_search::separate_version_conflict(value,hint,track->title.c_str()))
+                        return true;
+                }
+            }
         }
     }
     return false;
@@ -1836,6 +1844,8 @@ pfc::string8 TagWriter::describe_match_review(size_t file_index, int disc, int t
         "\r\nLocal artist: " + review_local_value(info, "ARTIST") +
         "\r\nLocal disc / track: " + review_local_value(info, "DISCNUMBER") + " / " +
         review_local_value(info, "TRACKNUMBER") +
+        "\r\nLocal remix: " + review_local_value(info, "REMIX") +
+        "\r\nLocal version: " + review_local_value(info, "VERSION") +
         "\r\nLocal duration: " + review_duration(seconds) +
         "\r\nLocal release ID: " + review_local_value(info, "DISCOGS_RELEASE_ID");
     const char* local_id = review_single_value(info, "DISCOGS_RELEASE_ID");

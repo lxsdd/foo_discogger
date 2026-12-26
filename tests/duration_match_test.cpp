@@ -111,6 +111,23 @@ void joint_assignment_cases() {
         assert(actual == (solutions == 1 ? winner : std::vector<std::size_t>{99}));
     }
     std::vector<std::size_t> output{99};
+    for (unsigned discs : {2u, 3u}) {
+        const unsigned n = 7 * discs;
+        for (unsigned offset = 0; offset < n; ++offset) {
+            std::vector<std::vector<std::size_t>> edges(n);
+            std::vector<std::size_t> expected, actual;
+            for (unsigned i = 0; i < n; ++i) {
+                unsigned row = (5 * i + offset) % n;
+                expected.push_back(row);
+                for (unsigned j = 0; j < n; ++j)
+                    if (j % 7 == row % 7 && j / 7 == row / 7) edges[i].push_back(j);
+            }
+            assert(unique_complete_assignment(edges, actual) == result::unique && actual == expected);
+            edges[0].push_back(expected[7]);
+            edges[7].push_back(expected[0]);
+            assert(unique_complete_assignment(edges, actual) == result::ambiguous && actual == expected);
+        }
+    }
     assert(unique_complete_assignment({{1, 0}, {1}}, output) == result::unique);
     assert((output == std::vector<std::size_t>{0, 1}));
     assert(unique_complete_assignment({{0, 0}}, output) == result::unavailable);

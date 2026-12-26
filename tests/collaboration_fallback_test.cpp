@@ -8,6 +8,26 @@
 #include <vector>
 int main() {
     using namespace discogger_search;
+    // No API IDs or application fixtures. Vary credits, suffixes and
+    // provider order independently from the expected top candidate.
+    for (const std::string join : {" x "," & "," feat. "," vs. ",", "}) {
+        for (const std::string label : {"Club Mix","Radio Edit","Instrumental","Skyline Remix","Live","Dub Mix"}) {
+            for (int i=0;i<12;++i) {
+                const auto credit=std::string("Group ")+std::to_string(i)+join+"Guest";
+                const auto base=std::string("Movement ")+std::to_string(10+i);
+                const auto wanted=base+" ("+label+")";
+                const auto right=credit+" - "+wanted;
+                const auto wrong=base+" (Extended Version)";
+                const auto score=discovery_priority(credit,wanted,right);
+                assert(score>discovery_priority(credit,wanted,wrong));
+                assert(score>discovery_priority(credit,wanted,base));
+                assert(score>discovery_priority(credit,wanted,"Other - "+wanted));
+                assert(separate_version_conflict(base,label,wrong));
+                assert(!separate_version_conflict(base,label,wanted));
+                assert(!separate_version_conflict(base,"Producer",wrong));
+            }
+        }
+    }
     const auto trio = build_fallback_plan("Alpha, Beta & Gamma", "Road Test", "");
     assert(!trio.empty() && trio.front().artist_filter == "Alpha" && trio.front().release_title_filter == "Road Test");
     assert(build_fallback_plan("Quivver", "\xc3\x89P", "").empty());

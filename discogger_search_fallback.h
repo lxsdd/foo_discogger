@@ -625,6 +625,45 @@ inline bool sufficient_original_release_title(std::string_view artist,
         std::string_view title, std::string_view result) {
     return original_release_title_match(artist, title, result, true);
 }
+
+// Presentation only. Never return an edition ID, mutate tags or resolve a tie
+// based on API order. Unknown versions rank below explicit agreement.
+inline int discovery_priority(std::string_view artist, std::string_view title,
+                              std::string_view result) {
+    const auto wanted = fold_title_words(title);
+    if (wanted.empty() || result.empty()) return 0;
+    const auto display = split_release_display_credit(result);
+    const bool whole = wanted == fold_title_words(result);
+    const auto candidate = whole || display.artist.empty() ? result : display.title;
+    const auto expected_credit = fold_title_words(artist);
+    const auto actual_credit = whole ? std::string{} : fold_title_words(display.artist);
+    const bool same_credit = !expected_credit.empty() && actual_credit == expected_credit;
+    if (!actual_credit.empty() && !expected_credit.empty() && !same_credit &&
+        actual_credit != fold_title_words(release_discovery_artist(artist))) return 0;
+    if (explicit_track_version_conflict(title, candidate)) return -1;
+    const int credit = same_credit ? 2 : 0;
+    if (wanted == fold_title_words(candidate)) return 12 + credit;
+    const auto base = fold_title_words(without_terminal_mix_suffix(title));
+    if (!base.empty() && base == fold_title_words(without_terminal_mix_suffix(candidate)))
+        return 8 + credit;
+    return sufficient_original_release_title(artist,title,result) ? 4 + credit : 0;
+}
+
+// A separate mix tag is negative evidence only. A named remixer alone is
+// not an explicit version. Do not silently substitute another named mix.
+inline bool separate_version_conflict(std::string_view local_title,
+        std::string_view label, std::string_view remote_title) {
+    const auto local = explicit_track_version(local_title);
+    const auto remote = explicit_track_version(remote_title);
+    const auto hint = ascii_lower(trim_copy(label));
+    if (hint.empty() || hint.size() > 160 || !recognized_track_version(hint,true)) return false;
+    const auto base = fold_title_words(local.base);
+    if (base.empty() || base != fold_title_words(remote.base)) return false;
+    const auto hinted = explicit_track_version("Title (" + hint + ")").version;
+    return !hinted.empty() && ((!local.version.empty() && local.version != hinted) ||
+                               remote.version != hinted);
+}
+
 template <typename Children, typename ChildTitle>
 inline bool sufficient_original_release_group_title(std::string_view artist,
         std::string_view title, std::string_view master_title,

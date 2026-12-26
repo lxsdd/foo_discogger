@@ -82,6 +82,41 @@ Artist_ptr combined_advanced_search_preview(const pfc::array_t<Artist_ptr>& arti
     }
     return preview;
 }
+// Build a new ordered view only when the order changes. Master children
+// remain attached to their own master. The provider and artist caches keep
+// their original indices and the user's typed release ID is never set here.
+Artist_ptr ranked_query_view(const Artist_ptr& source, const QueryDefMap& query) {
+    const auto title = query.find("title=");
+    if (!source || title == query.end() || title->second.first.empty() ||
+        source->search_order_master.get_count() < 2) return source;
+    const auto credit = query.find("artist=");
+    const std::string artist = credit == query.end() ? "" : credit->second.first;
+    struct entry { int priority; bool master; size_t index; };
+    std::vector<entry> rows;
+    size_t m=0, r=0;
+    for (size_t i=0; i<source->search_order_master.get_count(); ++i) {
+        const bool master=source->search_order_master[i];
+        const size_t index=master ? m++ : r++;
+        if (master ? (index>=source->master_releases.get_count() || !source->master_releases[index])
+                   : (index>=source->releases.get_count() || !source->releases[index])) return source;
+        const auto& text=master ? source->master_releases[index]->title : source->releases[index]->title;
+        rows.push_back({discogger_search::discovery_priority(artist,title->second.first,text.c_str()),master,index});
+    }
+    if (m!=source->master_releases.get_count() || r!=source->releases.get_count()) return source;
+    const auto better=[](const entry& a,const entry& b){ return a.priority>b.priority; };
+    if (std::is_sorted(rows.begin(),rows.end(),better)) return source;
+    std::stable_sort(rows.begin(),rows.end(),better);
+    auto view=std::make_shared<Artist>(source->id.c_str());
+    view->name=source->name;
+    view->loaded_preview=true;
+    view->loaded_releases=source->loaded_releases;
+    for (const auto& row:rows) {
+        view->search_order_master.append_single(row.master);
+        if (row.master) view->master_releases.append_single(source->master_releases[row.index]);
+        else view->releases.append_single(source->releases[row.index]);
+    }
+    return view;
+}
 } // namespace
 
 
@@ -1523,6 +1558,7 @@ void CFindReleaseDialog::on_search_artist_done(const pfc::array_t<Artist_ptr>& p
                 advanced_mode, append, incoming_results, artist_selected,
                 has_preview_children)) {
     case discogger_search::advanced_preview_action::show:
+        preview = ranked_query_view(preview, m_qdm_search_query);
         ShowArtistSearchResults(preview);
         break;
     case discogger_search::advanced_preview_action::clear: {

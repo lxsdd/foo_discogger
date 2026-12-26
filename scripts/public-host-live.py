@@ -356,25 +356,62 @@ def run(record, guards):
                 close(w)
                 check(original==pkg.digest(media.read_bytes()),"unexpected write")
                 print(arch,artist,"PASS",flush=True)
-            # Select actual UI rows. Expected IDs are assertions, never search inputs.
+            # Observe the untouched view before consulting any expected ID.
+            def first_view(w,t):
+                wait("initial roots",lambda:t.send_message(0x1105)>0,90)
+                time.sleep(.6)
+                roots=[n.text() for n in t.roots()]
+                return roots,by_id(w,1092).window_text().strip()
+            def exact_review(contents,expected,artist,title):
+                import http.client
+                conn=http.client.HTTPSConnection("api.discogs.com",timeout=30)
+                try:
+                    conn.request("GET","/releases/"+expected,headers={"User-Agent":"DiscoggerHostTest/1.0",
+                        "Authorization":"Discogs token="+token})
+                    response=conn.getresponse()
+                    assert response.status==200
+                    obj=json.loads(response.read(1500000))
+                finally:
+                    conn.close()
+                def norm(x):
+                    return " ".join(x.casefold().split())
+                assert str(obj["id"])==expected and "current discogs release: "+expected in contents
+                track=next(t for t in obj["tracklist"] if t["type_"]=="track")
+                pairs=dict(s.split(": ",1) for s in contents.splitlines() if ": " in s)
+                assert norm(pairs["discogs title"])==norm(track["title"])
+                assert norm(pairs["local title"])==norm(title) and norm(pairs["local artist"])==norm(artist)
+                assert "disc 1, row 1" in contents
+                if track.get("position"):
+                    assert "[position "+norm(track["position"])+"]" in contents
+                credits=track.get("artists") or obj["artists"]
+                assert any(norm(re.sub(r" \(\d+\)$","",a["name"])) in norm(artist) for a in credits)
+                print(arch,"R120_REVIEW",expected,flush=True)
+            # ID-guided navigation is counted separately from ranking.
             def choose(w,t,title,expected):
+                roots,selected=first_view(w,t)
+                rank=next((i for i,v in enumerate(roots,1) if "[r"+expected+"]" in v),0)
+                print(arch,"R119_FIRST",expected,"rank",rank,"roots",len(roots),"initial",selected or "open",flush=True)
+                assert not selected or selected==expected
+                actions=0
                 def candidates():
                     return [n for n in t.roots() if title.casefold() in n.text().casefold()]
                 rows=wait("title",candidates,85)
                 field=by_id(w,1092)
                 observed=[]
                 for n in rows[:12]:
+                    actions+=1
                     n.select()
                     time.sleep(.35)
                     selected=field.window_text().strip()
                     if selected.isdigit():
                         observed.append(selected)
                     if selected==expected:
-                        print(arch,"R112_LIST",expected,len(rows),flush=True)
+                        print(arch,"R119_ASSISTED",expected,actions,flush=True)
                         return
                 for n in rows[:4]:
                     if not n.children() and "[m" not in n.text().lower():
                         continue
+                    actions+=1
                     n.expand()
                     for _ in range(60):
                         children=n.children()
@@ -386,7 +423,7 @@ def run(record, guards):
                             child.select()
                             time.sleep(.4)
                             if field.window_text().strip()==expected:
-                                print(arch,"R112_EDITION",expected,flush=True)
+                                print(arch,"R119_ASSISTED",expected,actions+1,flush=True)
                                 return
                 print(arch,"R112_WRONG_ROW",expected,observed[:10],flush=True)
                 raise AssertionError("edition")
@@ -422,7 +459,7 @@ def run(record, guards):
                 w,t=search("artist= "+artist+" & title= "+title,copy)
                 choose(w,t,title,expected)
                 match,contents=compare(w)
-                check(title.lower().split()[0] in contents,"review mismatch")
+                exact_review(contents,expected,artist,title)
                 close(match)
                 time.sleep(1)
                 if dialog(1083):
@@ -443,7 +480,7 @@ def run(record, guards):
                     close(w)
             check(timings[1][0]>0,"warm response missing")
             match,contents=compare(w)
-            check("balearia" in contents,"pairing")
+            exact_review(contents,"38012673","Estiva","Via Balearia")
             by_id(match,1170).click_input()
             preview=wait("preview",lambda:dialog(1175),90)
             wait("bitmap",lambda:by_id(preview,1175).send_message(0x173,0,0))
@@ -468,6 +505,16 @@ def run(record, guards):
                     out.buffer_write(bytes(88200),dtype="int16")
             batches(arch,exe,token,dialog,by_id,wait,press,close)
             search_regression(arch,exe,token,fresh,dialog,by_id,wait,press,close)
+            untouched=pkg.digest(fresh.read_bytes())
+            for performer,album in [("Portishead","Dummy"),("Miles Davis","Kind Of Blue"),
+                                    ("Kraftwerk","Computer World"),("Boards Of Canada","Geogaddi")]:
+                w,tree=search("artist= "+performer+" & title= "+album,fresh)
+                entries,initial=first_view(w,tree)
+                hits=[i for i,text in enumerate(entries,1) if album.casefold() in text.casefold()]
+                print(arch,"R119_INDEPENDENT",album,len(entries),hits[:1],bool(initial),flush=True)
+                assert hits and not initial
+                close(w)
+                assert pkg.digest(fresh.read_bytes())==untouched
             account("remove")
             close(main)
             proc.wait(25)

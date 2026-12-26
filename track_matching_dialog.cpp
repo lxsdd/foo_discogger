@@ -242,7 +242,7 @@ static void runner_qa_numbered_track_matching(metadb_handle_list_cref files) {
         check("1", "1", MATCH_SUCCESS); // Recovery after rejected/absent input.
         // Equal numbers and explicit assumed order cannot override a known mix conflict.
         const auto version_case = [&](const char* local, const char* remote, bool numbered,
-                                      int expected, const char* additional = nullptr) {
+                                      int expected, const char* additional = nullptr, const char* mix = nullptr, const char* version = nullptr) {
             CONF.match_tracks_using_number = numbered;
             CONF.assume_tracks_sorted = true;
             track->title = remote;
@@ -251,6 +251,10 @@ static void runner_qa_numbered_track_matching(metadb_handle_list_cref files) {
                 info.meta_remove_field(field);
             if (local) info.meta_set("TITLE", local);
             if (additional) info.meta_add("TITLE", additional);
+            info.meta_remove_field("REMIX");
+            info.meta_remove_field("VERSION");
+            if (mix) info.meta_set("REMIX", mix);
+            if (version) info.meta_set("VERSION", version);
             if (numbered) info.meta_set("TRACKNUMBER", "1");
             hint(info);
             file_info_impl actual;
@@ -275,6 +279,10 @@ static void runner_qa_numbered_track_matching(metadb_handle_list_cref files) {
         version_case("Song (Extended Mix)", "Song [Extended Mix]", true, MATCH_SUCCESS);
         version_case("Song", "Song [Extended Mix]", false, MATCH_ASSUME);
         version_case(nullptr, "Song [Extended Mix]", true, MATCH_SUCCESS);
+        version_case("Song", "Song [Extended Mix]", true, MATCH_FAIL, nullptr,"Radio Edit");
+        version_case("Song", "Song [Extended Mix]", false, MATCH_FAIL, nullptr,nullptr,"Radio Edit");
+        version_case("Song", "Song [Extended Mix]", true, MATCH_SUCCESS, nullptr,"Extended Mix");
+        version_case("Song", "Song [Extended Mix]", true, MATCH_FAIL, nullptr,"Extended Mix","Dub Mix");
         const auto release_id_case = [&](const char* local, const char* extra, bool numbered, int expected) {
             CONF.match_tracks_using_number = numbered;
             CONF.assume_tracks_sorted = true;
