@@ -179,9 +179,15 @@ def run(record, guards):
             account("saved")
             samples=[]
             started=time.monotonic()
+            chosen=None
             for index in range(31):
                 assert time.monotonic()-started<280
-                subprocess.Popen(f'"{exe}" /context_command:"Tagging/Discogger/Search Discogs..." "{media}"',cwd=home)
+                for route in ([chosen] if chosen else ["Tagging/Discogger/","Discogger/",""]):
+                    subprocess.run(f'"{exe}" /context_command:"{route}Search Discogs..." "{media}"',cwd=home,check=True,timeout=20)
+                    time.sleep(1.5)
+                    if dialog(1083):
+                        chosen=route
+                        break
                 w=wait("comparison dialog",lambda:dialog(1083),20)
                 edit=wait("comparison edit",lambda:by_id(w,1083))
                 by_id(w,1099).set_edit_text("")
