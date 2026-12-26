@@ -420,6 +420,61 @@ def run(record):
         from r112_recheck import fixture,content
         from mutagen.id3 import ID3,TPE1,TALB
         from PIL import Image
+        def plan(pv):
+            ui=Desktop(backend="uia").window(handle=pv.handle).wrapper_object()
+            rows={}
+            for item in ui.descendants(control_type="ListItem"):
+                name=item.window_text().upper()
+                desc=item.iface_legacy_iaccessible.CurrentDescription or ""
+                if name:
+                    rows[name]=desc
+            print(arch,"R116_PLAN",len(rows),sum(bool(v) for v in rows.values()),
+                  [v[:80] for k,v in rows.items() if k in ("TITLE","TRACKNUMBER","DISCOGS_RELEASE_ID")],flush=True)
+            return rows
+        def snapshot(path):
+            if path.suffix==".flac":
+                return {k.upper():tuple(v) for k,v in FLAC(path).items()}
+            mapping=dict(TIT2="TITLE",TALB="ALBUM",TPE1="ARTIST",TPE2="ALBUM ARTIST",TRCK="TRACKNUMBER",
+                         TPOS="DISCNUMBER",TDRC="DATE",TCON="GENRE",TPUB="PUBLISHER",TKEY="KEY",TBPM="BPM",
+                         TSRC="ISRC",TCOM="COMPOSER",TCOP="COPYRIGHT",TENC="ENCODED BY",COMM="COMMENT")
+            out={}
+            for frame in ID3(path).values():
+                name=frame.desc.upper() if frame.FrameID=="TXXX" else mapping.get(frame.FrameID,frame.HashKey)
+                if frame.FrameID in ("TRCK","TPOS"):
+                    parts=str(frame).split("/")
+                    out[name]=(str(int(parts[0])),)
+                    if len(parts)>1:
+                        out["TOTALTRACKS" if frame.FrameID=="TRCK" else "TOTALDISCS"]=(str(int(parts[1])),)
+                else:
+                    out[name]=tuple(map(str,frame.text)) if hasattr(frame,"text") else (repr(frame),)
+            return out
+        def compare_plan(path,rows,old):
+            new=snapshot(path)
+            delta={k:v for k,v in new.items() if old.get(k)!=v}
+            assert old.keys()<=new.keys()
+            print(arch,"R116_DELTA",path.suffix,sorted(delta),sorted(delta.keys()-rows.keys()),flush=True)
+            for k,v in delta.items():
+                if k in rows and not all(x.casefold() in rows[k].casefold() for x in v):
+                    print(arch,"R116_FORMAT",k,repr(rows[k][:60]),repr(str(v)[:60]),flush=True)
+            assert "DISCOGS_RELEASE_ID" in delta and "DISCOGS_RELEASE_ID" in rows
+        physical=folder/"delta.flac"
+        fixture(physical,1,"Via Balearia",False)
+        meta=FLAC(physical)
+        meta["artist"]="Estiva"
+        meta["album"]="Via Balearia"
+        meta.save()
+        old=snapshot(physical)
+        original_content=content(physical)
+        pv=open_preview(physical)
+        rows=plan(pv)
+        if not by_id(pv,1010).send_message(240):
+            press(pv,1010)
+        by_id(pv,1188).post_message(0xf5)
+        wait("delta readback",lambda:not user.IsWindow(pv.handle),50)
+        time.sleep(2)
+        dismiss()
+        assert content(physical)==original_content
+        compare_plan(physical,rows,old)
         artdir=folder/"cover-test"
         artdir.mkdir()
         one=artdir/"one.mp3"
@@ -429,7 +484,9 @@ def run(record):
         tags.add(TALB(encoding=3,text=["Via Balearia"]))
         tags.save(one,padding=lambda _:65536)
         payload=content(one)
+        old=snapshot(one)
         pv=open_preview(one)
+        rows=plan(pv)
         wait("cover bitmap",lambda:by_id(pv,1175).send_message(0x173,0,0))
         if by_id(pv,1010).send_message(240):
             press(pv,1010)
@@ -449,6 +506,7 @@ def run(record):
         with Image.open(cover) as img:
             img.verify()
         assert content(one)==payload
+        compare_plan(one,rows,old)
         dismiss()
         print(arch,"R116_EXTERNAL_COVER",flush=True)
         def accessible_preview(pv):
