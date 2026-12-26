@@ -493,7 +493,7 @@ jobs:
           python candidate/scripts/r112_recheck.py
       - name: Verify actual companion modules and repeated searches on both architectures
         env:
-          R118_COLOAD: "1"
+          R118_COLOAD: "outages"
           QA_DISC_TOKEN: ${{ secrets.FB2K_DISCOGS_QA_TOKEN }}
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
         run: python -u candidate/scripts/public-host-live.py

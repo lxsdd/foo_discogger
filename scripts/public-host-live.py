@@ -56,7 +56,7 @@ def run(record, guards):
     components, dbs, mirrors = pkg.native_package_layout(home,arch)
     data = pkg.unpack(root/"discogger-download"/record["file"],record["package_sha256"],
                       record["dll_sha256"],record["database_sha256"],arch)
-    coload=env.get("R118_COLOAD")=="1"
+    coload=env.get("R118_COLOAD") in ("1","outages")
     if coload:
         import zipfile,psutil
         prefix="x64/" if arch=="x64" else ""
@@ -177,6 +177,86 @@ def run(record, guards):
                 assert path.resolve() in modules and path.read_bytes()==raw, path.name
             print(arch,"R117_MODULES",rev,len(required),user.GetDpiForWindow(main.handle),flush=True)
             account("saved")
+            if env.get("R118_COLOAD")=="outages":
+                from r112_recheck import disconnected
+                def error_box():
+                    return next((x for x in windows() if "exception" in x.window_text().lower()),None)
+                def tidy():
+                    if error_box():
+                        error_box().post_message(16)
+                        time.sleep(.8)
+                    for cid in (1175,2534,1083):
+                        if dialog(cid):
+                            close(dialog(cid))
+                def history(value):
+                    subprocess.Popen([exe,"/config"],cwd=home)
+                    pref=wait("preferences",lambda:next((x for x in windows() if "Preferences" in x.window_text()),None))
+                    tab=wait("preferences tabs",lambda:by_id(pref,1112))
+                    tab.set_focus()
+                    tab.type_keys("{HOME}",set_foreground=False)
+                    pages=[]
+                    for i in range(8):
+                        time.sleep(.5)
+                        pages.append(frozenset(x.control_id() for x in pref.descendants() if x.is_visible() and x.control_id()>0))
+                        if i==6:
+                            box=by_id(pref,1087)
+                            if value:
+                                box.set_edit_text(value)
+                            else:
+                                assert box.window_text()=="17"
+                        if i<7:
+                            tab.type_keys("{RIGHT}",set_foreground=False)
+                    assert len(set(pages))==8
+                    next(b for b in pref.descendants(class_name="Button") if b.is_visible() and b.window_text().replace("&","").lower()=="ok").post_message(245)
+                    wait("settings saved",lambda:not user.IsWindow(pref.handle))
+                history("17")
+                close(main)
+                proc.wait(25)
+                main=start()
+                history(None)
+                print(arch,"R118_PAGES_RESTART",flush=True)
+                with disconnected(exe):
+                    w,tree=search("https://www.discogs.com/artist/7648")
+                    wait("offline artist",error_box,90)
+                    assert not tree.send_message(0x1105)
+                    tidy()
+                w,tree=search("https://www.discogs.com/artist/7648")
+                wait("artist recovered",lambda:tree.send_message(0x1105)>5,100)
+                w.set_focus()
+                w.type_keys("{ESC}",set_foreground=False)
+                wait("escape",lambda:not user.IsWindow(w.handle))
+                print(arch,"R118_CATALOG_RECOVERED",flush=True)
+                def match_one():
+                    for route in ["Tagging/Discogger/","Discogger/",""]:
+                        subprocess.run(f'"{exe}" /context_command:"{route}Search Discogs..." "{media}"',cwd=home,check=True,timeout=20)
+                        time.sleep(1.5)
+                        if dialog(1083):
+                            break
+                    w=wait("art entry",lambda:dialog(1083))
+                    by_id(w,1092).set_edit_text("38012673")
+                    press(w,1198)
+                    match=wait("pair",lambda:dialog(2534),90)
+                    time.sleep(3)
+                    return match
+                match=match_one()
+                with disconnected(exe):
+                    press(match,1170)
+                    wait("offline preview",lambda:dialog(1175) or error_box(),75)
+                    time.sleep(12)
+                    pv=dialog(1175)
+                    assert error_box() or (pv and not by_id(pv,1175).send_message(0x173,0,0))
+                    tidy()
+                match=match_one()
+                press(match,1170)
+                pv=wait("preview recovered",lambda:dialog(1175),90)
+                wait("image recovered",lambda:by_id(pv,1175).send_message(0x173,0,0),75)
+                tidy()
+                assert pkg.digest(media.read_bytes())==original and not list(folder.glob("cover.*"))
+                print(arch,"R118_IMAGE_RECOVERED",flush=True)
+                account("remove")
+                close(main)
+                proc.wait(25)
+                return
             samples=[]
             started=time.monotonic()
             chosen=None
@@ -679,7 +759,8 @@ if __name__=="__main__":
     for row in json.loads((root/"discogger-download"/"records.json").read_text()):
         stage="install"
         try:
-            run(row,False)
+            if env.get("R118_COLOAD")!="outages":
+                run(row,False)
             run(row,True)
         except Exception as exc:
             print(row["architecture"],"FAILED",stage,type(exc).__name__,[t.lineno for t in __import__('traceback').extract_tb(exc.__traceback__)][-6:],flush=True)

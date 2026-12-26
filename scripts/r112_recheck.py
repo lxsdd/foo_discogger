@@ -43,7 +43,10 @@ def prepare():
     (ROOT/"discogger-download"/"records.json").write_text(json.dumps(records))
 
 
-def outage(exe, arch, probe, ready, wait):
+from contextlib import contextmanager
+
+@contextmanager
+def disconnected(exe):
     assert exe.resolve().parent.parent.parent == ROOT.resolve()
     assert (exe.parent/"portable_mode_enabled").exists()
     rule = "DiscoggerTest-" + uuid.uuid4().hex
@@ -58,13 +61,17 @@ def outage(exe, arch, probe, ready, wait):
              "-Direction Outbound -Program $env:TEST_HOST -Action Block -Profile Any")
     try:
         time.sleep(2)
-        probe()
-        wait("blocked identity",lambda:ready("Verification failed"),95)
-        print(arch,"R112_OUTAGE_DETECTED",flush=True)
+        yield
     finally:
         firewall("Remove-NetFirewallRule -Name $env:TEST_RULE; "
                  "if (Get-NetFirewallRule -Name $env:TEST_RULE -ErrorAction SilentlyContinue) {throw 'rule retained'}")
     time.sleep(2)
+
+def outage(exe, arch, probe, ready, wait):
+    with disconnected(exe):
+        probe()
+        wait("blocked identity",lambda:ready("Verification failed"),95)
+        print(arch,"R112_OUTAGE_DETECTED",flush=True)
     probe()
     wait("reconnected",lambda:ready("Discogs identity verified"),70)
     print(arch,"R112_RECOVERY_SAME_DIALOG",flush=True)
