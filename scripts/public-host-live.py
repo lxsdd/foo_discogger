@@ -425,7 +425,8 @@ def run(record):
             rows={}
             for item in ui.descendants(control_type="ListItem"):
                 name=item.window_text().upper()
-                desc=item.iface_legacy_iaccessible.CurrentDescription or ""
+                from comtypes.gen import UIAutomationClient as UIA
+                desc=item.element_info.element.GetCurrentPropertyValue(UIA.UIA_LegacyIAccessibleDescriptionPropertyId) or ""
                 if name:
                     rows[name]=desc
             print(arch,"R116_PLAN",len(rows),sum(bool(v) for v in rows.values()),
