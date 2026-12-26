@@ -152,153 +152,146 @@ def run(record):
         close(main)
         proc.wait(25)
         main=start()
-        if env.get("R112_RECHECK")=="1":
-            from r112_recheck import batches, search_regression
-            account("outage")
-            search_regression(arch,exe,token,media,dialog,by_id,wait,press,close)
-            batches(arch,exe,token,dialog,by_id,wait,press,close)
-            account("remove")
+        if env.get("R116_RECHECK")=="1":
+            account("saved")
+            fresh=folder/"untagged.flac"
+            with sf.SoundFile(fresh,"w",samplerate=44100,channels=1,subtype="PCM_16") as out:
+                out.buffer_write(bytes(88200*10),dtype="int16")
+        else:
+            account("saved")
             close(main)
             proc.wait(25)
             main=start()
-            account("removed")
-            close(main)
-            proc.wait(25)
-            return
-        account("saved")
-        close(main)
-        proc.wait(25)
-        main=start()
-        account("outage")
-        for artist,part in [(8221,"sun"),(7648,"moon"),(4225,"air")]:
-            print(arch,"catalog",artist,flush=True)
-            w,t=search("https://www.discogs.com/artist/"+str(artist))
-            def populated():
-                if dialog(1083) and any(x.window_text().lower()=="exception" for x in windows()):
-                    raise RuntimeError("catalog popup")
-                return t.send_message(0x1105)>5
-            wait("catalog-load",populated,100)
-            t.set_focus()
-            t.type_keys("{HOME}{DOWN}{END}{HOME}",set_foreground=False)
-            user.RedrawWindow(t.handle,0,0,0x105)
-            by_id(w,1099).set_edit_text(part)
-            time.sleep(2)
-            wait("filter",lambda:any(part in n.text().lower() for n in t.roots()))
-            close(w)
-            check(original==pkg.digest(media.read_bytes()),"unexpected write")
-            print(arch,artist,"PASS",flush=True)
-        # Select actual UI rows. Expected IDs are assertions, never search inputs.
-        def choose(w,t,title,expected):
-            def candidates():
-                return [n for n in t.roots() if title.casefold() in n.text().casefold()]
-            rows=wait("title",candidates,85)
-            field=by_id(w,1092)
-            observed=[]
-            for n in rows[:12]:
-                n.select()
-                time.sleep(.35)
-                selected=field.window_text().strip()
-                if selected.isdigit():
-                    observed.append(selected)
-                if selected==expected:
-                    print(arch,"R112_LIST",expected,len(rows),flush=True)
-                    return
-            for n in rows[:4]:
-                if not n.children() and "[m" not in n.text().lower():
-                    continue
-                n.expand()
-                for _ in range(60):
-                    children=n.children()
-                    if children:
-                        break
-                    time.sleep(.25)
-                for child in children[:100]:
-                    if "[r"+expected+"]" in child.text():
-                        child.select()
-                        time.sleep(.4)
-                        if field.window_text().strip()==expected:
-                            print(arch,"R112_EDITION",expected,flush=True)
-                            return
-            print(arch,"R112_WRONG_ROW",expected,observed[:10],flush=True)
-            raise AssertionError("edition")
-        def compare(w):
-            press(w,1198)
-            match=wait("matching",lambda:dialog(2534),90)
-            time.sleep(2)
-            for cid in (1004,1002):
-                item=by_id(match,cid)
-                if item:
-                    item.set_focus()
-                    item.type_keys("{HOME}",set_foreground=False)
-            press(match,2534)
-            review=wait("review",lambda:dialog(2536))
-            contents=by_id(review,2536).window_text().lower()
-            check(contents.strip(),"empty comparison")
-            close(review)
-            wait("review-finished",match.is_enabled)
-            return match,contents
-        for artist,title,expected in [
-            ("Kyau & Albert x Maywave","1000 Years","37332711"),
-            ("Matt Fax","Only You","36397609"),
-            ("Matt Fax","Till You Let Go","36819730"),
-            ("Quivver","Consciousness EP","35534398")]:
-            print(arch,"R112_START",expected,flush=True)
-            copy=folder/(title.replace(" ","-")+"-test.flac")
-            copy.write_bytes(media.read_bytes())
-            tags=FLAC(copy)
-            tags["artist"]=artist
-            tags["title"]=tags["album"]=title
-            tags.save()
-            before=pkg.digest(copy.read_bytes())
-            w,t=search("artist= "+artist+" & title= "+title,copy)
-            choose(w,t,title,expected)
-            match,contents=compare(w)
-            check(title.lower().split()[0] in contents,"review mismatch")
-            close(match)
-            time.sleep(1)
-            if dialog(1083):
-                close(dialog(1083))
-            check(before==pkg.digest(copy.read_bytes()),"review wrote")
-            print(arch,"R112_REVIEW_PASS",expected,flush=True)
-        timings=[]
-        for repeat in range(2):
-            started=time.monotonic()
-            w,t=search("artist= Estiva & title= Via Balearia")
-            choose(w,t,"Via Balearia","38012673")
-            status=by_id(w,1011).window_text()
-            observed=re.search(r"memory (\d+), disk (\d+), network (\d+)",status)
-            check(observed,"search source counters")
-            timings.append(tuple(map(int,observed.groups())))
-            print(arch,"R115_SEARCH",repeat,timings[-1],round(time.monotonic()-started,2),flush=True)
-            if not repeat:
+            account("outage")
+            for artist,part in [(8221,"sun"),(7648,"moon"),(4225,"air")]:
+                print(arch,"catalog",artist,flush=True)
+                w,t=search("https://www.discogs.com/artist/"+str(artist))
+                def populated():
+                    if dialog(1083) and any(x.window_text().lower()=="exception" for x in windows()):
+                        raise RuntimeError("catalog popup")
+                    return t.send_message(0x1105)>5
+                wait("catalog-load",populated,100)
+                t.set_focus()
+                t.type_keys("{HOME}{DOWN}{END}{HOME}",set_foreground=False)
+                user.RedrawWindow(t.handle,0,0,0x105)
+                by_id(w,1099).set_edit_text(part)
+                time.sleep(2)
+                wait("filter",lambda:any(part in n.text().lower() for n in t.roots()))
                 close(w)
-        check(timings[1][0]>0,"warm response missing")
-        match,contents=compare(w)
-        check("balearia" in contents,"pairing")
-        by_id(match,1170).click_input()
-        preview=wait("preview",lambda:dialog(1175),90)
-        wait("bitmap",lambda:by_id(preview,1175).send_message(0x173,0,0))
-        if not by_id(preview,1010).send_message(240):
-            press(preview,1010)
-        wait("skip",lambda:by_id(preview,1010).send_message(240))
-        check(media.resolve().parent==folder and pkg.digest(media.read_bytes())==original,"target")
-        by_id(preview,1188).click_input()
-        wait("write",lambda:original!=pkg.digest(media.read_bytes()))
-        time.sleep(3)
-        updated=FLAC(media)
-        check(updated.info.md5_signature==audio and updated["discogger_probe"]==["retain"]
-              and updated["discogs_release_id"]==["38012673"],"readback")
-        print(arch,"search pairing artwork write PASS",flush=True)
-        for cid in (1175,2534,1083):
-            if dialog(cid):
-                close(dialog(cid))
-        from r112_recheck import search_regression, batches
-        fresh=folder/"untagged.flac"
-        with sf.SoundFile(fresh, "w", samplerate=44100, channels=1, subtype="PCM_16") as out:
-            for _ in range(60):
-                out.buffer_write(bytes(88200),dtype="int16")
-        batches(arch,exe,token,dialog,by_id,wait,press,close)
-        search_regression(arch,exe,token,fresh,dialog,by_id,wait,press,close)
+                check(original==pkg.digest(media.read_bytes()),"unexpected write")
+                print(arch,artist,"PASS",flush=True)
+            # Select actual UI rows. Expected IDs are assertions, never search inputs.
+            def choose(w,t,title,expected):
+                def candidates():
+                    return [n for n in t.roots() if title.casefold() in n.text().casefold()]
+                rows=wait("title",candidates,85)
+                field=by_id(w,1092)
+                observed=[]
+                for n in rows[:12]:
+                    n.select()
+                    time.sleep(.35)
+                    selected=field.window_text().strip()
+                    if selected.isdigit():
+                        observed.append(selected)
+                    if selected==expected:
+                        print(arch,"R112_LIST",expected,len(rows),flush=True)
+                        return
+                for n in rows[:4]:
+                    if not n.children() and "[m" not in n.text().lower():
+                        continue
+                    n.expand()
+                    for _ in range(60):
+                        children=n.children()
+                        if children:
+                            break
+                        time.sleep(.25)
+                    for child in children[:100]:
+                        if "[r"+expected+"]" in child.text():
+                            child.select()
+                            time.sleep(.4)
+                            if field.window_text().strip()==expected:
+                                print(arch,"R112_EDITION",expected,flush=True)
+                                return
+                print(arch,"R112_WRONG_ROW",expected,observed[:10],flush=True)
+                raise AssertionError("edition")
+            def compare(w):
+                press(w,1198)
+                match=wait("matching",lambda:dialog(2534),90)
+                time.sleep(2)
+                for cid in (1004,1002):
+                    item=by_id(match,cid)
+                    if item:
+                        item.set_focus()
+                        item.type_keys("{HOME}",set_foreground=False)
+                press(match,2534)
+                review=wait("review",lambda:dialog(2536))
+                contents=by_id(review,2536).window_text().lower()
+                check(contents.strip(),"empty comparison")
+                close(review)
+                wait("review-finished",match.is_enabled)
+                return match,contents
+            for artist,title,expected in [
+                ("Kyau & Albert x Maywave","1000 Years","37332711"),
+                ("Matt Fax","Only You","36397609"),
+                ("Matt Fax","Till You Let Go","36819730"),
+                ("Quivver","Consciousness EP","35534398")]:
+                print(arch,"R112_START",expected,flush=True)
+                copy=folder/(title.replace(" ","-")+"-test.flac")
+                copy.write_bytes(media.read_bytes())
+                tags=FLAC(copy)
+                tags["artist"]=artist
+                tags["title"]=tags["album"]=title
+                tags.save()
+                before=pkg.digest(copy.read_bytes())
+                w,t=search("artist= "+artist+" & title= "+title,copy)
+                choose(w,t,title,expected)
+                match,contents=compare(w)
+                check(title.lower().split()[0] in contents,"review mismatch")
+                close(match)
+                time.sleep(1)
+                if dialog(1083):
+                    close(dialog(1083))
+                check(before==pkg.digest(copy.read_bytes()),"review wrote")
+                print(arch,"R112_REVIEW_PASS",expected,flush=True)
+            timings=[]
+            for repeat in range(2):
+                started=time.monotonic()
+                w,t=search("artist= Estiva & title= Via Balearia")
+                choose(w,t,"Via Balearia","38012673")
+                status=by_id(w,1011).window_text()
+                observed=re.search(r"memory (\d+), disk (\d+), network (\d+)",status)
+                check(observed,"search source counters")
+                timings.append(tuple(map(int,observed.groups())))
+                print(arch,"R115_SEARCH",repeat,timings[-1],round(time.monotonic()-started,2),flush=True)
+                if not repeat:
+                    close(w)
+            check(timings[1][0]>0,"warm response missing")
+            match,contents=compare(w)
+            check("balearia" in contents,"pairing")
+            by_id(match,1170).click_input()
+            preview=wait("preview",lambda:dialog(1175),90)
+            wait("bitmap",lambda:by_id(preview,1175).send_message(0x173,0,0))
+            if not by_id(preview,1010).send_message(240):
+                press(preview,1010)
+            wait("skip",lambda:by_id(preview,1010).send_message(240))
+            check(media.resolve().parent==folder and pkg.digest(media.read_bytes())==original,"target")
+            by_id(preview,1188).click_input()
+            wait("write",lambda:original!=pkg.digest(media.read_bytes()))
+            time.sleep(3)
+            updated=FLAC(media)
+            check(updated.info.md5_signature==audio and updated["discogger_probe"]==["retain"]
+                  and updated["discogs_release_id"]==["38012673"],"readback")
+            print(arch,"search pairing artwork write PASS",flush=True)
+            for cid in (1175,2534,1083):
+                if dialog(cid):
+                    close(dialog(cid))
+            from r112_recheck import search_regression, batches
+            fresh=folder/"untagged.flac"
+            with sf.SoundFile(fresh, "w", samplerate=44100, channels=1, subtype="PCM_16") as out:
+                for _ in range(60):
+                    out.buffer_write(bytes(88200),dtype="int16")
+            batches(arch,exe,token,dialog,by_id,wait,press,close)
+            search_regression(arch,exe,token,fresh,dialog,by_id,wait,press,close)
         def page(index):
             subprocess.Popen([exe,"/config"],cwd=home)
             settings=wait("preferences page",lambda:next((w for w in windows() if "Preferences" in w.window_text()),None))
@@ -335,7 +328,10 @@ def run(record):
             match=wait("manual match",lambda:dialog(2534),90)
             time.sleep(3)
             press(match,1170)
-            return wait("manual preview",lambda:dialog(1175),90)
+            pv=wait("manual preview",lambda:dialog(1175),90)
+            wait("preview ready",lambda:pv.is_enabled() and by_id(pv,1188).is_enabled() and by_id(pv,1175).send_message(0x173,0,0),75)
+            time.sleep(1)
+            return pv
         def dismiss():
             for cid in (1175,2534,1083):
                 if dialog(cid):
@@ -373,6 +369,9 @@ def run(record):
             print(arch,"R116_HOVER_TAB",flush=True)
         hover_check()
         removal(True)
+        settings=page(3)
+        assert wait("persisted toggle",lambda:by_id(settings,1153)).send_message(240)==1
+        apply_page(settings)
         test=folder/"decline.flac"
         test.write_bytes(media.read_bytes())
         meta=FLAC(test)
@@ -381,7 +380,9 @@ def run(record):
         meta.save()
         old=guard(test)
         pv=open_preview(test)
-        by_id(pv,1188).click_input()
+        by_id(pv,1188).post_message(0xf5)
+        time.sleep(2)
+        print(arch,"R116_REVIEW",guard(test)==old,[x.class_name() for x in windows()],flush=True)
         warning=wait("review removals",lambda:next((w for w in windows() if w.window_text()=="Discogger - Review changes"),None))
         assert warning.send_message(0x400)&65535==7
         by_id(warning,7).click_input()
@@ -406,7 +407,7 @@ def run(record):
             try:
                 if case=="lock":
                     handle=win32file.CreateFile(str(target),win32file.GENERIC_READ,0,None,win32file.OPEN_EXISTING,0,None)
-                by_id(pv,1188).click_input()
+                by_id(pv,1188).post_message(0xf5)
                 err=wait("rejected "+case,lambda:next((w for w in windows() if "exception" in w.window_text().lower()),None),45)
                 err.post_message(0x10)
                 time.sleep(1)
@@ -432,7 +433,7 @@ def run(record):
         wait("cover bitmap",lambda:by_id(pv,1175).send_message(0x173,0,0))
         if by_id(pv,1010).send_message(240):
             press(pv,1010)
-        by_id(pv,1188).click_input()
+        by_id(pv,1188).post_message(0xf5)
         def cover_ready():
             confirm=next((x for x in windows() if x.window_text()=="Discogger - Confirm separate cover"),None)
             if confirm:

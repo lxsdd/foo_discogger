@@ -26,7 +26,7 @@ on:
     inputs:
       recheck_r112:
         type: boolean
-        description: Recheck the approved R112 package without rebuilding it
+        description: Recheck the approved R116 package without rebuilding it
         default: false
       reviewed_sha:
         description: Exact reviewed public candidate commit for owner-only live checks
@@ -416,18 +416,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Recover only the approved R112 archive from the public run
+      - name: Recover only the approved R116 archive from the public run
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          PACKAGE_KEY: ${{ secrets.R112_RECHECK_ONCE }}
+          PACKAGE_KEY: ${{ secrets.R116_RECHECK_ONCE }}
         run: |
           $ErrorActionPreference = 'Stop'
           $key = [Convert]::FromBase64String($env:PACKAGE_KEY)
           Remove-Item Env:PACKAGE_KEY
           if ($key.Length -ne 32) { throw 'No session key' }
           $buf = [Text.StringBuilder]::new()
-          gh run view 51867813493 -R lxsdd/foo_discogger --log | ForEach-Object {
+          gh run view 51988606548 -R lxsdd/foo_discogger --log | ForEach-Object {
             if ($_ -match 'SEALED_DATA (\d+) ([a-zA-Z0-9+/=]+)\s*$') {
               if ($buf.Length -ne [int]$Matches[1]) { throw 'Invalid offset' }
               [void]$buf.Append($Matches[2])
@@ -439,22 +439,22 @@ jobs:
           $cipher = [byte[]]::new($plain.Length)
           [Array]::Copy($payload,412,$cipher,0,$plain.Length)
           $aes = [Security.Cryptography.AesGcm]::new($key,16)
-          $aes.Decrypt([byte[]]$payload[384..395],$cipher,[byte[]]$payload[396..411],$plain,[Text.Encoding]::ASCII.GetBytes('60679087e9e2269cbb0e632da0ab191ca28e3d16'))
+          $aes.Decrypt([byte[]]$payload[384..395],$cipher,[byte[]]$payload[396..411],$plain,[Text.Encoding]::ASCII.GetBytes('9ac210d82998a808c54d001df8faed126fd5d133'))
           $aes.Dispose()
           $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($plain))
-          if ($hash -ne '4BD838739450D6704C68C9D76086B97020E3F63DD916E2A6CEE04CEBAAB5E53A') { throw 'Archive mismatch' }
+          if ($hash -ne '95538727606CDE1E9E2D3081A71CEEC97CF76F05B0372646B41429EB788F42C4') { throw 'Archive mismatch' }
           $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/discogger-download"
-          [IO.File]::WriteAllBytes("$dir/foo_discogger_lxsdd_R112.fb2k-component",$plain)
-          Write-Output "R112_VERIFIED $hash"
+          [IO.File]::WriteAllBytes("$dir/foo_discogger_lxsdd_R116.fb2k-component",$plain)
+          Write-Output "R116_VERIFIED $hash"
       - name: Prepare disposable fixtures and pinned hosts
         run: |
           python -m pip install --quiet pywinauto==0.6.9 mutagen==1.47.0 soundfile==0.13.1 Pillow==12.2.0
           python scripts/r112_recheck.py
-      - name: Verify outages and batch writes on both architectures
+      - name: Verify physical write guards and hover behavior on both architectures
         env:
           QA_DISC_TOKEN: ${{ secrets.FB2K_DISCOGS_QA_TOKEN }}
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
-          R112_RECHECK: "1"
+          R116_RECHECK: "1"
         run: python -u scripts/public-host-live.py
 
   # Explicit manual dispatch only; no secrets for public PR/push builds.
