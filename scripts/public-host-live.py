@@ -260,11 +260,19 @@ def run(record):
                 close(dialog(1083))
             check(before==pkg.digest(copy.read_bytes()),"review wrote")
             print(arch,"R112_REVIEW_PASS",expected,flush=True)
+        timings=[]
         for repeat in range(2):
+            started=time.monotonic()
             w,t=search("artist= Estiva & title= Via Balearia")
             choose(w,t,"Via Balearia","38012673")
+            status=by_id(w,1011).window_text()
+            observed=re.search(r"memory (\d+), disk (\d+), network (\d+)",status)
+            check(observed,"search source counters")
+            timings.append(tuple(map(int,observed.groups())))
+            print(arch,"R115_SEARCH",repeat,timings[-1],round(time.monotonic()-started,2),flush=True)
             if not repeat:
                 close(w)
+        check(timings[1][0]>0,"warm response missing")
         match,contents=compare(w)
         check("balearia" in contents,"pairing")
         by_id(match,1170).click_input()
@@ -291,6 +299,125 @@ def run(record):
                 out.buffer_write(bytes(88200),dtype="int16")
         batches(arch,exe,token,dialog,by_id,wait,press,close)
         search_regression(arch,exe,token,fresh,dialog,by_id,wait,press,close)
+        def page(index):
+            subprocess.Popen([exe,"/config"],cwd=home)
+            settings=wait("preferences page",lambda:next((w for w in windows() if "Preferences" in w.window_text()),None))
+            tabs=wait("plugin tabs",lambda:by_id(settings,1112))
+            tabs.set_focus()
+            tabs.type_keys("{HOME}"+"{RIGHT}"*index,set_foreground=False,pause=.25)
+            return settings
+        def apply_page(settings):
+            next(c for c in settings.descendants(class_name="Button") if c.is_visible() and c.window_text().replace("&","").lower()=="ok").post_message(0xf5)
+            wait("preferences closed",lambda:not user.IsWindow(settings.handle))
+        def removal(toggle):
+            settings=page(3)
+            box=wait("removal option",lambda:by_id(settings,1153))
+            assert box.send_message(240)==int(not toggle)
+            box.click_input()
+            wait("changed setting",lambda:box.send_message(240)==int(toggle))
+            apply_page(settings)
+        settings=page(4)
+        clear=wait("clear cache",lambda:by_id(settings,2551))
+        clear.click_input()
+        wait("clear feedback",lambda:"cleared" in clear.window_text().lower())
+        apply_page(settings)
+        def guard(path):
+            return pkg.digest(path.read_bytes()),path.stat().st_mtime_ns
+        def open_preview(path):
+            for prefix in ("Tagging/Discogger/","Discogger/",""):
+                subprocess.run(f'"{exe}" /context_command:"{prefix}Search Discogs..." "{path}"',cwd=home,timeout=20,check=True)
+                time.sleep(1.5)
+                if dialog(1083):
+                    break
+            find=wait("manual entry",lambda:dialog(1083))
+            by_id(find,1092).set_edit_text("38012673")
+            press(find,1198)
+            match=wait("manual match",lambda:dialog(2534),90)
+            time.sleep(3)
+            press(match,1170)
+            return wait("manual preview",lambda:dialog(1175),90)
+        def dismiss():
+            for cid in (1175,2534,1083):
+                if dialog(cid):
+                    close(dialog(cid))
+        from pywinauto import mouse
+        def hover(ctrl):
+            rect=ctrl.rectangle()
+            mouse.move(coords=(rect.left+rect.width()//2,rect.top+rect.height()//2))
+            time.sleep(.85)
+            return [x.window_text() for x in windows() if x.class_name().lower()=="tooltips_class32"]
+        def hover_check():
+            for prefix in ("Tagging/Discogger/","Discogger/",""):
+                subprocess.run(f'"{exe}" /context_command:"{prefix}Search Discogs..." "{fresh}"',cwd=home,timeout=20,check=True)
+                time.sleep(1.5)
+                if dialog(1083):
+                    break
+            w=wait("empty search",lambda:dialog(1083))
+            w.set_focus()
+            edit=by_id(w,1083)
+            edit.set_focus()
+            edit.type_keys("{TAB}",set_foreground=False)
+            time.sleep(.3)
+            class GuiInfo(ctypes.Structure):
+                _fields_=[("size",ctypes.c_uint),("flags",ctypes.c_uint),("active",ctypes.c_void_p),("focus",ctypes.c_void_p),("others",ctypes.c_void_p*4),("rect",ctypes.c_long*4)]
+            state=GuiInfo()
+            state.size=ctypes.sizeof(state)
+            assert user.GetGUIThreadInfo(user.GetWindowThreadProcessId(w.handle,None),ctypes.byref(state))
+            assert state.focus and state.focus!=edit.handle
+            assert any("Start a new search" in tip for tip in hover(by_id(w,1086))), "search tip"
+            tree=by_id(w,1018)
+            assert not tree.send_message(0x1105)
+            assert not any("Expand a master" in tip for tip in hover(tree))
+            assert not any("Double-click an artist" in tip for tip in hover(by_id(w,1080)))
+            close(w)
+            print(arch,"R116_HOVER_TAB",flush=True)
+        hover_check()
+        removal(True)
+        test=folder/"decline.flac"
+        test.write_bytes(media.read_bytes())
+        meta=FLAC(test)
+        meta["discogger_probe"]="protected"
+        meta["title"]="Before"
+        meta.save()
+        old=guard(test)
+        pv=open_preview(test)
+        by_id(pv,1188).click_input()
+        warning=wait("review removals",lambda:next((w for w in windows() if w.window_text()=="Discogger - Review changes"),None))
+        assert warning.send_message(0x400)&65535==7
+        by_id(warning,7).click_input()
+        wait("decline returned",pv.is_enabled)
+        dismiss()
+        assert old==guard(test)
+        print(arch,"R116_DECLINE_UNCHANGED",flush=True)
+        removal(False)
+        for case in ("replace","lock"):
+            target=folder/(case+".flac")
+            target.write_bytes(test.read_bytes())
+            pv=open_preview(target)
+            if not by_id(pv,1010).send_message(240):
+                press(pv,1010)
+            if case=="replace":
+                tmp=folder/"substitute.flac"
+                tmp.write_bytes(media.read_bytes())
+                os.replace(tmp,target)
+            before=guard(target)
+            import win32file
+            handle=None
+            try:
+                if case=="lock":
+                    handle=win32file.CreateFile(str(target),win32file.GENERIC_READ,0,None,win32file.OPEN_EXISTING,0,None)
+                by_id(pv,1188).click_input()
+                err=wait("rejected "+case,lambda:next((w for w in windows() if "exception" in w.window_text().lower()),None),45)
+                err.post_message(0x10)
+                time.sleep(1)
+            finally:
+                if handle is not None:
+                    handle.Close()
+            dismiss()
+            assert guard(target)==before
+            print(arch,"R116_REJECT",case,flush=True)
+        settings=page(7)
+        apply_page(settings)
         account("remove")
         close(main)
         proc.wait(25)

@@ -1368,7 +1368,14 @@ void DiscogsInterface::get_entity_offline_cache(ol::GetFrom getfrom, pfc::string
     const auto text_cleanup = [](char* ptr) { if (ptr) std::free(ptr); };
     std::unique_ptr<char, decltype(text_cleanup)> serialized(
         json_dumps(js_obj.get(), 0), text_cleanup);
-    if (serialized) html = serialized.get();
+    if (serialized) {
+        html = serialized.get();
+        if (fetcher) {
+            const auto store = fetcher->search_store();
+            if (auto* session = discogger_search::response_store::session::current(*store))
+                ++session->disk_reads;
+        }
+    }
 }
 
 pfc::string8 DiscogsInterface::get_username(threaded_process_status &p_status, abort_callback &p_abort) {

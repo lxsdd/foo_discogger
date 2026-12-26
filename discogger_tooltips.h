@@ -170,7 +170,10 @@ inline void attach(HWND parent, int page) {
         CW_USEDEFAULT, CW_USEDEFAULT, parent, nullptr, ::GetModuleHandleW(nullptr), nullptr);
     if (!tooltip) return;
     ::SetPropW(parent,L"Discogger.Help",tooltip);
-    ::SendMessageW(tooltip,TTM_SETMAXTIPWIDTH,0,420);
+    const HDC dc = ::GetDC(parent);
+    const int dpi = dc ? ::GetDeviceCaps(dc, LOGPIXELSX) : 96;
+    if (dc) ::ReleaseDC(parent,dc);
+    ::SendMessageW(tooltip,TTM_SETMAXTIPWIDTH,0,::MulDiv(420,dpi ? dpi : 96,96));
     ::SendMessageW(tooltip,TTM_SETDELAYTIME,TTDT_INITIAL,400);
     ::SendMessageW(tooltip,TTM_SETDELAYTIME,TTDT_AUTOPOP,16000);
     for (const auto& tip : hints) {

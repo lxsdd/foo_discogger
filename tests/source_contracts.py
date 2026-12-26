@@ -1516,7 +1516,7 @@ assert "json_is_object(js_obj.get())" in offline_entity
 assert "json_object_size(js_obj.get()) == 0" in offline_entity
 assert "std::unique_ptr<char, decltype(text_cleanup)> serialized(" in offline_entity
 assert "std::free(ptr)" in offline_entity
-assert "if (serialized) html = serialized.get();" in offline_entity
+assert "if (serialized) {" in offline_entity and offline_entity.index("if (serialized) {") < offline_entity.index("html = serialized.get();") < offline_entity.index("++session->disk_reads;")
 assert "pfc::string8(json_dumps(" not in offline_entity
 print("PASS: offline cache JSON references and serialized buffers are released; invalid results clear stale output.")
 

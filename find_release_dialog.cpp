@@ -1447,6 +1447,10 @@ void CFindReleaseDialog::on_search_artist_done(const pfc::array_t<Artist_ptr>& p
         msg << (incoming_review_only
             ? " Review the matches on the right. Expand a master to compare editions."
             : " No exact artist match; alternative releases require review.");
+    if (optional_limit.memory_reads || optional_limit.disk_reads || optional_limit.network_reads) {
+        msg << "  [Search reads: memory " << optional_limit.memory_reads
+            << ", disk " << optional_limit.disk_reads << ", network " << optional_limit.network_reads << "]";
+    }
     SetSearchModeText(msg);
 
 	{

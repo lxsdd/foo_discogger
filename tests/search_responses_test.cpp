@@ -64,5 +64,26 @@ int main() {
         session s(cache, "same", token);
         require(!s.lookup("large") && !s.lookup("256") && bool(s.lookup("255")));
     }
+    for (int mode = 0; mode < 3; ++mode) {
+        std::array<long long,30> times{};
+        for (auto& sample : times) {
+            cache.clear();
+            if (mode) {
+                session seed(cache,"probe",token);
+                seed.stage("probe","complete",now);
+                seed.commit(now);
+            }
+            const auto start = response_store::clock::now();
+            session probe(cache,"probe",token);
+            const auto row = probe.lookup("probe",mode==2 ? end : now);
+            sample = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                response_store::clock::now()-start).count();
+            require(bool(row)==(mode==1));
+            if (row) require(*row=="complete");
+        }
+        std::sort(times.begin(),times.end());
+        std::cout << "R115 lookup mode=" << mode << " n=30 median_ns="
+                  << (times[14]+times[15])/2 << " p95_ns=" << times[28] << "\n";
+    }
     std::cout << "R99 search cache PASS\n";
 }

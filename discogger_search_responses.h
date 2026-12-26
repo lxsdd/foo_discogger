@@ -62,6 +62,8 @@ public:
         bool failed = false;
         inline static thread_local session* active = nullptr;
     public:
+        // Worker-local counters carry no query strings, paths or account data.
+        std::size_t memory_reads = 0, disk_reads = 0, network_reads = 0;
         template<class Abort>
         session(response_store& owner, std::string_view search, Abort& abort) : store(owner) {
             if (active) throw std::logic_error("Nested Discogger search");

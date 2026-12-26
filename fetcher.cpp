@@ -111,10 +111,12 @@ void Fetcher::fetch_search_html(const pfc::string8& url, const pfc::string8& par
         abort.check();
         const std::string key = std::string(url.c_str()) + "?" + params.c_str();
         if (auto cached = batch->lookup(key)) {
+            ++batch->memory_reads;
             html = cached->c_str();
             abort.check();
             return;
         }
+        ++batch->network_reads;
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
         if (fixture_requests >= 0) {
             ++fixture_requests;

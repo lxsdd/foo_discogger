@@ -1547,6 +1547,11 @@ void search_artist_process_callback::safe_run(threaded_process_status &p_status,
 	}
 
     p_abort.check();
+    if (batch) {
+        m_optional_limit.memory_reads = batch->memory_reads;
+        m_optional_limit.disk_reads = batch->disk_reads;
+        m_optional_limit.network_reads = batch->network_reads;
+    }
     if (batch && !m_optional_limit.discovery_failed && !m_optional_limit.http_status &&
         !m_optional_limit.reached() && (m_artist_exact_matches.get_count() || m_artist_other_matches.get_count()))
         batch->commit();
