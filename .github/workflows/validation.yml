@@ -454,7 +454,7 @@ jobs:
         env:
           QA_DISC_TOKEN: ${{ secrets.FB2K_DISCOGS_QA_TOKEN }}
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
-          R116_RECHECK: "full"
+          R116_RECHECK: "1"
         run: python -u scripts/public-host-live.py
 
   # Explicit manual dispatch only; no secrets for public PR/push builds.

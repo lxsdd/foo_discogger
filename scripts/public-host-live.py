@@ -74,7 +74,8 @@ def run(record):
     tags["discogger_probe"]="retain"
     tags.save()
     audio=tags.info.md5_signature
-    original=pkg.digest(media.read_bytes())
+    pristine=media.read_bytes()
+    original=pkg.digest(pristine)
     def windows():
         return desktop.windows(process=proc.pid,visible_only=True)
     def dialog(cid):
@@ -373,7 +374,7 @@ def run(record):
         assert wait("persisted toggle",lambda:by_id(settings,1153)).send_message(240)==1
         apply_page(settings)
         test=folder/"decline.flac"
-        test.write_bytes(media.read_bytes())
+        test.write_bytes(pristine)
         meta=FLAC(test)
         meta["discogger_probe"]="protected"
         meta["title"]="Before"
