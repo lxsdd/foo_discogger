@@ -340,9 +340,9 @@ void write_tags_completion::on_completion(unsigned p_code) {
                 ? discogger_audit_failed_write(*m_write_payload, submitted)
                 : discogger_write_safety::failed_write_audit{};
             if (!audit.fully_requested(submitted)) {
-                throw foo_discogs_exception(
+                throw foo_discogs_exception((std::string(
                     "Physical tag write not verified on every submitted file; "
-                    "dependent artwork withheld. Reload and inspect files before retrying.");
+                    "dependent artwork withheld. Reload and inspect files before retrying.") + audit.details()).c_str());
             }
             if (m_after_success) {
                 auto action = std::move(m_after_success);
@@ -376,6 +376,7 @@ void write_tags_completion::on_completion(unsigned p_code) {
             ", different file identity=" + std::to_string(audit.identity_rebound) +
             " (different identity may reflect host replacement; continuity is not proven). "
             "Reload and inspect affected files before retrying.";
+        message += audit.details();
         if (!callback_cleanup_error.empty()) {
             message += " Callback cleanup also failed: ";
             message += callback_cleanup_error;

@@ -379,6 +379,8 @@ void write_tags_task::on_success(HWND p_wnd) {
     // the UI callback thread before ANY asynchronous SDK write is scheduled.
     std::size_t removed_fields = 0, removed_values = 0;
     std::set<std::string> removed_names;
+    std::string affected;
+    size_t affected_count = 0;
     const auto& finfo = m_tag_writer->m_finfo_manager;
     for (size_t index = 0; index < finfo->info_wrappers.get_count(); ++index) {
         const auto& wrapper = finfo->info_wrappers[index];
@@ -398,6 +400,10 @@ void write_tags_task::on_success(HWND p_wnd) {
             m_tag_writer->ResetMask();
             throw foo_discogs_exception("Writing cancelled: CUESHEET changes require a dedicated, tested cue editor. Original physical tags were not submitted.");
         }
+        if ((report.removed_fields || report.removed_values) && ++affected_count <= 16) {
+            affected += "\nSelection #" + std::to_string(index + 1) + ": fields=" +
+                std::to_string(report.removed_fields) + ", values=" + std::to_string(report.removed_values);
+        }
         removed_fields += report.removed_fields;
         removed_values += report.removed_values;
     }
@@ -409,6 +415,8 @@ void write_tags_task::on_success(HWND p_wnd) {
                 << " multivalue entry/entries from physical files.\n\nAffected fields:";
         for (const auto& name : removed_names) warning << "\n - " << name.c_str();
         if (removed_names.size() >= 16) warning << "\n - (additional fields may be affected)";
+        warning << "\n" << affected.c_str();
+        if (affected_count > 16) warning << "\nAdditional affected files: " << (affected_count - 16);
         warning << "\n\nThese removals cannot be undone automatically after a partial disk write."
                 << "\nContinue with this destructive operation?";
         if (uMessageBox(p_wnd ? p_wnd : core_api::get_main_window(), warning.get_ptr(),

@@ -184,7 +184,25 @@ struct failed_write_audit {
     // Orthogonal identity observations for readable metadata, never file IDs.
     std::size_t identity_retained = 0;
     std::size_t identity_rebound = 0;
+    std::vector<failed_write_file_state> observations;
+    std::string details() const {
+        std::string out = "\nMetadata in submission order:";
+        for (std::size_t i = 0; i < observations.size(); ++i) {
+            out += "\n#" + std::to_string(i + 1) + " ";
+            switch (observations[i]) {
+            case failed_write_file_state::original: out += "unchanged"; break;
+            case failed_write_file_state::requested: out += "requested tags present"; break;
+            case failed_write_file_state::divergent: out += "different tags - inspect"; break;
+            case failed_write_file_state::unreadable: out += "unverified - inspect"; break;
+            }
+        }
+        if (count() > observations.size()) out += "\nAdditional targets not listed: " + std::to_string(count() - observations.size());
+        return out + "\nReload before retrying. Exclude completed files.";
+    }
     void record(failed_write_file_state state) noexcept {
+        if (observations.size() == count() && count() < 64) {
+            try { observations.push_back(state); } catch (...) { /* Keep aggregate counts on allocation failure. */ }
+        }
         switch (state) {
         case failed_write_file_state::original: ++original; break;
         case failed_write_file_state::requested: ++requested; break;

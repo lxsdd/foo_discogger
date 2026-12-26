@@ -335,6 +335,7 @@ int main() {
     audit.record(failed_state::requested);
     audit.record(failed_state::divergent);
     audit.record(failed_state::unreadable);
+    assert(audit.details().find("#1 unchanged\n#2 requested tags present\n#3 different tags - inspect\n#4 unverified - inspect") != std::string::npos);
     assert(audit.count() == 4 && audit.original == 1 && audit.requested == 1 &&
            audit.divergent == 1 && audit.unreadable == 1 && audit.cannot_confirm_unchanged());
     // A callback success cannot authorize dependent artwork without complete

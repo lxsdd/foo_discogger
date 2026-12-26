@@ -12,7 +12,7 @@ import urllib.request
 import uuid
 
 from mutagen.flac import FLAC, Picture
-from mutagen.id3 import APIC, ID3, TALB, TBPM, TKEY, TIT2, TPE1, TRCK, TXXX
+from mutagen.id3 import PRIV, APIC, ID3, TALB, TBPM, TKEY, TIT2, TPE1, TRCK, TXXX
 from PIL import Image
 import soundfile as sf
 
@@ -98,12 +98,14 @@ def fixture(path,i,title,short):
         for cls,val in [(TALB,"Island"),(TPE1,"Orinoko"),(TIT2,title),(TRCK,str(i)),(TBPM,"129"),(TKEY,"Am")]:
             meta.add(cls(encoding=3,text=[val]))
         meta.add(TXXX(encoding=3,desc="DISC_TEST",text=[str(i)]))
+        meta.add(PRIV(owner="discogger.invalid",data=b"\x01\x00QA"))
+        meta.add(TXXX(encoding=3,desc="REPLAYGAIN_TRACK_GAIN",text=["-3.00 dB"]))
         meta.add(APIC(encoding=3,mime="image/png",type=3,data=pic))
         meta.save(path,padding=lambda n:8192 if i%2 else 32)
     else:
         f=FLAC(path)
         for k,v in dict(album="Island",artist="Orinoko",title=title,tracknumber=str(i),
-                        bpm="129",key="Am",disc_test=str(i),qa_multi=["First","Second"]).items():
+                        bpm="129",key="Am",disc_test=str(i),replaygain_track_gain="-3.00 dB",qa_multi=["First","Second"]).items():
             f[k]=v
         p=Picture()
         p.type,p.mime,p.data=3,"image/png",pic
@@ -141,12 +143,15 @@ def readback(path,i,title):
     if path.suffix==".mp3":
         m=ID3(path)
         extra={x.desc.upper():list(x.text) for x in m.getall("TXXX")}
+        assert any(x.owner=="discogger.invalid" and x.data==b"\x01\x00QA" for x in m.getall("PRIV")), "PRIV lost"
+        assert float(extra["REPLAYGAIN_TRACK_GAIN"][0].split()[0])==-3
         assert extra["DISCOGS_RELEASE_ID"]==["28636"] and extra["DISC_TEST"]==[str(i)]
         assert str(m["TBPM"])=="129" and str(m["TKEY"]).lower()=="am"
         actual=str(m["TIT2"])
     else:
         m=FLAC(path)
         assert m["discogs_release_id"]==["28636"] and m["disc_test"]==[str(i)]
+        assert float(m["replaygain_track_gain"][0].split()[0])==-3
         assert m["qa_multi"]==["First","Second"] and m["bpm"]==["129"] and m["key"]==["Am"]
         actual=m["title"][0]
     assert title.casefold() in actual.casefold()
@@ -285,6 +290,9 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close):
             copy.write_bytes(src.read_bytes())
             copies.append(copy)
         before={p.name:content(p) for p in originals.iterdir()}
+        cue=work/"protected.cue"
+        cue.write_text(f'FILE "{copies[0].name}" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n',encoding="ascii")
+        guard=digest(cue),cue.stat().st_mtime_ns
         print(arch,"R112_INPUT_VALID",name,len(before),"min_payload",min(v[2] for v in before.values()),flush=True)
         if name!="short-mixed":
             assert all(v[2]>512 for v in before.values())
@@ -307,7 +315,7 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close):
         if not by_id(preview,1010).send_message(240):
             press(preview,1010)
         wait("batch skip artwork",lambda:by_id(preview,1010).send_message(240))
-        assert set(work.iterdir())==set(copies)
+        assert set(work.iterdir())==set(copies)|{cue} and guard==(digest(cue),cue.stat().st_mtime_ns)
         assert all(not p.is_symlink() and digest(p)==baseline[originals/p.name] for p in copies)
         by_id(preview,1188).click_input()
         wait("all copies written",lambda:all(digest(p)!=baseline[originals/p.name] for p in copies),85)
@@ -315,7 +323,7 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close):
         for cid in (1175,2534,1083):
             if dialog(cid):
                 close(dialog(cid))
-        assert set(work.iterdir())==set(copies)
+        assert set(work.iterdir())==set(copies)|{cue} and guard==(digest(cue),cue.stat().st_mtime_ns)
         assert baseline=={p:digest(p) for p in originals.iterdir()}
         for i,(p,title) in enumerate(zip(copies,tracks),1):
             assert content(p)==before[p.name]
