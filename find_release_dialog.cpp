@@ -344,6 +344,28 @@ LRESULT CFindReleaseDialog::OnButtonNext(WORD /*wNotifyCode*/, WORD wID, HWND /*
 // Open the selected artist's releases on a genuine list-row double-click,
 // using the same path as Enter. The notification is sent to this dialog,
 // not to the list's own WTL message map.
+LRESULT CFindReleaseDialog::OnResultHelp(int, LPNMHDR hdr, BOOL& handled) {
+    handled = FALSE;
+    if (!hdr || hdr->hwndFrom != ::GetPropW(m_hWnd, L"Discogger.Help")) return 0;
+    TOOLINFOW tool{};
+    tool.cbSize = sizeof(tool);
+    if (!::SendMessageW(hdr->hwndFrom, TTM_GETCURRENTTOOLW, 0, reinterpret_cast<LPARAM>(&tool))) return 0;
+    const auto child = reinterpret_cast<HWND>(tool.uId);
+    if (child == ::GetDlgItem(m_hWnd, IDC_RELEASE_TREE)) {
+        handled = !::SendMessageW(child, TVM_GETCOUNT, 0, 0);
+    } else if (child == ::GetDlgItem(m_hWnd, IDC_ARTIST_LIST)) {
+        const auto rows = m_alist.Get_Artists();
+        handled = !rows.get_count();
+        for (const auto& row : rows) {
+            if (!row || row->id.is_empty() || row->id.equals("0")) {
+                handled = TRUE;
+                break;
+            }
+        }
+    }
+    return handled ? TRUE : FALSE;
+}
+
 LRESULT CFindReleaseDialog::OnArtistListDoubleClick(
     int /*idCtrl*/, LPNMHDR hdr, BOOL& bHandled) {
     bHandled = FALSE;
@@ -1308,7 +1330,7 @@ pfc::string8 search_query_run_message(const QueryDefMap qdm_search_query, const 
             case 429: msg << "Discogs rate limit (HTTP 429); retry later. "; break;
             case 500: case 502: case 503: case 504:
                 msg << "Discogs server unavailable. "; break;
-            default: msg << "Optional Discogs discovery unavailable. "; break;
+            default: msg << "Discogs could not complete the additional search. "; break;
             }
         }
         msg << (no_matches ? "Refine the search or retry." :
@@ -1423,7 +1445,7 @@ void CFindReleaseDialog::on_search_artist_done(const pfc::array_t<Artist_ptr>& p
         m_qdm_search_query, m_query_mode, out_va_cap, no_matches, optional_limit);
     if (decision.show_alternatives)
         msg << (incoming_review_only
-            ? " Broader Discogs suggestions require manual release/version review."
+            ? " Review the matches on the right. Expand a master to compare editions."
             : " No exact artist match; alternative releases require review.");
     SetSearchModeText(msg);
 

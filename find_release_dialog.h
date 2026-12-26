@@ -45,7 +45,9 @@ public:
 #pragma warning( push )
 #pragma warning( disable : 26454 )
 
-	BEGIN_MSG_MAP(CFindReleaseDialog)
+	LRESULT OnResultHelp(int, LPNMHDR, BOOL&);
+    BEGIN_MSG_MAP(CFindReleaseDialog)
+        NOTIFY_CODE_HANDLER(TTN_SHOW, OnResultHelp)
 
 		MSG_WM_TIMER(OnTypeFilterTimer)
 

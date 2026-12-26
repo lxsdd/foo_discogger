@@ -5118,3 +5118,9 @@ direct_ui = (root / "find_release_dialog.cpp").read_text()
 assert "if (direct_catalog ||" in direct_ui
 assert "if (direct_catalog) bskip = false;" in tree_source
 assert "m_results_filter = trim(uGetWindowText(m_edit_filter));" in tree_source
+
+# R114: do not advertise artist actions on aggregate rows or empty result panes.
+result_help = (root/"find_release_dialog.cpp").read_text(encoding="utf-8-sig").split("CFindReleaseDialog::OnResultHelp(",1)[1].split("CFindReleaseDialog::OnArtistListDoubleClick",1)[0]
+assert all(token in result_help for token in ("TTM_GETCURRENTTOOLW", "TVM_GETCOUNT", "rows.get_count()", 'row->id.equals("0")'))
+assert "Optional Discogs discovery failed without complete candidates" not in search_source
+print("PASS: conditional result help and nonmodal optional discovery")

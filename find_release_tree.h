@@ -7,15 +7,20 @@
 // retain ordinary mutex exclusion. Never inspect a partially published row.
 namespace discogger_tree {
 class scoped_tree_access {
-    std::lock_guard<std::mutex> hold;
-    static bool& entered() noexcept {
-        static thread_local bool inside = false;
-        return inside;
+    static std::mutex*& owner() noexcept {
+        static thread_local std::mutex* current = nullptr;
+        return current;
     }
+    std::mutex* previous;
+    std::unique_lock<std::mutex> hold;
 public:
-    explicit scoped_tree_access(std::mutex& mutex) : hold(mutex) { entered() = true; }
-    ~scoped_tree_access() { entered() = false; }
-    static bool active() noexcept { return entered(); }
+    explicit scoped_tree_access(std::mutex& mutex) : previous(owner()), hold(mutex, std::defer_lock) {
+        // Synchronous nested notifications on this tree already own its lock.
+        if (previous != &mutex) hold.lock();
+        owner() = &mutex;
+    }
+    ~scoped_tree_access() { owner() = previous; }
+    static bool active() noexcept { return owner() != nullptr; }
 };
 }
 #include <windef.h>

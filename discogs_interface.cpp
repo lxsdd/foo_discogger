@@ -1092,8 +1092,7 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
     count_candidates(staged_matches.exact);
     count_candidates(staged_matches.other);
     if (fallback_outcome.requires_error(completed_candidates))
-        throw foo_discogs_exception(
-            "Optional Discogs discovery failed without complete candidates; retry.");
+        p_status.set_item("No complete results. Try a shorter artist name or a release ID.");
     staged_limit.discovery_failed = fallback_outcome.failed;
     // Keep cancellation adjacent to the single publication boundary.
     p_abort.check();

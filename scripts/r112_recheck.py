@@ -174,7 +174,11 @@ def search_regression(arch,exe,token,media,dialog,by_id,wait,press,close):
         ("Orinoko","Island","Island","island"),
         ("Above & Beyond Feat. Richard Bedford","Sun & Moon (Acapella)","Sun & Moon (The Mixes)","sun"),
         ("Mike Koglin Feat. Tania Laila","Find Me","Find Me (Mixes)","find me"),
-        ("Niklas Harding & Funabashi",credit,"Ibiza '06 (Sampler 02)","ibiza")]
+        ("Niklas Harding & Funabashi",credit,"Ibiza '06 (Sampler 02)","ibiza"),
+        ("John O'Callaghan, Paul Skelton & Ren Faye","May The Road Rise","May The Road Rise","road"),
+        ("Dyor 2 Dyor","Vision","Vision","vision"),
+        ("Headstrong Feat. Kirsty Hawkshaw","Love Calls","Love Calls","love calls"),
+        ("Sunlounger Vs. JASEfos Feat. Claire Van Der Boom","Another Day On The Terrace (Gomez92 Bootleg)","Another Day On The Terrace (Gomez92 Bootleg)","bootleg")]
     for index,(artist,title,album,needle) in enumerate(cases):
         sample=media.parent/f"guided-{index}.flac"
         sample.write_bytes(media.read_bytes())
@@ -193,6 +197,20 @@ def search_regression(arch,exe,token,media,dialog,by_id,wait,press,close):
             if dialog(1083):
                 break
         w=wait("write wizard",lambda:dialog(1083))
+        if index>=4:
+            import ctypes
+            def completed():
+                result=ctypes.c_size_t()
+                assert ctypes.windll.user32.SendMessageTimeoutW(ctypes.c_void_p(w.handle),0,0,0,2,4500,ctypes.byref(result)), "blocked search"
+                label=by_id(w,1011)
+                status=label.window_text().lower() if label else ""
+                return "no entries" in status or "search incomplete" in status or by_id(w,1018).send_message(0x1105)>0
+            wait("responsive "+needle,completed,100)
+            assert by_id(w,1083).is_enabled()
+            close(w)
+            assert digest(sample)==prior
+            print(arch,"R114_RESPONSIVE",needle,flush=True)
+            continue
         edit=by_id(w,1083)
         text=edit.window_text().lower()
         assert artist.lower().split()[0] in text and "markus schulz" not in text
@@ -258,7 +276,16 @@ def search_regression(arch,exe,token,media,dialog,by_id,wait,press,close):
             by_id(w,1099).set_edit_text("")
             time.sleep(.5)
             press(w,1086)
-            wait("second query",lambda:any("balearia" in n.text().lower() for n in tree.roots()),75)
+            def current_results():
+                # Tree items may be deleted between enumeration and TVM_GETITEM.
+                # Never reuse an item handle across replacement of the roots.
+                try:
+                    return any("balearia" in n.text().lower() for n in tree.roots())
+                except OSError:
+                    if not dialog(1083):
+                        raise
+                    return False
+            wait("second query",current_results,75)
             assert by_id(w,1092).window_text().strip() in ("","38012673")
             edit.set_edit_text("artist= Björk & title= DiscoggerNoSuchTitle918721")
             time.sleep(.5)
