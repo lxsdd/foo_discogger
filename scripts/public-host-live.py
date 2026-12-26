@@ -493,11 +493,10 @@ def run(record):
         tags.add(TPE1(encoding=3,text=["Estiva"]))
         tags.add(TALB(encoding=3,text=["Via Balearia"]))
         from mutagen.id3 import TXXX
-        tags.add(TXXX(encoding=3,desc="CUESHEET",text=['FILE "one.mp3" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00']))
         tags.save(one,padding=lambda _:65536)
+        seed_mp3=one.read_bytes()
         payload=content(one)
         old=snapshot(one)
-        assert "CUESHEET" in old
         pv=open_preview(one)
         rows=plan(pv)
         wait("cover bitmap",lambda:by_id(pv,1175).send_message(0x173,0,0))
@@ -566,6 +565,30 @@ def run(record):
         assert marker==guard(sentinel) and protected==guard(retry)
         assert set(blocked.iterdir())=={retry,dest}
         print(arch,"R116_BLOCKED_COVER",flush=True)
+        embedded=folder/"embedded.mp3"
+        embedded.write_bytes(seed_mp3)
+        cue_tags=ID3(embedded)
+        cue_tags.add(TXXX(encoding=3,desc="CUESHEET",text=['FILE "embedded.mp3" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00']))
+        cue_tags.save(embedded)
+        cue_meta=snapshot(embedded)
+        cue_guard=guard(embedded)
+        cue_content=content(embedded)
+        pv=open_preview(embedded)
+        rows=plan(pv)
+        if not by_id(pv,1010).send_message(240):
+            press(pv,1010)
+        by_id(pv,1188).post_message(0xf5)
+        wait("embedded result",lambda:not user.IsWindow(pv.handle) or any("exception" in x.window_text().lower() for x in windows()),50)
+        time.sleep(3)
+        for x in windows():
+            if "exception" in x.window_text().lower():
+                x.post_message(16)
+                time.sleep(1)
+        dismiss()
+        print(arch,"R116_CUE",guard(embedded)==cue_guard,snapshot(embedded).get("CUESHEET")==cue_meta["CUESHEET"],flush=True)
+        assert snapshot(embedded).get("CUESHEET")==cue_meta["CUESHEET"] and content(embedded)==cue_content
+        if guard(embedded)!=cue_guard:
+            compare_plan(embedded,rows,cue_meta)
         settings=page(7)
         apply_page(settings)
         account("remove")
