@@ -244,20 +244,47 @@ def run(record, guards):
                     match=wait("pair",lambda:dialog(2534),90)
                     time.sleep(3)
                     return match
+                def request_cover(pv):
+                    assert media.resolve().parent==folder and folder.parent==root
+                    if by_id(pv,1010).send_message(240):
+                        press(pv,1010)
+                    assert not by_id(pv,1010).send_message(240)
+                    by_id(pv,1188).post_message(245)
+                def outcome():
+                    for x in windows():
+                        if x.window_text() in ("Discogger: review incomplete artwork request","Discogger - Confirm separate cover"):
+                            assert (x.send_message(0x400)&65535)==7
+                            assert FLAC(media)["discogs_release_id"]==["38012673"]
+                            by_id(x,6).click_input()
+                            wait("confirmed",lambda:not user.IsWindow(x.handle))
+                    return error_box() or next(folder.glob("cover.*"),None)
                 match=match_one()
                 with disconnected(exe):
                     press(match,1170)
-                    wait("offline preview",lambda:dialog(1175) or error_box(),75)
-                    time.sleep(12)
-                    pv=dialog(1175)
-                    assert error_box() or (pv and not by_id(pv,1175).send_message(0x173,0,0))
+                    pv=wait("cached preview",lambda:dialog(1175),75)
+                    wait("cached thumb",lambda:by_id(pv,1175).send_message(0x173,0,0))
+                    assert pkg.digest(media.read_bytes())==original
+                    request_cover(pv)
+                    wait("offline full image",outcome,100)
+                    assert error_box() and not list(folder.glob("cover.*"))
                     tidy()
+                meta=FLAC(media)
+                assert meta.info.md5_signature==audio and meta["discogs_release_id"]==["38012673"]
+                saved=(pkg.digest(media.read_bytes()),media.stat().st_mtime_ns)
+                print(arch,"R118_IMAGE_FAILURE_SAFE",flush=True)
                 match=match_one()
                 press(match,1170)
                 pv=wait("preview recovered",lambda:dialog(1175),90)
                 wait("image recovered",lambda:by_id(pv,1175).send_message(0x173,0,0),75)
+                request_cover(pv)
+                picture=wait("cover recovered",outcome,90)
+                assert isinstance(picture,Path)
+                time.sleep(2)
+                from PIL import Image
+                with Image.open(picture) as image:
+                    image.verify()
                 tidy()
-                assert pkg.digest(media.read_bytes())==original and not list(folder.glob("cover.*"))
+                assert saved==(pkg.digest(media.read_bytes()),media.stat().st_mtime_ns)
                 print(arch,"R118_IMAGE_RECOVERED",flush=True)
                 account("remove")
                 close(main)
