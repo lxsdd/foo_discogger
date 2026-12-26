@@ -1771,6 +1771,11 @@ void run_disposable_sidecar_artwork_qa() {
     };
     abort_callback_dummy abort;
     discogger_write_safety::artwork_journal sidecar_journal;
+    if (discogger_decodable_artwork(buffer_for("<html>error</html>")) ||
+        discogger_decodable_artwork(buffer_for("\xff\xd8" "broken image data")) ||
+        discogger_decodable_artwork(buffer_for("\x89PNG\r\n\x1a\nbroken image data")) ||
+        discogger_decodable_artwork(buffer_for("not a supported image format")))
+        throw std::runtime_error("Invalid network artwork accepted.");
     auto original_buffer = buffer_for(original);
     const auto original_time = std::filesystem::last_write_time(sidecar);
     qa_sidecar_artwork_stage = "first-noop";

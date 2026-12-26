@@ -583,10 +583,11 @@ def run(record, guards):
         cue_content=content(embedded)
         pv=open_preview(embedded)
         rows=plan(pv)
-        if not by_id(pv,1010).send_message(240):
+        if by_id(pv,1010).send_message(240):
             press(pv,1010)
+        assert not by_id(pv,1010).send_message(240)
         by_id(pv,1188).post_message(0xf5)
-        wait("embedded result",lambda:not user.IsWindow(pv.handle) or any("exception" in x.window_text().lower() for x in windows()),50)
+        wait("embedded result",lambda:any("exception" in x.window_text().lower() for x in windows()),50)
         time.sleep(3)
         for x in windows():
             if "exception" in x.window_text().lower():
@@ -595,8 +596,7 @@ def run(record, guards):
         dismiss()
         print(arch,"R116_CUE",guard(embedded)==cue_guard,snapshot(embedded).get("CUESHEET")==cue_meta["CUESHEET"],flush=True)
         assert snapshot(embedded).get("CUESHEET")==cue_meta["CUESHEET"] and content(embedded)==cue_content
-        if guard(embedded)!=cue_guard:
-            compare_plan(embedded,rows,cue_meta)
+        assert guard(embedded)==cue_guard and not list(folder.glob("cover.*"))
         settings=page(7)
         apply_page(settings)
         account("remove")

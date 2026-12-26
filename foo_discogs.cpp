@@ -291,6 +291,10 @@ static const MemoryBlock& planned_artwork_bytes(const pfc::string8& url,
         discogs_interface->fetcher->fetch_url(url, "", buffer, abort, false);
         if (!buffer.get_ptr() || !buffer.get_count())
             throw foo_discogs_exception("Cannot prepare empty artwork data. No artwork writer started.");
+        abort.check();
+        if (!discogger_decodable_artwork(buffer))
+            throw foo_discogs_exception("Artwork is incomplete, unreadable or too large. No artwork was written. Retry the download.");
+        abort.check();
         found = cache.emplace(url, std::move(buffer)).first;
     }
     if (!found->second.get_ptr() || !found->second.get_count())

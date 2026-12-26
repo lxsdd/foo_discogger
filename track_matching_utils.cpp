@@ -607,6 +607,35 @@ imgpairs GenerateTmpBitmapsFromRealSize(pfc::string8 release_id, size_t pos,
 	return std::pair(std::pair(hIconSmall, nullptr), std::pair(hIconMini, nullptr));
 }
 
+// Network artwork must decode before any target is opened. Do not rely on
+// dimensions alone: GDI+ can accept a header and defer decoding the pixels.
+bool discogger_decodable_artwork(const MemoryBlock& buffer) {
+    const auto* data = buffer.get_ptr();
+    const auto n = buffer.get_count();
+    if (!data || n < 12 || n > 64u * 1024 * 1024) return false;
+    if (data[0] == 0xff && data[1] == 0xd8 &&
+        (data[n-2] != 0xff || data[n-1] != 0xd9)) return false;
+    if (!std::memcmp(data, "\x89PNG\r\n\x1a\n", 8) &&
+        std::memcmp(data+n-8, "IEND\xae\x42\x60\x82", 8)) return false;
+    GdiplusScope runtime;
+    struct input_stream {
+        IStream* value;
+        ~input_stream() { if (value) value->Release(); }
+    } source{SHCreateMemStream(data, static_cast<UINT>(n))};
+    if (!source.value) return false;
+    Gdiplus::Bitmap picture(source.value);
+    if (picture.GetLastStatus() != Gdiplus::Ok) return false;
+    const auto width = picture.GetWidth(), height = picture.GetHeight();
+    if (!width || !height || width > 16384 || height > 16384 ||
+        width > (32u * 1024 * 1024) / height) return false;
+    Gdiplus::Rect area(0,0,static_cast<INT>(width),static_cast<INT>(height));
+    Gdiplus::BitmapData pixels{};
+    if (picture.LockBits(&area,Gdiplus::ImageLockModeRead,PixelFormat32bppARGB,&pixels) != Gdiplus::Ok)
+        return false;
+    const bool ok = pixels.Scan0 != nullptr;
+    return picture.UnlockBits(&pixels) == Gdiplus::Ok && ok;
+}
+
 MemoryBlock MemoryBlockToPngIcon(const MemoryBlock& buffer) {
     if (!buffer.get_ptr() || !buffer.get_count() || buffer.get_count() > (std::numeric_limits<UINT>::max)()) return {};
     // Conversion can run without any preview/UI GDI+ scope. Own the runtime

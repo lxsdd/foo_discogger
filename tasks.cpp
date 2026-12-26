@@ -365,7 +365,13 @@ void write_tags_task::safe_run(threaded_process_status &p_status, abort_callback
     // physical file must never reach the generic metadata tag writer.
     discogger_require_physical_targets(m_tag_writer->m_finfo_manager->items);
     p_abort.check();
-	m_tag_writer->write_tags();
+    const auto& targets = m_tag_writer->m_finfo_manager->info_wrappers;
+    for (size_t i = 0; i < targets.get_count(); ++i) {
+        const auto& file = targets[i];
+        if (file && file->original_captured && file->original_info.meta_find("CUESHEET") != SIZE_MAX)
+            throw foo_discogs_exception("Embedded CUE sheet detected. This selection is read-only. No tags or artwork were submitted.");
+    }
+    m_tag_writer->write_tags();
     p_abort.check();
 
 }
