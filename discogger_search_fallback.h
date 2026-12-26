@@ -728,6 +728,13 @@ inline std::vector<fallback_candidate> build_fallback_plan(
         // well as featuring/x/×/vs credits; keep full source metadata.
         // A track title must never masquerade as a release_title.
         const std::string indexed_artist = release_discovery_artist(initial_artist);
+        // Comma-separated credits with a final conjunction often have no
+        // combined artist index. Try the first credit as a review-only hint.
+        const auto comma = indexed_artist.find(", ");
+        if (comma != std::string::npos && comma >= 2 &&
+            indexed_artist.find(" & ", comma + 2) != std::string::npos)
+            plan.push_back({"lead credit and release title (review required)",
+                "", "", indexed_artist.substr(0, comma), key});
         if (indexed_artist.size() >= 2)
             plan.push_back({"artist and release title (review required)",
                 "", "", indexed_artist, key});

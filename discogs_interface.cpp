@@ -849,7 +849,11 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
             p_status.set_item(status);
             pfc::string8 fallback_url("https://api.discogs.com/database/search");
             pfc::string8 fallback_params(fallback_query.c_str());
-            size_t fallback_max = HIWORD(CONF.query_max);
+            // Title-only matches fan out into unrelated artist lookups.
+            // Reject oversized optional sets before parsing or enrichment.
+            const size_t candidate_limit = candidate.artist_filter.empty() && candidate.title.empty()
+                ? (std::min)(size_t(25), max_to_abort) : max_to_abort;
+            size_t fallback_max = candidate_limit;
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
             discogger_live_search_qa::fallback_attempts.fetch_add(1);
             discogger_live_search_qa::worker_phase.store(3);
@@ -891,7 +895,7 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
                 budget.observe(false);
                 continue;
             }
-            if (fallback_max > max_to_abort) {
+            if (fallback_max > candidate_limit) {
                 staged_limit.reported_total = fallback_max;
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
                 discogger_live_search_qa::query_limit.fetch_add(1);

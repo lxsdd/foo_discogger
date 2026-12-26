@@ -8,6 +8,8 @@
 #include <vector>
 int main() {
     using namespace discogger_search;
+    const auto trio = build_fallback_plan("Alpha, Beta & Gamma", "Road Test", "");
+    assert(!trio.empty() && trio.front().artist_filter == "Alpha" && trio.front().release_title_filter == "Road Test");
     assert(build_fallback_plan("Quivver", "\xc3\x89P", "").empty());
     assert(build_fallback_plan("Matt Fax", "\xf0\x9f\x8e\xb5", "").empty());
     assert(!build_fallback_plan("Quivver", "\xc3\x89P", "Only You").empty());

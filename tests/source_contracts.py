@@ -439,7 +439,7 @@ assert "discogger_search::encode_fallback_query(candidate)" in search
 assert "search_query::TextToMap(fallback_expression, fallback_map)" not in search
 assert "fallback_params(fallback_query.c_str())" in search
 assert "percent_encode_search_value" in (root / "discogger_search_fallback.h").read_text(encoding="utf-8-sig")
-assert "if (fallback_max > max_to_abort)" in search
+assert "if (fallback_max > candidate_limit)" in search and "size_t fallback_max = candidate_limit;" in search
 assert 'fallback_presentation_query["artist="].first.clear();' in search
 assert '\n    presentation_query["artist="].first.clear();' not in search
 assert "used_broad_fallback = true;" in search
