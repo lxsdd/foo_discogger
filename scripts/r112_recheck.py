@@ -16,9 +16,9 @@ from mutagen.id3 import APIC, ID3, TALB, TBPM, TKEY, TIT2, TPE1, TRCK, TXXX
 from PIL import Image
 import soundfile as sf
 
-PACKAGE = "e2062f193040bd3ff89f6fc89054579d465eee3f2acf187a64e5e16f13b8642a"
-DLL = {"Win32":"7550a8c3511f58fa21042d42ca6d3b32a037d1e5a4f2934f3f5748856bd91c0b",
-       "x64":"0fa01fcf29e9ad66a8e76c9a50d20f5d0b1f8434e470509ab52ccf787e9f207a"}
+PACKAGE = "4bd838739450d6704c68c9d76086b97020e3f63dd916e2a6cee04cebaab5e53a"
+DLL = {"Win32":"25ff2de88000773fcc248ea0c3941522382d039c77091459c3ffba94268d7d32",
+       "x64":"26eed1ad3870940daa8db2eeac9ac89698a79359bf807e6321f635725e7e218c"}
 ROOT = Path(os.environ["RUNNER_TEMP"])
 
 
@@ -199,7 +199,45 @@ def search_regression(arch,exe,token,media,dialog,by_id,wait,press,close):
         print(arch,"R112_AUTO_RESULT",needle,flush=True)
         if index==0:
             # Replace a previous selection with a new search and verify no stale ID remains.
-            tree.roots()[0].select()
+            # Require two different editions of the same master. Never type an ID.
+            import re
+            def island_master():
+                return next((row for row in tree.roots() if "island" in row.text().lower()
+                             and re.search(r"\[m[0-9]+\]",row.text())),None)
+            if not island_master():
+                ref=http.client.HTTPSConnection("api.discogs.com",timeout=30)
+                try:
+                    ref.request("GET","/releases/28636",headers={"User-Agent":"DiscoggerHostTest/1.0",
+                                "Authorization":"Discogs token="+token})
+                    r=ref.getresponse()
+                    assert r.status==200
+                    artist_id=int(json.loads(r.read(1500000))["artists"][0]["id"])
+                finally:
+                    ref.close()
+                edit.set_edit_text("https://www.discogs.com/artist/"+str(artist_id))
+                by_id(w,1099).set_edit_text("")
+                time.sleep(.5)
+                press(w,1086)
+            master=wait("island master",island_master,70)
+            master.select()
+            tree.set_focus()
+            tree.type_keys("{RIGHT}",set_foreground=False)
+            def editions():
+                parent=island_master()
+                if not parent:
+                    return None
+                hits={}
+                for row in parent.children():
+                    identity=re.search(r"\[r([0-9]+)\]",row.text())
+                    if identity:
+                        hits[identity.group(1)]=row
+                return hits if len(hits)>1 else None
+            options=wait("island editions",editions,90)
+            ids=list(options)[:2]
+            for rid in (ids[0],ids[1],ids[0]):
+                options[rid].select()
+                wait("edition identity",lambda:by_id(w,1092).window_text().strip()==rid,10)
+            print(arch,"R112_EDITION_SWITCH_PASS",len(options),*ids,flush=True)
             time.sleep(.5)
             edit.set_edit_text("artist= Estiva & title= Via Balearia")
             by_id(w,1099).set_edit_text("")

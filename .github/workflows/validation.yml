@@ -427,7 +427,7 @@ jobs:
           Remove-Item Env:PACKAGE_KEY
           if ($key.Length -ne 32) { throw 'No session key' }
           $buf = [Text.StringBuilder]::new()
-          gh run view 51862276664 -R lxsdd/foo_discogger --log | ForEach-Object {
+          gh run view 51867813493 -R lxsdd/foo_discogger --log | ForEach-Object {
             if ($_ -match 'SEALED_DATA (\d+) ([a-zA-Z0-9+/=]+)\s*$') {
               if ($buf.Length -ne [int]$Matches[1]) { throw 'Invalid offset' }
               [void]$buf.Append($Matches[2])
@@ -439,10 +439,10 @@ jobs:
           $cipher = [byte[]]::new($plain.Length)
           [Array]::Copy($payload,412,$cipher,0,$plain.Length)
           $aes = [Security.Cryptography.AesGcm]::new($key,16)
-          $aes.Decrypt([byte[]]$payload[384..395],$cipher,[byte[]]$payload[396..411],$plain,[Text.Encoding]::ASCII.GetBytes('dc24f155cc1be6e6e6aae4fd8b2dfb7e5a67cd99'))
+          $aes.Decrypt([byte[]]$payload[384..395],$cipher,[byte[]]$payload[396..411],$plain,[Text.Encoding]::ASCII.GetBytes('60679087e9e2269cbb0e632da0ab191ca28e3d16'))
           $aes.Dispose()
           $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($plain))
-          if ($hash -ne 'E2062F193040BD3FF89F6FC89054579D465EEE3F2ACF187A64E5E16F13B8642A') { throw 'Archive mismatch' }
+          if ($hash -ne '4BD838739450D6704C68C9D76086B97020E3F63DD916E2A6CEE04CEBAAB5E53A') { throw 'Archive mismatch' }
           $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/discogger-download"
           [IO.File]::WriteAllBytes("$dir/foo_discogger_lxsdd_R112.fb2k-component",$plain)
           Write-Output "R112_VERIFIED $hash"
