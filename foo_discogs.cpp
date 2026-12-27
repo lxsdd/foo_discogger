@@ -282,12 +282,19 @@ const ReleaseDisc_ptr& foo_discogs::get_discogs_disc(const Release_ptr &release,
 
 // Each raw URL has one cache-owned buffer. Map references stay stable while
 // later images are inserted; per-operation preparations borrow them read-only.
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+static thread_local const MemoryBlock* qa_artwork_response = nullptr;
+#endif
 static const MemoryBlock& planned_artwork_bytes(const pfc::string8& url,
         std::map<pfc::string8, MemoryBlock>& cache, abort_callback& abort) {
     abort.check();
     auto found = cache.find(url);
     if (found == cache.end()) {
         MemoryBlock buffer;
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+        if (qa_artwork_response) buffer = *qa_artwork_response;
+        else
+#endif
         discogs_interface->fetcher->fetch_url(url, "", buffer, abort, false);
         if (!buffer.get_ptr() || !buffer.get_count())
             throw foo_discogs_exception("Cannot prepare empty artwork data. No artwork writer started.");
@@ -850,7 +857,12 @@ void foo_discogs::fetch_image(MemoryBlock &buffer, Image_ptr &image, abort_callb
 		pfc::string8 url = image->url;
 		use_api = false;
 
-		discogs_interface->fetcher->fetch_url(url, "", buffer, p_abort, use_api);
+		MemoryBlock received;
+        discogs_interface->fetcher->fetch_url(url, "", received, p_abort, use_api);
+        p_abort.check();
+        if (!discogger_decodable_artwork(received))
+            throw foo_discogs_exception("Artwork download was incomplete or invalid. Please retry.");
+        buffer = std::move(received);
 	}
 	catch (foo_discogs_exception) {
 		throw;
@@ -1105,5 +1117,6 @@ void foo_discogs::cui_v2_common_callback::on_font_changed(uint32_t changed_items
 
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
 void runner_preview_geometry(const std::filesystem::path& folder);
+thread_local size_t discogger_qa_writer_submissions = 0;
 #include "tests/native-media-writer-qa.inc"
 #endif

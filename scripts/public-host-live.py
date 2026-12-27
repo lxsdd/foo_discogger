@@ -93,6 +93,35 @@ def run(record, guards):
     audio=tags.info.md5_signature
     pristine=media.read_bytes()
     original=pkg.digest(pristine)
+    from mutagen.id3 import ID3
+    def plan(pv):
+        ui=Desktop(backend="uia").window(handle=pv.handle).wrapper_object()
+        rows={}
+        for item in ui.descendants(control_type="ListItem"):
+            name=item.window_text().upper()
+            from comtypes.gen import UIAutomationClient as UIA
+            desc=item.element_info.element.GetCurrentPropertyValue(UIA.UIA_LegacyIAccessibleDescriptionPropertyId) or ""
+            if name:
+                rows[name]=desc
+        assert len(rows)>=19 and "DISCOGS_RELEASE_ID" in rows
+        return rows
+    def snapshot(path):
+        if path.suffix==".flac":
+            return {k.upper():tuple(v) for k,v in FLAC(path).items()}
+        mapping=dict(TIT2="TITLE",TALB="ALBUM",TPE1="ARTIST",TPE2="ALBUM ARTIST",TRCK="TRACKNUMBER",
+                     TPOS="DISCNUMBER",TDRC="DATE",TCON="GENRE",TPUB="PUBLISHER",TKEY="KEY",TBPM="BPM",
+                     TSRC="ISRC",TCOM="COMPOSER",TCOP="COPYRIGHT",TENC="ENCODED BY",COMM="COMMENT")
+        out={}
+        for frame in ID3(path).values():
+            name=frame.desc.upper() if frame.FrameID=="TXXX" else mapping.get(frame.FrameID,frame.HashKey)
+            if frame.FrameID in ("TRCK","TPOS"):
+                parts=str(frame).split("/")
+                out[name]=(str(int(parts[0])),)
+                if len(parts)>1:
+                    out["TOTALTRACKS" if frame.FrameID=="TRCK" else "TOTALDISCS"]=(str(int(parts[1])),)
+            else:
+                out[name]=tuple(map(str,frame.text)) if hasattr(frame,"text") else (repr(frame),)
+        return out
     def windows():
         return desktop.windows(process=proc.pid,visible_only=True)
     def dialog(cid):
@@ -503,7 +532,7 @@ def run(record, guards):
             with sf.SoundFile(fresh, "w", samplerate=44100, channels=1, subtype="PCM_16") as out:
                 for _ in range(60):
                     out.buffer_write(bytes(88200),dtype="int16")
-            batches(arch,exe,token,dialog,by_id,wait,press,close)
+            batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot)
             search_regression(arch,exe,token,fresh,dialog,by_id,wait,press,close)
             untouched=pkg.digest(fresh.read_bytes())
             for performer,album in [("Portishead","Dummy"),("Miles Davis","Kind Of Blue"),
@@ -651,34 +680,6 @@ def run(record, guards):
         from r112_recheck import fixture,content
         from mutagen.id3 import ID3,TPE1,TALB
         from PIL import Image
-        def plan(pv):
-            ui=Desktop(backend="uia").window(handle=pv.handle).wrapper_object()
-            rows={}
-            for item in ui.descendants(control_type="ListItem"):
-                name=item.window_text().upper()
-                from comtypes.gen import UIAutomationClient as UIA
-                desc=item.element_info.element.GetCurrentPropertyValue(UIA.UIA_LegacyIAccessibleDescriptionPropertyId) or ""
-                if name:
-                    rows[name]=desc
-            assert len(rows)>=19 and "DISCOGS_RELEASE_ID" in rows
-            return rows
-        def snapshot(path):
-            if path.suffix==".flac":
-                return {k.upper():tuple(v) for k,v in FLAC(path).items()}
-            mapping=dict(TIT2="TITLE",TALB="ALBUM",TPE1="ARTIST",TPE2="ALBUM ARTIST",TRCK="TRACKNUMBER",
-                         TPOS="DISCNUMBER",TDRC="DATE",TCON="GENRE",TPUB="PUBLISHER",TKEY="KEY",TBPM="BPM",
-                         TSRC="ISRC",TCOM="COMPOSER",TCOP="COPYRIGHT",TENC="ENCODED BY",COMM="COMMENT")
-            out={}
-            for frame in ID3(path).values():
-                name=frame.desc.upper() if frame.FrameID=="TXXX" else mapping.get(frame.FrameID,frame.HashKey)
-                if frame.FrameID in ("TRCK","TPOS"):
-                    parts=str(frame).split("/")
-                    out[name]=(str(int(parts[0])),)
-                    if len(parts)>1:
-                        out["TOTALTRACKS" if frame.FrameID=="TRCK" else "TOTALDISCS"]=(str(int(parts[1])),)
-                else:
-                    out[name]=tuple(map(str,frame.text)) if hasattr(frame,"text") else (repr(frame),)
-            return out
         def compare_plan(path,rows,old):
             new=snapshot(path)
             delta={k:v for k,v in new.items() if old.get(k)!=v}

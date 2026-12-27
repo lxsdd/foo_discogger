@@ -1408,6 +1408,7 @@ void run_disposable_stale_disk_qa() {
     metadb_handle_list identity_targets;
     identity_targets.add_item(metadb::get()->handle_create(identity_url.c_str(), 0));
     auto identity_manager = std::make_shared<file_info_manager>(identity_targets);
+    const auto submissions_before = discogger_qa_writer_submissions;
     const auto stage_identity_noop = [&] {
         if (!identity_manager->read_infos()) throw std::runtime_error("Cannot read identity snapshot MP3");
         identity_manager->invalidate_all();
@@ -1421,6 +1422,8 @@ void run_disposable_stale_disk_qa() {
         identity_manager->write_infos([&] { unchanged_callback = true; }, std::move(lease));
     }
     if (!unchanged_callback) throw std::runtime_error("Unchanged identity no-op was rejected");
+    if (discogger_qa_writer_submissions != submissions_before)
+        throw std::runtime_error("Unchanged physical target submitted to writer");
     stage_identity_noop();
     const auto identity_bytes = discogger_native_identity_qa::read(identity_file);
     const auto identity_time = std::filesystem::last_write_time(identity_file);
@@ -1666,6 +1669,46 @@ void run_disposable_partial_write_audit_qa() {
     if (!denied)
         throw std::runtime_error("Partial-commit path retained obsolete write approval.");
 
+    // Retry on a disposable clone so other acceptance stages keep their baseline.
+    const auto completed = folder / filenames[0];
+    const auto bytes = discogger_native_identity_qa::read(completed);
+    const auto stamp = std::filesystem::last_write_time(completed);
+    const auto unresolved = folder / "retry-second.flac";
+    std::filesystem::copy_file(folder / filenames[1], unresolved);
+    const auto retry_url = "file://" + discogger_native_identity_qa::utf8_path(unresolved);
+    const auto saved = discogger_native_identity_qa::read(unresolved);
+    const auto saved_time = std::filesystem::last_write_time(unresolved);
+    HANDLE lock_file = CreateFileW(unresolved.c_str(), GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (lock_file == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot lock retry fixture");
+    HANDLE attempt = CreateFileW(unresolved.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    const auto reason = GetLastError();
+    CloseHandle(lock_file);
+    if (attempt != INVALID_HANDLE_VALUE) CloseHandle(attempt);
+    if (attempt != INVALID_HANDLE_VALUE || reason != ERROR_SHARING_VIOLATION ||
+        discogger_native_identity_qa::read(unresolved) != saved ||
+        std::filesystem::last_write_time(unresolved) != saved_time)
+        throw std::runtime_error("Locked target not protected");
+    input_entry::g_open_for_info_write(writer, nullptr, retry_url.c_str(), abort);
+    file_info_impl retry;
+    writer->get_info(0, retry, abort);
+    retry.meta_set("DISCOGGER_QA_PARTIAL", "SECOND");
+    writer->set_info(0, retry, abort);
+    writer->commit(abort);
+    writer.release();
+    {
+        service_ptr_t<input_info_reader> verify;
+        input_entry::g_open_for_info_read(verify, nullptr, retry_url.c_str(), abort);
+        file_info_impl physical;
+        verify->get_info(0, physical, abort);
+        const auto value = physical.meta_get("DISCOGGER_QA_PARTIAL", 0);
+        if (!value || std::strcmp(value, "SECOND") ||
+            discogger_native_identity_qa::read(completed) != bytes ||
+            std::filesystem::last_write_time(completed) != stamp)
+            throw std::runtime_error("Partial retry mismatch");
+    }
+    std::filesystem::remove(unresolved);
     const auto marker = folder / "qa-injected-partial-audit.txt";
     if (std::filesystem::exists(marker))
         throw std::runtime_error("Partial audit marker unexpectedly exists.");
@@ -1776,6 +1819,17 @@ void run_disposable_sidecar_artwork_qa() {
         discogger_decodable_artwork(buffer_for("\x89PNG\r\n\x1a\nbroken image data")) ||
         discogger_decodable_artwork(buffer_for("not a supported image format")))
         throw std::runtime_error("Invalid network artwork accepted.");
+    for (const auto& invalid : {std::string("invalid image response"), std::string("\xff\xd8truncated jpeg")}) {
+        auto body = buffer_for(invalid);
+        std::map<pfc::string8, MemoryBlock> pending;
+        struct reset_response { ~reset_response() { qa_artwork_response = nullptr; } } reset;
+        qa_artwork_response = &body;
+        bool rejected = false;
+        try { planned_artwork_bytes("https://example.invalid/art.jpg", pending, abort); }
+        catch (const foo_discogs_exception&) { rejected = true; }
+        if (!rejected || !pending.empty())
+            throw std::runtime_error("Broken artwork entered the preparation cache");
+    }
     auto original_buffer = buffer_for(original);
     const auto original_time = std::filesystem::last_write_time(sidecar);
     qa_sidecar_artwork_stage = "first-noop";

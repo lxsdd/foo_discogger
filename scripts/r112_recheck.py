@@ -311,7 +311,7 @@ def search_regression(arch,exe,token,media,dialog,by_id,wait,press,close):
         assert digest(sample)==prior
         print(arch,"R112_GUIDED_PASS",needle,flush=True)
 
-def batches(arch,exe,token,dialog,by_id,wait,press,close):
+def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot):
     tracks=titles(token)
     for name in ("mp3","mixed","short-mixed"):
         print(arch,"R112_START",name,flush=True)
@@ -325,6 +325,14 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close):
             ext="flac" if name!="mp3" and i%2==0 else "mp3"
             src=originals/f"{i:02}.{ext}"
             fixture(src,i,title,name=="short-mixed")
+            if ext=="mp3":
+                meta=ID3(src)
+                meta.add(TXXX(encoding=3,desc="QA_UNICODE",text=["München 東京"]))
+                meta.save(src)
+            else:
+                meta=FLAC(src)
+                meta["qa_unicode"]="München 東京"
+                meta.save()
             copy=work/src.name
             copy.write_bytes(src.read_bytes())
             copies.append(copy)
@@ -336,6 +344,8 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close):
         if name!="short-mixed":
             assert all(v[2]>512 for v in before.values())
         baseline={p:digest(p) for p in originals.iterdir()}
+        pristine={p:p.stat().st_mtime_ns for p in baseline}
+        previous={p:snapshot(p) for p in copies}
         args=" ".join('"'+str(p)+'"' for p in copies)
         for route in ["Tagging/Discogger/","Discogger/",""]:
             subprocess.run(f'"{exe}" /context_command:"{route}Search Discogs..." '+args,
@@ -356,6 +366,7 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close):
         wait("batch skip artwork",lambda:by_id(preview,1010).send_message(240))
         assert set(work.iterdir())==set(copies)|{cue} and guard==(digest(cue),cue.stat().st_mtime_ns)
         assert all(not p.is_symlink() and digest(p)==baseline[originals/p.name] for p in copies)
+        approved=plan(preview)
         by_id(preview,1188).click_input()
         wait("all copies written",lambda:all(digest(p)!=baseline[originals/p.name] for p in copies),85)
         time.sleep(3)
@@ -367,6 +378,31 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close):
         for i,(p,title) in enumerate(zip(copies,tracks),1):
             assert content(p)==before[p.name]
             readback(p,i,title)
+            assert all(q.stat().st_mtime_ns==stamp for q,stamp in pristine.items())
+            old=previous[p]
+            current=snapshot(p)
+            assert old.keys()<=current.keys() and current["QA_UNICODE"]==("München 東京",)
+            aliases={"ALBUMARTIST":"ALBUM ARTIST","DISCTOTAL":"TOTALDISCS","TRACKTOTAL":"TOTALTRACKS"}
+            for key,values in current.items():
+                if old.get(key)==values:
+                    continue
+                field=aliases.get(key,key)
+                if field=="REPLAYGAIN_TRACK_GAIN":
+                    assert float(values[0].split()[0])==float(old[key][0].split()[0])
+                    continue
+                assert field in approved, "unapproved field "+field
+                shown=approved[field].removeprefix("Value(s): ").strip()
+                if field=="TRACKNUMBER":
+                    assert int(values[0])==i
+                elif field=="TITLE":
+                    assert title.casefold() in values[0].casefold()
+                elif field in ("DISCNUMBER","TOTALDISCS","TOTALTRACKS"):
+                    assert int(values[0])==(7 if field=="TOTALTRACKS" else 1)
+                else:
+                    if not all(v in shown for v in values):
+                        print(arch,"R121_DIFF",field,len(shown),len(values),flush=True)
+                        raise AssertionError("unapproved value")
+        print(arch,"R121_BATCH",name,len(copies),len(approved),flush=True)
         print(arch,"R112_BATCH_PASS",name,len(copies),"tags audio pictures originals",flush=True)
 
 

@@ -299,6 +299,10 @@ void file_info_manager::write_infos(std::function<void()> after_success,
             service_ptr_t<write_tags_completion> callback =
                 new service_impl_t<write_tags_completion>(
                     std::move(after_success), std::move(write_lease), std::move(keep_alive), payload);
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+            extern thread_local size_t discogger_qa_writer_submissions;
+            ++discogger_qa_writer_submissions;
+#endif
             api->update_info_async_simple(
                 pfc::list_const_array_t<metadb_handle_ptr, const pfc::array_t<metadb_handle_ptr>&>(payload->items_to_update, outptr),
                 pfc::list_const_array_t<const file_info*, const pfc::array_t<const file_info*>&>(payload->infos_to_write, outptr),
