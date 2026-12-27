@@ -1535,7 +1535,13 @@ void run_disposable_partial_write_audit_qa() {
         !std::filesystem::is_directory(folder))
         throw std::runtime_error("Unsafe partial write audit directory.");
 
-    const char* filenames[] = {"synthetic-metadata.mp3", "synthetic-embedded.flac"};
+    // Create the disposable second target BEFORE it becomes part of the selection.
+    const auto source_flac = folder / "synthetic-embedded.flac";
+    if (!std::filesystem::is_regular_file(source_flac) || std::filesystem::is_symlink(source_flac))
+        throw std::runtime_error("Unsafe partial recovery source");
+    const auto unresolved = folder / "retry-second.flac";
+    std::filesystem::copy_file(source_flac, unresolved);
+    const char* filenames[] = {"synthetic-metadata.mp3", "retry-second.flac"};
     metadb_handle_list selection;
     std::string paths[2];
     for (size_t i = 0; i < 2; ++i) {
@@ -1669,13 +1675,11 @@ void run_disposable_partial_write_audit_qa() {
     if (!denied)
         throw std::runtime_error("Partial-commit path retained obsolete write approval.");
 
-    // Retry on a disposable clone so other acceptance stages keep their baseline.
+    // The failed selection is retained. Retry only its unresolved physical member.
     const auto completed = folder / filenames[0];
     const auto bytes = discogger_native_identity_qa::read(completed);
     const auto stamp = std::filesystem::last_write_time(completed);
-    const auto unresolved = folder / "retry-second.flac";
-    std::filesystem::copy_file(folder / filenames[1], unresolved);
-    const auto retry_url = "file://" + discogger_native_identity_qa::utf8_path(unresolved);
+    const auto& retry_url = paths[1];
     const auto saved = discogger_native_identity_qa::read(unresolved);
     const auto saved_time = std::filesystem::last_write_time(unresolved);
     HANDLE lock_file = CreateFileW(unresolved.c_str(), GENERIC_READ, FILE_SHARE_READ,
@@ -1708,12 +1712,17 @@ void run_disposable_partial_write_audit_qa() {
             std::filesystem::last_write_time(completed) != stamp)
             throw std::runtime_error("Partial retry mismatch");
     }
+    const auto after_retry = discogger_audit_failed_write(payload);
+    if (after_retry.count() != 2 || after_retry.requested != 2 || after_retry.original ||
+        after_retry.unreadable || after_retry.divergent)
+        throw std::runtime_error("Retry did not reconcile both original targets");
     std::filesystem::remove(unresolved);
     const auto marker = folder / "qa-injected-partial-audit.txt";
     if (std::filesystem::exists(marker))
         throw std::runtime_error("Partial audit marker unexpectedly exists.");
     std::ofstream out(marker);
     if (!out) throw std::runtime_error("Cannot record partial audit marker.");
+    out << "RETRY_BOTH_REQUESTED=PASS\n";
     out << "FIRST=REQUESTED\nSECOND=ORIGINAL\nSNAPSHOTS=REVOKED\n";
     out << "IDENTITY_READBACK=PASS\nMP3_IDENTITY=" << (mp3_rebound ? "REBOUND" : "RETAINED")
         << "\nFLAC_IDENTITY=RETAINED\nDISTINCT_COPY=REBOUND\nMISSING_WITNESS=UNVERIFIED\n";

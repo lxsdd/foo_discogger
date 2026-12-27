@@ -7,6 +7,9 @@
 namespace discogger_help {
 struct hint { int page, control; const wchar_t* text; };
 inline constexpr hint hints[] = {
+    {IDD_DIALOG_CONF, IDC_SYNTAX_HELP, L"Open help for formatting expressions used in Discogger settings."},
+    {IDD_DIALOG_TAG_MAPPINGS, IDC_SYNTAX_HELP, L"Check the formatting syntax before editing a tag mapping."},
+    {IDD_DIALOG_FIND_RELEASE, IDC_STATIC_FIND_REL_STATS, L"Artist details are available when an artist is selected."},
     {IDD_DIALOG_PROMPT, IDC_PROMPT_EDIT, L"Enter the requested value. Cancel stops this prompt."},
     {IDD_DIALOG_PROMPT, IDOK, L"Accept the entered value and close this window."},
     {IDD_DIALOG_PROMPT, IDCANCEL, L"Close without applying pending changes."},

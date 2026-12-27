@@ -1,7 +1,14 @@
 # Clean Windows build dependency audit (2026-10-18)
 
-Status: BLOCKED. Portable C++ tests and SDK integrity checks do not
-establish that the complete Win32/x64 Discogger component compiles.
+Historical audit, superseded for the reviewed public runner configuration.
+
+[Validation run 52155797512](https://github.com/lxsdd/foo_discogger/actions/runs/52155797512)
+built both regular DLLs from 9cd85023f3cc80df2de253a9e9a9064c4ced7652,
+tested the predecessor upgrade, and exercised the package in both hosts.
+The authoritative dependency setup and pin checks live in validation.yml
+and its SDK preparation scripts. A successful clean build is repeatability
+evidence only. Byte-identical reproducibility has not been established.
+The original local checkout findings follow.
 
 The current solution/project expects these directories outside the
 repository checkout:

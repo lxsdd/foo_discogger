@@ -1004,7 +1004,7 @@ FILE "synthetic-side-b.wav" WAVE
         Start-Sleep -Milliseconds 250
         if(Test-Path -LiteralPath $partialMarker -PathType Leaf){
             $proof=Get-Content -LiteralPath $partialMarker -Raw
-            if($proof.Contains('FIRST=REQUESTED') -and $proof.Contains('SECOND=ORIGINAL') -and
+            if($proof.Contains('RETRY_BOTH_REQUESTED=PASS') -and $proof.Contains('FIRST=REQUESTED') -and $proof.Contains('SECOND=ORIGINAL') -and
                $proof.Contains('SNAPSHOTS=REVOKED') -and $proof.Contains('IDENTITY_READBACK=PASS') -and
                ($proof.Contains('MP3_IDENTITY=RETAINED') -or $proof.Contains('MP3_IDENTITY=REBOUND')) -and
                $proof.Contains('FLAC_IDENTITY=RETAINED') -and $proof.Contains('DISTINCT_COPY=REBOUND') -and

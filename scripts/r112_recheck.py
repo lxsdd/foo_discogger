@@ -419,7 +419,7 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot):
                     import re
                     def logical(value):
                         return re.sub(r"\s*;\s*", ";",value.strip())
-                    if not all(logical(v) in logical(shown) for v in values):
+                    if logical(";".join(values)) != logical(shown.removeprefix("(multiple values) ")):
                         if field in ("DISCOGS_CATALOG","DISCOGS_LABEL","DISCOGS_LABEL_ID","STYLE","GENRE"):
                             print(arch,"R121_PUBLIC_FIELD",field,repr(shown),repr(values),flush=True)
                         print(arch,"R121_DIFF",field,len(shown),len(values),flush=True)

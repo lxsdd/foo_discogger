@@ -526,6 +526,22 @@ def run(record, guards):
                 samples.sort()
                 print(arch,"R123_WARM",len(samples),"median_ms",round((samples[14]+samples[15])/2,2),
                       "p95_ms",round(samples[28],2),"reads",counts,flush=True)
+                # Bypass memory with the actual Shift+Search command and require the same edition again.
+                from pywinauto.keyboard import send_keys
+                w.set_focus()
+                field.set_edit_text("123456")
+                try:
+                    send_keys("{VK_SHIFT down}")
+                    button.click_input()
+                finally:
+                    send_keys("{VK_SHIFT up}")
+                assert not field.window_text().strip()
+                wait("explicit refresh",lambda:button.is_enabled() and
+                     re.search(r"network [1-9]\d*\]",stats.window_text()) and
+                     any("[r38012673]" in n.text() for n in t.roots()),90)
+                print(arch,"R125_REFRESH_PASS",flush=True)
+                button.send_message(245)
+                wait("rewarm",lambda:button.is_enabled() and "network 0]" in stats.window_text() and t.send_message(0x1105)>0,90)
                 print(arch,"R124_SEARCH",user.GetDpiForWindow(w.handle),
                       [(c.control_id(),int(c.is_enabled())) for c in w.children() if c.is_visible()],flush=True)
             timings=[]
@@ -581,6 +597,89 @@ def run(record, guards):
                 assert hits and not initial
                 close(w)
                 assert pkg.digest(fresh.read_bytes())==untouched
+            # Select independent multi-disc editions by actual API track layout.
+            from urllib.parse import urlencode
+            import http.client
+            def public_record(endpoint):
+                conn=http.client.HTTPSConnection("api.discogs.com",timeout=30)
+                try:
+                    conn.request("GET",endpoint,headers={"User-Agent":"DiscoggerHostTest/1.0",
+                        "Authorization":"Discogs token="+token})
+                    r=conn.getresponse()
+                    assert r.status==200
+                    return json.loads(r.read(3000000))
+                finally:
+                    conn.close()
+            for artist,album,discs in [("Pink Floyd","The Wall",2),("Genesis","Platinum Collection",3)]:
+                data=public_record("/database/search?"+urlencode(dict(type="release",artist=artist,
+                    release_title=album,format="CD",per_page=50)))
+                selected=None
+                attempts=0
+                for hit in data["results"]:
+                    if hit.get("formats") and not any(x.get("name")=="CD" and str(x.get("qty"))==str(discs) for x in hit.get("formats",[])):
+                        continue
+                    rec=public_record("/releases/"+str(hit["id"]))
+                    attempts+=1
+                    pieces=[t for t in rec["tracklist"] if t["type_"]=="track"]
+                    pos=[re.fullmatch(r"(?:CD)?(\d+)[.-](\d+)",t["position"],re.I) for t in pieces]
+                    if pos and all(pos) and len(pieces)<80:
+                        keys=[tuple(map(int,m.groups())) for m in pos]
+                        if (set(d for d,i in keys)==set(range(1,discs+1)) and keys==sorted(set(keys))
+                            and all(i==1+sum(pd==d for pd,pi in keys[:n]) for n,(d,i) in enumerate(keys))):
+                            selected=(rec,pieces,keys)
+                            break
+                    if attempts>=4:
+                        break
+                if selected is None:
+                    print(arch,"R125_LAYOUT_BLOCKED",discs,attempts,flush=True)
+                    continue
+                rec,pieces,keys=selected
+                print(arch,"R125_LAYOUT",discs,rec["id"],len(keys),flush=True)
+                files=[]
+                for idx,((d,i),piece) in enumerate(zip(keys,pieces)):
+                    target=folder/f"edition-{discs}-{idx:03}.flac"
+                    target.write_bytes(fresh.read_bytes())
+                    tags=FLAC(target)
+                    tags["title"]=piece["title"]
+                    tags["artist"]=artist
+                    tags["album"]=rec["title"]
+                    tags["discnumber"]=str(d)
+                    tags["tracknumber"]=str(i)
+                    tags["discogs_release_id"]=str(rec["id"])
+                    tags.save()
+                    files.append(target)
+                def protected():
+                    return [(pkg.digest(x.read_bytes()),x.stat().st_mtime_ns) for x in files]
+                untouched_set=protected()
+                for route in ["Tagging/Discogger/","Discogger/",""]:
+                    subprocess.run([str(exe),"/context_command:"+route+"Search Discogs...",*map(str,files)],
+                                   cwd=home,check=True,timeout=20)
+                    time.sleep(1.5)
+                    if dialog(1083): break
+                entry=wait("edition search",lambda:dialog(1083))
+                by_id(entry,1092).set_edit_text(str(rec["id"]))
+                press(entry,1198)
+                match=wait("edition matching",lambda:dialog(2534),90)
+                time.sleep(3)
+                for key,index in [("{HOME}",0),("{END}",-1)]:
+                    for cid in (1004,1002):
+                        item=by_id(match,cid)
+                        item.set_focus()
+                        item.type_keys(key,set_foreground=False)
+                    press(match,2534)
+                    review=wait("edition comparison",lambda:dialog(2536))
+                    values=by_id(review,2536).window_text().casefold()
+                    d,i=keys[index]
+                    label=pieces[index]["title"].strip().casefold()
+                    assert "current discogs release: "+str(rec["id"]) in values
+                    assert f"disc {d}, row {i} " in values
+                    assert "discogs title: "+label in values and "local title: "+label in values
+                    close(review)
+                    wait("edition review closed",match.is_enabled)
+                close(match)
+                if dialog(1083): close(dialog(1083))
+                assert protected()==untouched_set
+                print(arch,"R125_LAYOUT_REVIEW_PASS",discs,len(keys),flush=True)
             account("remove")
             close(main)
             proc.wait(25)
