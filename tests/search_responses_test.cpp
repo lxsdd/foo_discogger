@@ -56,13 +56,48 @@ int main() {
     {
         session s(cache, "same", token);
         require(!s.lookup("old"));
+        s.stage("keep","old",now);
+        s.commit(now);
+    }
+    {
+        session s(cache, "same", token);
+        s.stage("keep","new",now+std::chrono::seconds(1));
         s.stage("large", std::string(response_store::capacity, 'x'));
+        s.commit(now+std::chrono::seconds(1));
+    }
+    {
+        session s(cache, "same", token);
+        require(*s.lookup("keep",now+std::chrono::seconds(1))=="old");
         for (int i=0; i<257; ++i) s.stage(std::to_string(i), "x", now);
         s.commit(now);
     }
     {
         session s(cache, "same", token);
-        require(!s.lookup("large") && !s.lookup("256") && bool(s.lookup("255")));
+        require(!s.lookup("large") && !s.lookup("256") && !s.lookup("255") && !s.lookup("0"));
+    }
+    for (int failure=0; failure<3; ++failure) {
+        cache.clear();
+        {
+            session s(cache, "same", token);
+            s.stage("a","first",now);
+            s.stage("b","next",now+std::chrono::seconds(1));
+            if (failure==1) s.stage("a","conflict",now);
+            if (failure==2) s.stage("c","",now);
+            s.commit(failure==0 ? end : now+std::chrono::seconds(1));
+        }
+        session s(cache, "same", token);
+        require(!s.lookup("a",end) && !s.lookup("b",end));
+    }
+    cache.clear();
+    {
+        session s(cache,"boundary",token);
+        for (int i=0; i<256; ++i) s.stage(std::to_string(i),"x",now);
+        s.stage("0","x",now);
+        s.commit(now);
+    }
+    {
+        session s(cache,"boundary",token);
+        for (int i=0; i<256; ++i) require(bool(s.lookup(std::to_string(i),now)));
     }
     for (int mode = 0; mode < 3; ++mode) {
         std::array<long long,30> times{};

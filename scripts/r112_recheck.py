@@ -313,6 +313,7 @@ def search_regression(arch,exe,token,media,dialog,by_id,wait,press,close):
 
 def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot):
     tracks=titles(token)
+    by_position={}
     for name in ("mp3","mixed","short-mixed"):
         print(arch,"R112_START",name,flush=True)
         originals=exe.parent.parent/(name+"-originals")
@@ -383,6 +384,22 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot):
             current=snapshot(p)
             assert old.keys()<=current.keys() and current["QA_UNICODE"]==("München 東京",)
             aliases={"ALBUMARTIST":"ALBUM ARTIST","DISCTOTAL":"TOTALDISCS","TRACKTOTAL":"TOTALTRACKS"}
+            # Require equivalent logical output at the same track position across
+            # independent MP3, mixed-format and short-duration selections.
+            def canonical(record):
+                import re
+                return {aliases.get(k,k):tuple(v.strip() for raw in values for v in raw.split(";"))
+                        for k,values in record.items() if k.startswith("DISCOGS_") or k in
+                        ("TITLE","ARTIST","ALBUM","TRACKNUMBER","DATE","DISCNUMBER")}
+            physical=canonical(current)
+            assert int(physical["TRACKNUMBER"][0])==i and physical["DISCOGS_RELEASE_ID"]==("28636",)
+            if i in by_position:
+                differences=sorted(k for k in physical.keys()|by_position[i].keys() if physical.get(k)!=by_position[i].get(k))
+                if differences:
+                    print(arch,"R121_POSITION_DIFF",i,differences,flush=True)
+                    raise AssertionError("different metadata at same position")
+            else:
+                by_position[i]=physical
             for key,values in current.items():
                 if old.get(key)==values:
                     continue

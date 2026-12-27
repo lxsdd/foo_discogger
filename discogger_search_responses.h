@@ -94,8 +94,18 @@ public:
             return {};
         }
         void stage(const std::string& key, std::string_view body, clock::time_point now = clock::now()) {
-            if (failed || body.empty() || pending.size() >= max_rows ||
-                key.size() > capacity - staged || body.size() > capacity - staged - key.size()) return;
+            if (failed) return;
+            const auto prior = pending.find(key);
+            if (prior != pending.end()) {
+                if (*prior->second.text != body) reject();
+                return;
+            }
+            // Never publish just the prefix of an oversized response set.
+            if (body.empty() || pending.size() >= max_rows ||
+                key.size() > capacity - staged || body.size() > capacity - staged - key.size()) {
+                reject();
+                return;
+            }
             if (pending.emplace(key, entry{std::make_shared<const std::string>(body), now}).second)
                 staged += key.size() + body.size();
         }
@@ -104,7 +114,11 @@ public:
             std::lock_guard<std::mutex> lock(store.guard);
             if (epoch != store.generation) return;
             for (const auto& pair : pending) {
-                if (!fresh(pair.second, now)) continue;
+                if (!fresh(pair.second, now)) return;
+                const auto saved = store.rows.find(pair.first);
+                if (saved != store.rows.end() && saved->second.created > pair.second.created) return;
+            }
+            for (const auto& pair : pending) {
                 auto existing = store.rows.find(pair.first);
                 if (existing != store.rows.end()) {
                     if (existing->second.created >= pair.second.created) continue;

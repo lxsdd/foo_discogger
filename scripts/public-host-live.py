@@ -495,10 +495,45 @@ def run(record, guards):
                     close(dialog(1083))
                 check(before==pkg.digest(copy.read_bytes()),"review wrote")
                 print(arch,"R112_REVIEW_PASS",expected,flush=True)
+            def warm_samples(w,t):
+                # No release navigation, fixed selection, no deliberate sleeps in timing.
+                button=by_id(w,1086)
+                field=by_id(w,1092)
+                stats=by_id(w,1011)
+                query=by_id(w,1083)
+                original_query=query.window_text()
+                assert "estiva" in original_query.lower()
+                wait("warm seed",lambda:t.send_message(0x1105)>0 and "memory " in stats.window_text(),90)
+                samples=[]
+                for iteration in range(30):
+                    wait("warm search ready",button.is_enabled)
+                    field.set_edit_text("123456")
+                    assert field.window_text()=="123456"
+                    started=time.perf_counter_ns()
+                    button.send_message(245)
+                    assert not field.window_text().strip()
+                    deadline=time.monotonic()+15
+                    while time.monotonic()<deadline:
+                        reads=re.search(r"memory (\d+), disk (\d+), network (\d+)",stats.window_text())
+                        if reads and button.is_enabled() and t.send_message(0x1105)>0:
+                            counts=tuple(map(int,reads.groups()))
+                            assert counts[0]>0 and counts[2]==0
+                            if any("[r38012673]" in n.text() for n in t.roots()):
+                                samples.append((time.perf_counter_ns()-started)/1.e6)
+                                break
+                        time.sleep(.005)
+                    assert len(samples)==iteration+1 and query.window_text()==original_query
+                samples.sort()
+                print(arch,"R123_WARM",len(samples),"median_ms",round((samples[14]+samples[15])/2,2),
+                      "p95_ms",round(samples[28],2),"reads",counts,flush=True)
+                print(arch,"R124_SEARCH",user.GetDpiForWindow(w.handle),
+                      [(c.control_id(),int(c.is_enabled())) for c in w.children() if c.is_visible()],flush=True)
             timings=[]
             for repeat in range(2):
                 started=time.monotonic()
                 w,t=search("artist= Estiva & title= Via Balearia")
+                if repeat:
+                    warm_samples(w,t)
                 choose(w,t,"Via Balearia","38012673")
                 status=by_id(w,1011).window_text()
                 observed=re.search(r"memory (\d+), disk (\d+), network (\d+)",status)
@@ -508,11 +543,13 @@ def run(record, guards):
                 if not repeat:
                     close(w)
             check(timings[1][0]>0,"warm response missing")
+            preview_start=time.perf_counter_ns()
             match,contents=compare(w)
             exact_review(contents,"38012673","Estiva","Via Balearia")
             by_id(match,1170).click_input()
             preview=wait("preview",lambda:dialog(1175),90)
             wait("bitmap",lambda:by_id(preview,1175).send_message(0x173,0,0))
+            print(arch,"R123_ASSISTED_PREVIEW_MS",round((time.perf_counter_ns()-preview_start)/1.e6,1),flush=True)
             if not by_id(preview,1010).send_message(240):
                 press(preview,1010)
             wait("skip",lambda:by_id(preview,1010).send_message(240))

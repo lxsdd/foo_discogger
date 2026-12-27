@@ -1142,9 +1142,8 @@ LRESULT CFindReleaseDialog::OnButtonSearch(WORD /*wNotifyCode*/, WORD wID, HWND 
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
 		discogger_live_search_qa::early_exit.store(1);
 #endif
-		//..
-		return FALSE;
-		//..
+        SetSearchModeText("Enter an artist, search query or Discogs link. Existing results have not changed.", false);
+        return FALSE;
 	}
 
 	bool bid = false;

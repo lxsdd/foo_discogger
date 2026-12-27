@@ -102,7 +102,7 @@ inline constexpr hint hints[] = {
     {IDD_DIALOG_FIND_RELEASE, IDC_CHK_FIND_REL_DB_SEARCH_LIKE, L"Include partial names."},
     {IDD_DIALOG_FIND_RELEASE, IDC_CHK_SEARCH, L"Switch to advanced search."},
     {IDD_DIALOG_FIND_RELEASE, IDC_CHK_FIND_REL_DB_SEARCH_ANV, L"Include name variations."},
-    {IDD_DIALOG_FIND_RELEASE, IDC_BTN_PROCESS_RELEASE, L"Load the selected release and compare tracks. Check the release ID first."},
+    {IDD_DIALOG_FIND_RELEASE, IDC_BTN_PROCESS_RELEASE, L"Select an edition or paste a release ID below. Next opens track matching without writing tags."},
     {IDD_DIALOG_FIND_RELEASE, IDC_CHK_FIND_RELEASE_FILTER_VERS, L"Apply the filter to individual editions under a master."},
     {IDD_DIALOG_FIND_RELEASE, IDC_EDIT_FILTER, L"Filter the displayed list only. Clear this field if results are missing."},
     {IDD_DIALOG_FIND_RELEASE, IDC_ARTIST_LIST, L"Double-click an artist or press Enter to load their releases."},
@@ -161,7 +161,7 @@ inline constexpr hint hints[] = {
     {IDD_DIALOG_MATCH_REVIEW, IDC_BTN_REVIEW_SELECT_ALL, L"Select the entire comparison."},
     {IDD_DIALOG_MATCH_REVIEW, IDC_BTN_REVIEW_COPY_ALL, L"Copy the comparison to the clipboard."},
     {IDD_DIALOG_MATCH_REVIEW, IDOK, L"Close the comparison."},
-    {IDD_DIALOG_CONF_CACHING, IDC_CLEAR_SEARCH_RESPONSES, L"Clear search responses. The next search will go online."},
+    {IDD_DIALOG_CONF_CACHING, IDC_CLEAR_SEARCH_RESPONSES, L"Clear saved search responses. Run Search again to refresh results. Your audio files stay unchanged."},
 };
 inline void attach(HWND parent, int page) {
     if (!::IsWindow(parent) || ::GetPropW(parent,L"Discogger.Help")) return;
