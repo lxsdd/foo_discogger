@@ -1,4 +1,4 @@
-"""Verify the frozen R122 package using disposable audio and a per-host network block."""
+"""Verify the frozen R125 package using disposable audio and a per-host network block."""
 import hashlib
 import http.client
 import importlib
@@ -16,9 +16,9 @@ from mutagen.id3 import PRIV, APIC, ID3, TALB, TBPM, TKEY, TIT2, TPE1, TRCK, TXX
 from PIL import Image
 import soundfile as sf
 
-PACKAGE = "95ad61ac960d5c263229c7114c3837d1e6dfa748ad0435cfaf150d48acc036df"
-DLL = {"Win32":"3ba8330a22015576a216fde786ea309aaac38e3385ebcb29b1d75929ebbd3657",
-       "x64":"252c7d061cdb21e18ae4c04206bff7b97b7267f06e11b0ec18b24a589decc50e"}
+PACKAGE = "cfa6be235a6d653382a2e69c74d84d657f03ca53bb48c425e5049b128e7e6720"
+DLL = {"Win32":"148574b3e2dce70f7620c9cd2387f134cf396bccc08955c3f9cfb6fc5504b683",
+       "x64":"946682261c7c6252e55c4175375965bf440ef2721b4e0833c781e951d0db8fac"}
 ROOT = Path(os.environ["RUNNER_TEMP"])
 
 
@@ -37,7 +37,7 @@ def prepare():
         urllib.request.urlretrieve("https://www.foobar2000.org/files/foobar2000"+suffix+"_v2.26.5.exe",
                                    cache / f"{arch}-2.26.5-{pin}.exe")
         pkg.installer_path(ROOT,arch)
-        records.append(dict(architecture=arch, file="foo_discogger_lxsdd_R122.fb2k-component",
+        records.append(dict(architecture=arch, file="foo_discogger_lxsdd_R125.fb2k-component",
                             package_sha256=PACKAGE, dll_sha256=dll,
                             database_sha256="c1ba96c146f4c376f4e49966823fc4d0f9747202f489c9cbddc2e7b2dda2d7b1"))
     (ROOT/"discogger-download"/"records.json").write_text(json.dumps(records))

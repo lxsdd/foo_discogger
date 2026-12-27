@@ -56,7 +56,7 @@ def run(record, guards):
     components, dbs, mirrors = pkg.native_package_layout(home,arch)
     data = pkg.unpack(root/"discogger-download"/record["file"],record["package_sha256"],
                       record["dll_sha256"],record["database_sha256"],arch)
-    coload=env.get("R118_COLOAD") in ("1","outages")
+    coload=env.get("R125_SCOPE") in ("timing","baseline","outages")
     if coload:
         import zipfile,psutil
         prefix="x64/" if arch=="x64" else ""
@@ -200,13 +200,13 @@ def run(record, guards):
         proc.wait(25)
         main=start()
         if coload:
-            rev="R118" if guards else "R110"
+            rev="R125" if guards else "R124"
             modules={Path(m.path).resolve() for m in psutil.Process(proc.pid).memory_maps() if m.path.lower().endswith(".dll")}
             for path,raw in required.items():
                 assert path.resolve() in modules and path.read_bytes()==raw, path.name
             print(arch,"R117_MODULES",rev,len(required),user.GetDpiForWindow(main.handle),flush=True)
             account("saved")
-            if env.get("R118_COLOAD")=="outages":
+            if env.get("R125_SCOPE")=="outages":
                 from r112_recheck import disconnected
                 def error_box():
                     return next((x for x in windows() if "exception" in x.window_text().lower()),None)
@@ -250,6 +250,29 @@ def run(record, guards):
                 main=start()
                 history(None)
                 print(arch,"R118_PAGES_RESTART",flush=True)
+                w,tree=search("artist= Estiva & title= Via Balearia")
+                wait("companion result",lambda:tree.send_message(0x1105)>0 and "memory " in by_id(w,1011).window_text(),90)
+                field=by_id(w,1092)
+                button=by_id(w,1086)
+                results=[]
+                for seq in range(30):
+                    wait("companion ready",button.is_enabled)
+                    field.set_edit_text("123456")
+                    tick=time.perf_counter_ns()
+                    button.send_message(245)
+                    assert not field.window_text().strip()
+                    deadline=time.monotonic()+15
+                    while time.monotonic()<deadline:
+                        if button.is_enabled() and tree.send_message(0x1105)>0 and "network 0]" in by_id(w,1011).window_text():
+                            if any("[r38012673]" in n.text() for n in tree.roots()):
+                                results.append((time.perf_counter_ns()-tick)/1.e6)
+                                break
+                        time.sleep(.005)
+                    assert len(results)==seq+1
+                results.sort()
+                print(arch,"R125_COLOAD_WARM",len(results),round((results[14]+results[15])/2,2),round(results[28],2),flush=True)
+                close(w)
+                assert pkg.digest(media.read_bytes())==original
                 with disconnected(exe):
                     w,tree=search("https://www.discogs.com/artist/7648")
                     wait("offline artist",error_box,90)
@@ -661,7 +684,8 @@ def run(record, guards):
                 press(entry,1198)
                 match=wait("edition matching",lambda:dialog(2534),90)
                 time.sleep(3)
-                for key,index in [("{HOME}",0),("{END}",-1)]:
+                for index in range(len(keys)):
+                    key="{HOME}" if index==0 else "{DOWN}"
                     for cid in (1004,1002):
                         item=by_id(match,cid)
                         item.set_focus()
@@ -672,14 +696,17 @@ def run(record, guards):
                     d,i=keys[index]
                     label=pieces[index]["title"].strip().casefold()
                     assert "current discogs release: "+str(rec["id"]) in values
-                    assert f"disc {d}, row {i} " in values
+                    actual=re.search(r"disc (\d+), row (\d+) ",values)
+                    if not actual or tuple(map(int,actual.groups()))!=(d,i):
+                        print(arch,"R125_ROW_MISMATCH",discs,index,(d,i),actual.groups() if actual else None,flush=True)
+                        raise AssertionError("wrong edition position")
                     assert "discogs title: "+label in values and "local title: "+label in values
                     close(review)
                     wait("edition review closed",match.is_enabled)
                 close(match)
                 if dialog(1083): close(dialog(1083))
                 assert protected()==untouched_set
-                print(arch,"R125_LAYOUT_REVIEW_PASS",discs,len(keys),flush=True)
+                print(arch,"R125_ALL_ROWS_PASS",discs,len(keys),flush=True)
             account("remove")
             close(main)
             proc.wait(25)
@@ -973,13 +1000,17 @@ def run(record, guards):
 if __name__=="__main__":
     check(re.fullmatch(r"[a-zA-Z0-9_-]{16,256}",token),"QA token unavailable")
     failed=False
-    for row in json.loads((root/"discogger-download"/"records.json").read_text()):
-        stage="install"
-        try:
-            if env.get("R118_COLOAD")!="outages":
-                run(row,False)
-            run(row,True)
-        except Exception as exc:
-            print(row["architecture"],"FAILED",stage,type(exc).__name__,[t.lineno for t in __import__('traceback').extract_tb(exc.__traceback__)][-6:],flush=True)
-            failed=True
+    mode=env.get("R125_SCOPE","regular")
+    for scope in (("regular","outages") if mode=="regular-and-outages" else (mode,)):
+        env["R125_SCOPE"]=scope
+        for row in json.loads((root/"discogger-download"/"records.json").read_text()):
+            stage="install"
+            try:
+                if env.get("R125_SCOPE") not in ("timing","outages"):
+                    run(row,False)
+                if env.get("R125_SCOPE")!="baseline":
+                    run(row,True)
+            except Exception as exc:
+                print(row["architecture"],"FAILED",stage,type(exc).__name__,[t.lineno for t in __import__('traceback').extract_tb(exc.__traceback__)][-6:],flush=True)
+                failed=True
     sys.exit(int(failed))
