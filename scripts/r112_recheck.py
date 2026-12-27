@@ -368,6 +368,37 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot):
         assert set(work.iterdir())==set(copies)|{cue} and guard==(digest(cue),cue.stat().st_mtime_ns)
         assert all(not p.is_symlink() and digest(p)==baseline[originals/p.name] for p in copies)
         approved=plan(preview)
+        # Freeze the intended delta before any physical write. No values are
+        # inferred from another written copy. The fixture has one disc, seven
+        # different titles and protected metadata outside the default mapping.
+        aliases={"ALBUMARTIST":"ALBUM ARTIST","DISCTOTAL":"TOTALDISCS","TRACKTOTAL":"TOTALTRACKS"}
+        def normalized_field(key,values):
+            if key in ("DISCNUMBER","TRACKNUMBER","TOTALTRACKS","TOTALDISCS"):
+                return (str(int(values[0])),) if len(values)==1 else tuple(values)
+            if key=="REPLAYGAIN_TRACK_GAIN":
+                return (str(float(values[0].split()[0])),values[0].split()[-1])
+            if key.startswith("DISCOGS_") or key in ("GENRE","STYLE","ALBUM ARTIST"):
+                return tuple(v.strip() for raw in values for v in raw.split(";"))
+            return tuple(values)
+        def logical_fields(tags):
+            out={}
+            for key,values in tags.items():
+                key=aliases.get(key,key)
+                assert key not in out
+                out[key]=normalized_field(key,values)
+            return out
+        additions={"ALBUM ARTIST","DATE","DISCNUMBER","GENRE","STYLE","TOTALDISCS","TOTALTRACKS"}
+        additions.update("DISCOGS_"+name for name in ("ARTIST_ID","CATALOG","COUNTRY","LABEL","LABEL_ID","MASTER_RELEASE_ID","RATING","RELEASED","RELEASE_ID","RELEASE_MONTH","RELEASE_YEAR","VOTES","RELEASE_DAY"))
+        expected={}
+        for i,(p,title) in enumerate(zip(copies,tracks),1):
+            wanted=logical_fields(previous[p])
+            for field in additions.intersection(approved):
+                value=approved[field].removeprefix("Value(s): ").strip()
+                if value:
+                    wanted[field]=normalized_field(field,[value])
+            wanted.update(TITLE=(title,),TRACKNUMBER=(str(i),),DISCNUMBER=("1",),
+                          TOTALTRACKS=("7",),TOTALDISCS=("1",),DISCOGS_RELEASE_ID=("28636",))
+            expected[p]=wanted
         by_id(preview,1188).click_input()
         wait("all copies written",lambda:all(digest(p)!=baseline[originals/p.name] for p in copies),85)
         time.sleep(3)
@@ -382,6 +413,11 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot):
             assert all(q.stat().st_mtime_ns==stamp for q,stamp in pristine.items())
             old=previous[p]
             current=snapshot(p)
+            observed=logical_fields(current)
+            changed=sorted(k for k in observed.keys()|expected[p].keys() if observed.get(k)!=expected[p].get(k))
+            if changed:
+                print(arch,"R128_FIELDS",name,i,changed,flush=True)
+                raise AssertionError("per-target plan mismatch")
             assert old.keys()<=current.keys() and current["QA_UNICODE"]==("München 東京",)
             aliases={"ALBUMARTIST":"ALBUM ARTIST","DISCTOTAL":"TOTALDISCS","TRACKTOTAL":"TOTALTRACKS"}
             # Require equivalent logical output at the same track position across
@@ -424,6 +460,7 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot):
                             print(arch,"R121_PUBLIC_FIELD",field,repr(shown),repr(values),flush=True)
                         print(arch,"R121_DIFF",field,len(shown),len(values),flush=True)
                         raise AssertionError("unapproved value")
+        print(arch,"R128_PLANS",name,len(expected),flush=True)
         print(arch,"R121_BATCH",name,len(copies),len(approved),flush=True)
         print(arch,"R112_BATCH_PASS",name,len(copies),"tags audio pictures originals",flush=True)
 

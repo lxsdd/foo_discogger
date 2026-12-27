@@ -413,7 +413,13 @@ def run(record, guards):
                 wait("initial roots",lambda:t.send_message(0x1105)>0,90)
                 time.sleep(.6)
                 roots=[n.text() for n in t.roots()]
-                return roots,by_id(w,1092).window_text().strip()
+                initial=by_id(w,1092).window_text().strip()
+                status=by_id(w,1011).window_text().casefold()
+                releases=[rid for row in roots for rid in re.findall(r"\[r(\d+)\]",row)]
+                assert len(set(releases))==len(releases)
+                print(arch,"R126_OBSERVED",len(roots),len(releases),"selected" if initial else "abstain",
+                      "broader" if "broader" in status else "standard","incomplete" in status,flush=True)
+                return roots,initial
             def exact_review(contents,expected,artist,title):
                 import http.client
                 conn=http.client.HTTPSConnection("api.discogs.com",timeout=30)
@@ -612,7 +618,9 @@ def run(record, guards):
             search_regression(arch,exe,token,fresh,dialog,by_id,wait,press,close)
             untouched=pkg.digest(fresh.read_bytes())
             for performer,album in [("Portishead","Dummy"),("Miles Davis","Kind Of Blue"),
-                                    ("Kraftwerk","Computer World"),("Boards Of Canada","Geogaddi")]:
+                                    ("Kraftwerk","Computer World"),("Boards Of Canada","Geogaddi"),
+                                    ("Massive Attack","Mezzanine"),("Nina Simone","Pastel Blues"),
+                                    ("Radiohead","In Rainbows"),("Daft Punk","Discovery")]:
                 w,tree=search("artist= "+performer+" & title= "+album,fresh)
                 entries,initial=first_view(w,tree)
                 hits=[i for i,text in enumerate(entries,1) if album.casefold() in text.casefold()]
@@ -659,9 +667,17 @@ def run(record, guards):
                 rec,pieces,keys=selected
                 print(arch,"R125_LAYOUT",discs,rec["id"],len(keys),flush=True)
                 files=[]
-                for idx,((d,i),piece) in enumerate(zip(keys,pieces)):
+                for idx in range(len(keys)):
+                    # File name and input order deliberately disagree with the release.
+                    ordinal=(idx*7+3)%len(keys)
+                    (d,i),piece=keys[ordinal],pieces[ordinal]
                     target=folder/f"edition-{discs}-{idx:03}.flac"
-                    target.write_bytes(fresh.read_bytes())
+                    duration=re.fullmatch(r"(\d+):(\d\d)",piece.get("duration",""))
+                    seconds=int(duration[1])*60+int(duration[2]) if duration else 60
+                    assert 0<seconds<=3600
+                    with sf.SoundFile(target,"w",samplerate=16000,channels=1,subtype="PCM_16") as out:
+                        for _ in range(seconds):
+                            out.buffer_write(bytes(32000),dtype="int16")
                     tags=FLAC(target)
                     tags["title"]=piece["title"]
                     tags["artist"]=artist
@@ -684,6 +700,8 @@ def run(record, guards):
                 press(entry,1198)
                 match=wait("edition matching",lambda:dialog(2534),90)
                 time.sleep(3)
+                seen=set()
+                assigned=0
                 for index in range(len(keys)):
                     key="{HOME}" if index==0 else "{DOWN}"
                     for cid in (1004,1002):
@@ -696,17 +714,31 @@ def run(record, guards):
                     d,i=keys[index]
                     label=pieces[index]["title"].strip().casefold()
                     assert "current discogs release: "+str(rec["id"]) in values
-                    actual=re.search(r"disc (\d+), row (\d+) ",values)
+                    actual=re.search(r"current discogs release: \d+\s+disc (\d+), row (\d+) ",values)
+                    local=re.search(r"local disc / track: (\d+) / (\d+)",values)
+                    assert local
+                    source_key=tuple(map(int,local.groups()))
+                    assert source_key in keys and source_key not in seen
+                    seen.add(source_key)
+                    source_title=pieces[keys.index(source_key)]["title"].strip().casefold()
+                    assert "local title: "+source_title in values
+                    initial_pair=re.search(r"original assignment for this file: disc (\d+), row (\d+)",values)
+                    if initial_pair:
+                        assert tuple(map(int,initial_pair.groups()))==source_key and "assumed list order" not in values
+                        assigned+=1
+                    else:
+                        assert "no verified pair recorded" in values
                     if not actual or tuple(map(int,actual.groups()))!=(d,i):
                         print(arch,"R125_ROW_MISMATCH",discs,index,(d,i),actual.groups() if actual else None,flush=True)
                         raise AssertionError("wrong edition position")
-                    assert "discogs title: "+label in values and "local title: "+label in values
+                    assert "discogs title: "+label in values
                     close(review)
                     wait("edition review closed",match.is_enabled)
                 close(match)
                 if dialog(1083): close(dialog(1083))
                 assert protected()==untouched_set
-                print(arch,"R125_ALL_ROWS_PASS",discs,len(keys),flush=True)
+                print(arch,"R127_SHUFFLE",discs,len(keys),assigned,len(seen),flush=True)
+                assert seen==set(keys) and assigned==len(keys)
             account("remove")
             close(main)
             proc.wait(25)
@@ -840,6 +872,8 @@ def run(record, guards):
             dismiss()
             assert guard(target)==before
             print(arch,"R116_REJECT",case,flush=True)
+            if case=="lock":
+                locked_target=target
         from r112_recheck import fixture,content
         from mutagen.id3 import ID3,TPE1,TALB
         from PIL import Image
@@ -879,6 +913,21 @@ def run(record, guards):
         dismiss()
         assert content(physical)==original_content
         compare_plan(physical,rows,old)
+        target=locked_target
+        # Retry the same physical file after releasing the handle.
+        finished=physical
+        prior=guard(finished)
+        pv=open_preview(target)
+        if not by_id(pv,1010).send_message(240):
+            press(pv,1010)
+        by_id(pv,1188).post_message(0xf5)
+        wait("unlocked retry",lambda:not user.IsWindow(pv.handle),55)
+        time.sleep(2)
+        dismiss()
+        verified=FLAC(target)
+        assert verified["discogs_release_id"]==["38012673"] and verified["discogger_probe"]==["protected"]
+        assert guard(finished)==prior and verified.info.md5_signature==audio
+        print(arch,"R129_LOCK_RETRY",flush=True)
         artdir=folder/"cover-test"
         artdir.mkdir()
         one=artdir/"one.mp3"

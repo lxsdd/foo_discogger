@@ -335,6 +335,15 @@ int main() {
     audit.record(failed_state::requested);
     audit.record(failed_state::divergent);
     audit.record(failed_state::unreadable);
+    assert(audit.details().find("Inspect different") != std::string::npos);
+    assert(audit.details().find("Reload unchanged files") != std::string::npos);
+    assert(audit.details().find("All submitted tags") == std::string::npos);
+    {
+        discogger_write_safety::failed_write_audit complete;
+        complete.record(failed_state::requested);
+        assert(complete.details().find("Check artwork separately") != std::string::npos);
+        assert(complete.details().find("Reload unchanged files") == std::string::npos);
+    }
     assert(audit.details().find("#1 unchanged\n#2 requested tags present\n#3 different tags - inspect\n#4 unverified - inspect") != std::string::npos);
     assert(audit.count() == 4 && audit.original == 1 && audit.requested == 1 &&
            audit.divergent == 1 && audit.unreadable == 1 && audit.cannot_confirm_unchanged());

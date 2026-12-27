@@ -1825,6 +1825,25 @@ pfc::string8 TagWriter::describe_match_review(size_t file_index, int disc, int t
     const auto& target = target_disc->tracks[track];
     std::string text = "Last automatic match basis for this pair: ";
     text += discogger_match_policy::basis_label(review_basis_for_pair(file_index, disc, track));
+    // Keep a manual comparison separate from the original assignment. Only
+    // show evidence still bound to the exact file, release and track object.
+    using discogger_match_policy::match_basis;
+    text += "\r\nOriginal assignment for this file: ";
+    bool recorded = false;
+    if (file_index < m_match_review.size()) {
+        const auto& original = m_match_review[file_index];
+        const auto basis = review_basis_for_pair(file_index, original.disc, original.track);
+        if (basis != match_basis::none && original.target) {
+            text += review_position(original.disc, original.track, original.target);
+            text += " (";
+            text += discogger_match_policy::basis_label(basis);
+            text += ")";
+            if (original.disc != disc || original.track != track)
+                text += "\r\nThe selected track differs from the original assignment. Check the version before writing.";
+            recorded = true;
+        }
+    }
+    if (!recorded) text += "No verified pair recorded. Compare the title, version and position manually.";
     text += "\r\nHistorical evidence, not a new verification or write approval.\r\n\r\n";
     text += "Current Discogs release: " + review_display_text(release->id.c_str()) +
         "\r\n" + review_position(disc, track, target) + "\r\nDiscogs title: " +

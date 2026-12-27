@@ -197,6 +197,12 @@ struct failed_write_audit {
             }
         }
         if (count() > observations.size()) out += "\nAdditional targets not listed: " + std::to_string(count() - observations.size());
+        if (requested) out += "\nDo not resubmit files with the requested tags already present.";
+        if (divergent || unreadable || count() > observations.size())
+            out += "\nInspect different, unverified or unlisted files individually before making changes.";
+        if (original) out += "\nReload unchanged files and review a new preview before retrying them.";
+        if (requested && requested == count())
+            out += "\nAll submitted tags were found. Check artwork separately.";
         return out + "\nReload before retrying. Exclude completed files.";
     }
     void record(failed_write_file_state state) noexcept {

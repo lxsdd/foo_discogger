@@ -86,10 +86,13 @@ Artist_ptr combined_advanced_search_preview(const pfc::array_t<Artist_ptr>& arti
 // remain attached to their own master. The provider and artist caches keep
 // their original indices and the user's typed release ID is never set here.
 Artist_ptr ranked_query_view(const Artist_ptr& source, const QueryDefMap& query) {
-    const auto title = query.find("title=");
+    auto title = query.find("title=");
+    // Track-only queries should retain the requested version for ordering.
+    if (title == query.end() || title->second.first.empty()) title = query.find("track=");
     if (!source || title == query.end() || title->second.first.empty() ||
         source->search_order_master.get_count() < 2) return source;
-    const auto credit = query.find("artist=");
+    auto credit = query.find("artist=");
+    if (credit == query.end() || credit->second.first.empty()) credit = query.find("credit=");
     const std::string artist = credit == query.end() ? "" : credit->second.first;
     struct entry { int priority; bool master; size_t index; };
     std::vector<entry> rows;
