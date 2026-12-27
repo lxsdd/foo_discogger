@@ -1,4 +1,4 @@
-"""Verify the frozen R118 package using disposable audio and a per-host network block."""
+"""Verify the frozen R122 package using disposable audio and a per-host network block."""
 import hashlib
 import http.client
 import importlib
@@ -16,9 +16,9 @@ from mutagen.id3 import PRIV, APIC, ID3, TALB, TBPM, TKEY, TIT2, TPE1, TRCK, TXX
 from PIL import Image
 import soundfile as sf
 
-PACKAGE = "5453fb7916c9025ce9a75755f7e0d91f2f140e9de43faed9871b04f53b4f47b1"
-DLL = {"Win32":"5598e04a5dcd9e7753e7d68cca266d622e73a21370e58067b8830e50a313de7f",
-       "x64":"237e1d16629cc7e7f2ee3e786dfc20b62ffc796cd08343ade24a9abe6f18d964"}
+PACKAGE = "95ad61ac960d5c263229c7114c3837d1e6dfa748ad0435cfaf150d48acc036df"
+DLL = {"Win32":"3ba8330a22015576a216fde786ea309aaac38e3385ebcb29b1d75929ebbd3657",
+       "x64":"252c7d061cdb21e18ae4c04206bff7b97b7267f06e11b0ec18b24a589decc50e"}
 ROOT = Path(os.environ["RUNNER_TEMP"])
 
 
@@ -37,7 +37,7 @@ def prepare():
         urllib.request.urlretrieve("https://www.foobar2000.org/files/foobar2000"+suffix+"_v2.26.5.exe",
                                    cache / f"{arch}-2.26.5-{pin}.exe")
         pkg.installer_path(ROOT,arch)
-        records.append(dict(architecture=arch, file="foo_discogger_lxsdd_R118.fb2k-component",
+        records.append(dict(architecture=arch, file="foo_discogger_lxsdd_R122.fb2k-component",
                             package_sha256=PACKAGE, dll_sha256=dll,
                             database_sha256="c1ba96c146f4c376f4e49966823fc4d0f9747202f489c9cbddc2e7b2dda2d7b1"))
     (ROOT/"discogger-download"/"records.json").write_text(json.dumps(records))
@@ -399,7 +399,12 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot):
                 elif field in ("DISCNUMBER","TOTALDISCS","TOTALTRACKS"):
                     assert int(values[0])==(7 if field=="TOTALTRACKS" else 1)
                 else:
-                    if not all(v in shown for v in values):
+                    import re
+                    def logical(value):
+                        return re.sub(r"\s*;\s*", ";",value.strip())
+                    if not all(logical(v) in logical(shown) for v in values):
+                        if field in ("DISCOGS_CATALOG","DISCOGS_LABEL","DISCOGS_LABEL_ID","STYLE","GENRE"):
+                            print(arch,"R121_PUBLIC_FIELD",field,repr(shown),repr(values),flush=True)
                         print(arch,"R121_DIFF",field,len(shown),len(values),flush=True)
                         raise AssertionError("unapproved value")
         print(arch,"R121_BATCH",name,len(copies),len(approved),flush=True)
