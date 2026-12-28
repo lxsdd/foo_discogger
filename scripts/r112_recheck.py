@@ -1,4 +1,4 @@
-"""Verify the frozen R125 package using disposable audio and a per-host network block."""
+"""Verify the frozen R129 package using disposable audio and a per-host network block."""
 import hashlib
 import http.client
 import importlib
@@ -16,9 +16,9 @@ from mutagen.id3 import PRIV, APIC, ID3, TALB, TBPM, TKEY, TIT2, TPE1, TRCK, TXX
 from PIL import Image
 import soundfile as sf
 
-PACKAGE = "cfa6be235a6d653382a2e69c74d84d657f03ca53bb48c425e5049b128e7e6720"
-DLL = {"Win32":"148574b3e2dce70f7620c9cd2387f134cf396bccc08955c3f9cfb6fc5504b683",
-       "x64":"946682261c7c6252e55c4175375965bf440ef2721b4e0833c781e951d0db8fac"}
+PACKAGE = "3873ca394f1f9b627328cfd9cd922a7008fc6e5372d279cd04a82abdcc57c9c1"
+DLL = {"Win32":"3d96198637ecc4dfad3208f1b7e00cbc170abe70934b6abfe4d499756f94deb1",
+       "x64":"3930e97fc9aa7cb378b74763e90b0718a7e064107cf75342a05ffcc1668b34ff"}
 ROOT = Path(os.environ["RUNNER_TEMP"])
 
 
@@ -37,7 +37,7 @@ def prepare():
         urllib.request.urlretrieve("https://www.foobar2000.org/files/foobar2000"+suffix+"_v2.26.5.exe",
                                    cache / f"{arch}-2.26.5-{pin}.exe")
         pkg.installer_path(ROOT,arch)
-        records.append(dict(architecture=arch, file="foo_discogger_lxsdd_R125.fb2k-component",
+        records.append(dict(architecture=arch, file="foo_discogger_lxsdd_R129.fb2k-component",
                             package_sha256=PACKAGE, dll_sha256=dll,
                             database_sha256="c1ba96c146f4c376f4e49966823fc4d0f9747202f489c9cbddc2e7b2dda2d7b1"))
     (ROOT/"discogger-download"/"records.json").write_text(json.dumps(records))
@@ -388,7 +388,7 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot):
                 out[key]=normalized_field(key,values)
             return out
         additions={"ALBUM ARTIST","DATE","DISCNUMBER","GENRE","STYLE","TOTALDISCS","TOTALTRACKS"}
-        additions.update("DISCOGS_"+name for name in ("ARTIST_ID","CATALOG","COUNTRY","LABEL","LABEL_ID","MASTER_RELEASE_ID","RATING","RELEASED","RELEASE_ID","RELEASE_MONTH","RELEASE_YEAR","VOTES","RELEASE_DAY"))
+        additions.update("DISCOGS_"+name for name in ("ARTIST_ID","CATALOG","COUNTRY","LABEL","LABEL_ID","MASTER_RELEASE_ID","RATING","RELEASED","RELEASE_ID","RELEASE_MONTH","RELEASE_YEAR","VOTES","RELEASE_DAY","MASTER_RELEASE_YEAR"))
         expected={}
         for i,(p,title) in enumerate(zip(copies,tracks),1):
             wanted=logical_fields(previous[p])
