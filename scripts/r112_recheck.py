@@ -1,4 +1,4 @@
-"""Verify the frozen R133 package using disposable audio and a per-host network block."""
+"""Verify the frozen R134 package using disposable audio and a per-host network block."""
 import hashlib
 import http.client
 import importlib
@@ -16,9 +16,9 @@ from mutagen.id3 import PRIV, APIC, ID3, TALB, TBPM, TKEY, TIT2, TPE1, TRCK, TXX
 from PIL import Image
 import soundfile as sf
 
-PACKAGE = "730c6cc318636271723fa6f0fc858e274b3a22edcc2f972cd5b71dbb66a0e54f"
-DLL = {"Win32":"88c8c8a7d9544f1cc36a5b184975e1765e5bcac558d7c0d0816f22b3254a12d3",
-       "x64":"8f23dc521ba52876abed0bc07b7d5e9dedcd8b868ee24860e36cce97269c2dbe"}
+PACKAGE = "356d165e483eb1a5519703d418032b81804f12d6b8b5d2d323edf2ce2ae97377"
+DLL = {"Win32":"f855cfd1d498fdc7d87e7e368a03e001e67a5737a92dbd93fb06d460da3fb5e5",
+       "x64":"fc44eb8d252a8186a0678864baa26523da16d5199fb8bd26f889cdb6a8cbe186"}
 ROOT = Path(os.environ["RUNNER_TEMP"])
 
 
@@ -37,7 +37,7 @@ def prepare():
         urllib.request.urlretrieve("https://www.foobar2000.org/files/foobar2000"+suffix+"_v2.26.5.exe",
                                    cache / f"{arch}-2.26.5-{pin}.exe")
         pkg.installer_path(ROOT,arch)
-        records.append(dict(architecture=arch, file="foo_discogger_lxsdd_R133.fb2k-component",
+        records.append(dict(architecture=arch, file="foo_discogger_lxsdd_R134.fb2k-component",
                             package_sha256=PACKAGE, dll_sha256=dll,
                             database_sha256="c1ba96c146f4c376f4e49966823fc4d0f9747202f489c9cbddc2e7b2dda2d7b1"))
     (ROOT/"discogger-download"/"records.json").write_text(json.dumps(records))
@@ -429,7 +429,7 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot,windows):
                         completed[file]=(digest(file),file.stat().st_mtime_ns)
                 if completed:
                     assert "requested tags present" in messages or "requested="+str(len(completed)) in messages
-                print(arch,"R133_PARTIAL",len(completed),len(copies)-len(completed),flush=True)
+                print(arch,"R134_PARTIAL",len(completed),len(copies)-len(completed),flush=True)
                 error.post_message(16)
                 time.sleep(1)
             finally:
