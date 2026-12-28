@@ -1273,6 +1273,9 @@ LRESULT CFindReleaseDialog::OnButtonSearch(WORD /*wNotifyCode*/, WORD wID, HWND 
             discogs_interface->fetcher->clear_search_cache();
 		// Never carry an old release into a new explicit search, even on failure.
         if (::IsWindow(m_edit_release)) uSetWindowText(m_edit_release, "");
+        m_dispatched_query = uGetWindowText(m_edit_artist);
+        m_completed_search = 0;
+        m_refresh_ticket = 0;
         route_artist_search(trot_text, true, bid);
 
 	}
@@ -1421,12 +1424,86 @@ pfc::string8 search_query_run_message(const QueryDefMap qdm_search_query, const 
 	return msg;
 }
 
+namespace {
+// Use typed Discogs IDs, never the old row number or a title shared by editions.
+std::wstring refresh_row_id(HWND tree, HTREEITEM item) {
+    if (!item || !::IsWindow(tree)) return {};
+    wchar_t text[1024]{};
+    TVITEMW info{};
+    info.hItem = item;
+    info.mask = TVIF_TEXT;
+    info.pszText = text;
+    info.cchTextMax = 1024;
+    if (!::SendMessageW(tree, TVM_GETITEMW, 0, reinterpret_cast<LPARAM>(&info)) || !info.pszText) return {};
+    std::wstring label(info.pszText);
+    const auto at = label.rfind(L'[');
+    if (at == std::wstring::npos || at+3 >= label.size() || label.back()!=L']' ||
+        (label[at+1]!=L'r' && label[at+1]!=L'm')) return {};
+    for (size_t i=at+2; i+1<label.size(); ++i)
+        if (label[i]<L'0' || label[i]>L'9') return {};
+    return label.substr(at);
+}
+}
+
+LRESULT CFindReleaseDialog::OnCacheRefresh(UINT, WPARAM, LPARAM, BOOL&) {
+    if (!m_completed_search || !is_current_search_request(m_completed_search) ||
+        !::IsWindow(m_edit_artist) || !::IsWindow(m_release_tree) ||
+        !::IsWindowEnabled(GetDlgItem(IDC_BTN_SEARCH)) ||
+        !m_dispatched_query.get_length() || !m_dispatched_query.equals(uGetWindowText(m_edit_artist))) return 0;
+    auto selection = refresh_row_id(m_release_tree, TreeView_GetSelection(m_release_tree));
+    const auto top = refresh_row_id(m_release_tree, TreeView_GetFirstVisible(m_release_tree));
+    const pfc::string8 typed = trim(uGetWindowText(m_edit_release));
+    if (typed.get_length()) {
+        const std::string id(typed.c_str());
+        if (id.find_first_not_of("0123456789") != std::string::npos ||
+            selection != L"[r" + std::wstring(id.begin(),id.end()) + L"]") {
+            SetSearchModeText("Cache cleared. Your release entry was kept. Click Search to replace it.", false);
+            return 0;
+        }
+    }
+    const auto old = current_search_request();
+    BOOL handled = FALSE;
+    const HWND owner = m_hWnd;
+    OnButtonSearch(0, IDC_BTN_SEARCH, nullptr, handled);
+    if (!::IsWindow(owner) || !g_discogs || g_discogs->find_release_dialog != this || m_hWnd != owner) return 0;
+    if (old != current_search_request()) {
+        m_refresh_ticket = current_search_request();
+        m_refresh_edit = current_release_edit_request();
+        m_refresh_filter = current_filter_request();
+        m_restore_selection = selection;
+        m_restore_top = top;
+    }
+    return 0;
+}
+
 bool CFindReleaseDialog::on_search_artist_done_if_current(
     std::uint64_t ticket, const pfc::array_t<Artist_ptr>& exact,
     const pfc::array_t<Artist_ptr>& other, bool append,
     std::pair<size_t, size_t>& cap, discogger_search::optional_search_limit optional_limit) {
     if (!is_current_search_request(ticket)) return false;
+    const bool restoring = ticket && ticket == m_refresh_ticket && !append &&
+        m_refresh_edit == current_release_edit_request() && m_refresh_filter == current_filter_request();
+    const HWND owner = m_hWnd;
     on_search_artist_done(exact, other, append, cap, optional_limit);
+    if (!::IsWindow(owner) || !g_discogs || g_discogs->find_release_dialog != this ||
+        m_hWnd != owner || !is_current_search_request(ticket)) return true;
+    if (!append) m_completed_search = ticket;
+    if (restoring && ::IsWindow(m_release_tree) && m_dispatched_query.equals(uGetWindowText(m_edit_artist)) &&
+        (!m_restore_selection.empty() || !m_restore_top.empty())) {
+        m_refresh_ticket = 0;
+        HTREEITEM selected = nullptr, top = nullptr;
+        for (auto item = TreeView_GetRoot(m_release_tree); item; item = TreeView_GetNextSibling(m_release_tree,item)) {
+            const auto key = refresh_row_id(m_release_tree,item);
+            if (key.empty()) continue;
+            if (key == m_restore_selection) selected = item;
+            if (key == m_restore_top) top = item;
+        }
+        const HWND tree = m_release_tree;
+        if (selected && !::GetWindowTextLengthW(m_edit_release))
+            TreeView_SelectItem(tree,selected);
+        if (top && ::IsWindow(tree) && ::GetParent(tree) == owner)
+            ::SendMessageW(tree,TVM_SELECTITEM,TVGN_FIRSTVISIBLE,reinterpret_cast<LPARAM>(top));
+    }
     return true;
 }
 

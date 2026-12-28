@@ -485,9 +485,23 @@ def run(record, guards):
                                 return
                 print(arch,"R112_WRONG_ROW",expected,observed[:10],flush=True)
                 raise AssertionError("edition")
+            def measured_ready(label,probe,start):
+                global stage
+                stage=label
+                deadline=time.monotonic()+90
+                while time.monotonic()<deadline:
+                    found=probe()
+                    if found:
+                        print(arch,"R131_MS",label,round((time.perf_counter_ns()-start)/1.e6,2),flush=True)
+                        return found
+                    time.sleep(.005)
+                raise TimeoutError(label)
             def compare(w):
-                press(w,1198)
-                match=wait("matching",lambda:dialog(2534),90)
+                button=wait("next command",lambda:by_id(w,1198))
+                wait("next enabled",button.is_enabled)
+                start=time.perf_counter_ns()
+                button.post_message(245)
+                match=measured_ready("match",lambda:dialog(2534),start)
                 time.sleep(2)
                 for cid in (1004,1002):
                     item=by_id(match,cid)
@@ -591,9 +605,12 @@ def run(record, guards):
             preview_start=time.perf_counter_ns()
             match,contents=compare(w)
             exact_review(contents,"38012673","Estiva","Via Balearia")
-            by_id(match,1170).click_input()
-            preview=wait("preview",lambda:dialog(1175),90)
-            wait("bitmap",lambda:by_id(preview,1175).send_message(0x173,0,0))
+            button=by_id(match,1170)
+            wait("preview command enabled",button.is_enabled)
+            start=time.perf_counter_ns()
+            button.post_message(245)
+            preview=measured_ready("preview",lambda:dialog(1175),start)
+            measured_ready("artwork",lambda:by_id(preview,1175).send_message(0x173,0,0),start)
             print(arch,"R123_ASSISTED_PREVIEW_MS",round((time.perf_counter_ns()-preview_start)/1.e6,1),flush=True)
             if not by_id(preview,1010).send_message(240):
                 press(preview,1010)
@@ -614,7 +631,7 @@ def run(record, guards):
             with sf.SoundFile(fresh, "w", samplerate=44100, channels=1, subtype="PCM_16") as out:
                 for _ in range(60):
                     out.buffer_write(bytes(88200),dtype="int16")
-            batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot)
+            batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot,windows)
             search_regression(arch,exe,token,fresh,dialog,by_id,wait,press,close)
             untouched=pkg.digest(fresh.read_bytes())
             for performer,album in [("Portishead","Dummy"),("Miles Davis","Kind Of Blue"),
@@ -770,11 +787,38 @@ def run(record, guards):
             box.click_input()
             wait("changed setting",lambda:box.send_message(240)==int(toggle))
             apply_page(settings)
+        # Warm the exact same query, then clear responses without further Search commands.
+        query="artist= Estiva & title= Via Balearia"
+        live,tree=search(query,fresh)
+        def search_reads():
+            text=by_id(live,1011).window_text()
+            reads=re.search(r"memory (\d+), disk (\d+), network (\d+)",text)
+            if reads and tree.send_message(0x1105)>0:
+                return tuple(map(int,reads.groups()))
+        wait("clear seed",search_reads,90)
+        press(live,1086)
+        wait("clear warm",lambda:(search_reads() or (0,))[0]>0,90)
+        saved_query=by_id(live,1083).window_text()
+        saved_filter=by_id(live,1099).window_text()
         settings=page(4)
         clear=wait("clear cache",lambda:by_id(settings,2551))
         clear.click_input()
         wait("clear feedback",lambda:"cleared" in clear.window_text().lower())
         apply_page(settings)
+        wait("live cache refresh",lambda:(search_reads() or (0,0,0))[2]>0,90)
+        assert any("[r38012673]" in n.text() for n in tree.roots())
+        assert by_id(live,1083).window_text()==saved_query and by_id(live,1099).window_text()==saved_filter
+        print(arch,"R130_REFRESH",search_reads(),flush=True)
+        edit=by_id(live,1083)
+        edit.set_edit_text("edited query - do not submit")
+        by_id(live,1092).set_edit_text("28636")
+        settings=page(4)
+        by_id(settings,2551).click_input()
+        apply_page(settings)
+        time.sleep(.8)
+        assert edit.window_text()=="edited query - do not submit" and by_id(live,1092).window_text()=="28636"
+        close(live)
+        print(arch,"R130_KEEP_EDIT",flush=True)
         def guard(path):
             return pkg.digest(path.read_bytes()),path.stat().st_mtime_ns
         def open_preview(path):
@@ -826,7 +870,17 @@ def run(record, guards):
             assert not tree.send_message(0x1105)
             assert not any("Expand a master" in tip for tip in hover(tree))
             assert not any("Double-click an artist" in tip for tip in hover(by_id(w,1080)))
-            close(w)
+            edit.set_edit_text("artist= NoSuchDiscoggerQA984723 & title= UnlistedQA984723")
+            by_id(w,1092).set_edit_text("28636")
+            edit.set_focus()
+            edit.type_keys("{ENTER}",set_foreground=False)
+            wait("empty query status",lambda:"no entries" in by_id(w,1011).window_text().lower() or
+                 "search incomplete" in by_id(w,1011).window_text().lower(),90)
+            assert not tree.send_message(0x1105) and not by_id(w,1092).window_text()
+            assert edit.is_enabled() and by_id(w,1086).is_enabled()
+            edit.type_keys("{ESC}",set_foreground=False)
+            wait("escape closes search",lambda:not user.IsWindow(w.handle))
+            print(arch,"R132_ENTER_ESCAPE_EMPTY",flush=True)
             print(arch,"R116_HOVER_TAB",flush=True)
         hover_check()
         removal(True)
@@ -851,6 +905,23 @@ def run(record, guards):
         dismiss()
         assert old==guard(test)
         print(arch,"R116_DECLINE_UNCHANGED",flush=True)
+        # Positive counterpart to the refusal test on a separate disposable copy.
+        remove_copy=folder/"approved-removal.flac"
+        remove_copy.write_bytes(test.read_bytes())
+        pv=open_preview(remove_copy)
+        if not by_id(pv,1010).send_message(240):
+            press(pv,1010)
+        by_id(pv,1188).post_message(245)
+        prompt=wait("confirm disposable removal",lambda:next((w for w in windows() if w.window_text()=="Discogger - Review changes"),None))
+        assert remove_copy.parent==folder and guard(test)==old and prompt.send_message(0x400)&65535==7
+        by_id(prompt,6).click_input()
+        wait("approved removal",lambda:not user.IsWindow(pv.handle),55)
+        time.sleep(2)
+        dismiss()
+        reread=FLAC(remove_copy)
+        assert "discogger_probe" not in reread and reread["discogs_release_id"]==["38012673"]
+        assert reread.info.md5_signature==audio and guard(test)==old
+        print(arch,"R128_APPROVED_REMOVAL",flush=True)
         removal(False)
         for case in ("replace","lock"):
             target=folder/(case+".flac")

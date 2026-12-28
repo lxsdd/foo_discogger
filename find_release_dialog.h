@@ -46,7 +46,10 @@ public:
 #pragma warning( disable : 26454 )
 
 	LRESULT OnResultHelp(int, LPNMHDR, BOOL&);
+    static constexpr UINT refresh_search_message = WM_APP + 0x62a;
+    LRESULT OnCacheRefresh(UINT, WPARAM, LPARAM, BOOL&);
     BEGIN_MSG_MAP(CFindReleaseDialog)
+        MESSAGE_HANDLER(refresh_search_message, OnCacheRefresh)
         NOTIFY_CODE_HANDLER(TTN_GETDISPINFOW, OnResultHelp)
 
 		MSG_WM_TIMER(OnTypeFilterTimer)
@@ -680,6 +683,10 @@ private:
 
     discogger_async::search_request_epoch m_profile_request_epoch;
     discogger_async::search_request_epoch m_search_request_epoch;
+    pfc::string8 m_dispatched_query;
+    std::uint64_t m_completed_search = 0, m_refresh_ticket = 0;
+    std::uint64_t m_refresh_edit = 0, m_refresh_filter = 0;
+    std::wstring m_restore_selection, m_restore_top;
     discogger_async::search_request_epoch m_filter_request_epoch;
     discogger_async::search_request_epoch m_release_edit_epoch;
     discogger_async::version_request_registry m_version_requests;

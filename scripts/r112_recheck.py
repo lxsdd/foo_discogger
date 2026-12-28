@@ -311,7 +311,7 @@ def search_regression(arch,exe,token,media,dialog,by_id,wait,press,close):
         assert digest(sample)==prior
         print(arch,"R112_GUIDED_PASS",needle,flush=True)
 
-def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot):
+def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot,windows):
     tracks=titles(token)
     by_position={}
     for name in ("mp3","mixed","short-mixed"):
@@ -347,24 +347,27 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot):
         baseline={p:digest(p) for p in originals.iterdir()}
         pristine={p:p.stat().st_mtime_ns for p in baseline}
         previous={p:snapshot(p) for p in copies}
-        args=" ".join('"'+str(p)+'"' for p in copies)
-        for route in ["Tagging/Discogger/","Discogger/",""]:
-            subprocess.run(f'"{exe}" /context_command:"{route}Search Discogs..." '+args,
-                           cwd=exe.parent,check=True,timeout=20)
-            time.sleep(1.5)
-            if dialog(1083):
-                break
-        find=wait("batch search",lambda:dialog(1083))
-        by_id(find,1092).set_edit_text("28636")
-        press(find,1198)
-        pair=wait("batch pairs",lambda:dialog(2534),90)
-        time.sleep(3)
-        press(pair,1170)
-        preview=wait("batch preview",lambda:dialog(1175),90)
-        wait("batch image",lambda:by_id(preview,1175).send_message(0x173,0,0))
-        if not by_id(preview,1010).send_message(240):
-            press(preview,1010)
-        wait("batch skip artwork",lambda:by_id(preview,1010).send_message(240))
+        def prepare_batch():
+            args=" ".join('"'+str(p)+'"' for p in copies)
+            for route in ["Tagging/Discogger/","Discogger/",""]:
+                subprocess.run(f'"{exe}" /context_command:"{route}Search Discogs..." '+args,
+                               cwd=exe.parent,check=True,timeout=20)
+                time.sleep(1.5)
+                if dialog(1083):
+                    break
+            find=wait("batch search",lambda:dialog(1083))
+            by_id(find,1092).set_edit_text("28636")
+            press(find,1198)
+            pair=wait("batch pairs",lambda:dialog(2534),90)
+            time.sleep(3)
+            press(pair,1170)
+            preview=wait("batch preview",lambda:dialog(1175),90)
+            wait("batch image",lambda:by_id(preview,1175).send_message(0x173,0,0))
+            if not by_id(preview,1010).send_message(240):
+                press(preview,1010)
+            wait("batch skip artwork",lambda:by_id(preview,1010).send_message(240))
+            return preview
+        preview=prepare_batch()
         assert set(work.iterdir())==set(copies)|{cue} and guard==(digest(cue),cue.stat().st_mtime_ns)
         assert all(not p.is_symlink() and digest(p)==baseline[originals/p.name] for p in copies)
         approved=plan(preview)
@@ -399,6 +402,43 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot):
             wanted.update(TITLE=(title,),TRACKNUMBER=(str(i),),DISCNUMBER=("1",),
                           TOTALTRACKS=("7",),TOTALDISCS=("1",),DISCOGS_RELEASE_ID=("28636",))
             expected[p]=wanted
+        completed={}
+        if name=="mixed":
+            # Share reads so the preflight can inspect the complete selection.
+            # Block both rewriting and replacing only the final synthetic file.
+            import win32file
+            locked=copies[-1]
+            original_stamp=locked.stat().st_mtime_ns
+            handle=win32file.CreateFile(str(locked),win32file.GENERIC_READ,win32file.FILE_SHARE_READ,
+                None,win32file.OPEN_EXISTING,0,None)
+            try:
+                by_id(preview,1188).post_message(245)
+                def failure_dialog():
+                    for w in windows():
+                        if "exception" in w.window_text().lower():
+                            return w
+                        if w.class_name()=="#32770" and "error" in w.window_text().lower():
+                            w.post_message(16)
+                error=wait("blocked final file",failure_dialog,90)
+                messages=" ".join(x.window_text() for x in error.descendants()).lower()
+                time.sleep(1)
+                assert digest(locked)==baseline[originals/locked.name] and locked.stat().st_mtime_ns==original_stamp
+                for file in copies:
+                    if digest(file)!=baseline[originals/file.name]:
+                        assert logical_fields(snapshot(file))==expected[file]
+                        completed[file]=(digest(file),file.stat().st_mtime_ns)
+                if completed:
+                    assert "requested tags present" in messages or "requested="+str(len(completed)) in messages
+                print(arch,"R129_PARTIAL",len(completed),len(copies)-len(completed),flush=True)
+                error.post_message(16)
+                time.sleep(1)
+            finally:
+                handle.Close()
+            for cid in (1175,2534,1083):
+                if dialog(cid):
+                    close(dialog(cid))
+            preview=prepare_batch()
+            assert all((digest(q),q.stat().st_mtime_ns)==stamp for q,stamp in completed.items())
         by_id(preview,1188).click_input()
         wait("all copies written",lambda:all(digest(p)!=baseline[originals/p.name] for p in copies),85)
         time.sleep(3)
@@ -406,6 +446,7 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot):
             if dialog(cid):
                 close(dialog(cid))
         assert set(work.iterdir())==set(copies)|{cue} and guard==(digest(cue),cue.stat().st_mtime_ns)
+        assert all((digest(q),q.stat().st_mtime_ns)==stamp for q,stamp in completed.items())
         assert baseline=={p:digest(p) for p in originals.iterdir()}
         for i,(p,title) in enumerate(zip(copies,tracks),1):
             assert content(p)==before[p.name]

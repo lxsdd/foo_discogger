@@ -1463,6 +1463,11 @@ INT_PTR WINAPI CConfigurationDialog::on_caching_dialog_message(HWND wnd, UINT ms
 			bool brefresh_mem_cache_buttons = false;
 			if (LOWORD(wp) == IDC_CLEAR_SEARCH_RESPONSES) {
                 discogs_interface->fetcher->clear_search_cache();
+                if (g_discogs && g_discogs->find_release_dialog) {
+                    const HWND active = g_discogs->find_release_dialog->m_hWnd;
+                    if (::IsWindow(active))
+                        ::PostMessageW(active, CFindReleaseDialog::refresh_search_message, 0, 0);
+                }
                 uSetDlgItemText(wnd, IDC_CLEAR_SEARCH_RESPONSES, "Search cache cleared");
                 ::SetTimer(wnd, IDC_CLEAR_SEARCH_RESPONSES, 2200, nullptr);
                 return TRUE;

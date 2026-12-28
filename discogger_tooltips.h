@@ -105,7 +105,7 @@ inline constexpr hint hints[] = {
     {IDD_DIALOG_FIND_RELEASE, IDC_CHK_FIND_REL_DB_SEARCH_LIKE, L"Include partial names."},
     {IDD_DIALOG_FIND_RELEASE, IDC_CHK_SEARCH, L"Switch to advanced search."},
     {IDD_DIALOG_FIND_RELEASE, IDC_CHK_FIND_REL_DB_SEARCH_ANV, L"Include name variations."},
-    {IDD_DIALOG_FIND_RELEASE, IDC_BTN_PROCESS_RELEASE, L"Select an edition or paste a release ID below. Next opens track matching without writing tags."},
+    {IDD_DIALOG_FIND_RELEASE, IDC_BTN_PROCESS_RELEASE, L"Choose an edition or paste a release ID. Next opens track matching. If unavailable, wait for the search to finish."},
     {IDD_DIALOG_FIND_RELEASE, IDC_CHK_FIND_RELEASE_FILTER_VERS, L"Apply the filter to individual editions under a master."},
     {IDD_DIALOG_FIND_RELEASE, IDC_EDIT_FILTER, L"Filter the displayed list only. Clear this field if results are missing."},
     {IDD_DIALOG_FIND_RELEASE, IDC_ARTIST_LIST, L"Double-click an artist or press Enter to load their releases."},
@@ -164,8 +164,23 @@ inline constexpr hint hints[] = {
     {IDD_DIALOG_MATCH_REVIEW, IDC_BTN_REVIEW_SELECT_ALL, L"Select the entire comparison."},
     {IDD_DIALOG_MATCH_REVIEW, IDC_BTN_REVIEW_COPY_ALL, L"Copy the comparison to the clipboard."},
     {IDD_DIALOG_MATCH_REVIEW, IDOK, L"Close the comparison."},
-    {IDD_DIALOG_CONF_CACHING, IDC_CLEAR_SEARCH_RESPONSES, L"Clear saved search responses. Run Search again to refresh results. Your audio files stay unchanged."},
+    {IDD_DIALOG_CONF_CACHING, IDC_CLEAR_SEARCH_RESPONSES, L"Clear saved search responses and refresh the active search. Edited queries and manually entered release IDs are kept."},
 };
+inline void size_help(HWND parent, HWND tooltip, UINT dpi = 0) {
+    if (!::IsWindow(tooltip)) return;
+    if (!dpi) {
+        using dpi_for_window = UINT (WINAPI*)(HWND);
+        static const auto query = reinterpret_cast<dpi_for_window>(
+            ::GetProcAddress(::GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
+        if (query) dpi = query(parent);
+    }
+    if (!dpi) {
+        const HDC dc = ::GetDC(parent);
+        dpi = dc ? ::GetDeviceCaps(dc, LOGPIXELSX) : 96;
+        if (dc) ::ReleaseDC(parent,dc);
+    }
+    ::SendMessageW(tooltip,TTM_SETMAXTIPWIDTH,0,::MulDiv(420,dpi ? dpi : 96,96));
+}
 inline void attach(HWND parent, int page) {
     if (!::IsWindow(parent) || ::GetPropW(parent,L"Discogger.Help")) return;
     HWND tooltip = ::CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, TOOLTIPS_CLASSW, nullptr,
@@ -173,10 +188,7 @@ inline void attach(HWND parent, int page) {
         CW_USEDEFAULT, CW_USEDEFAULT, parent, nullptr, ::GetModuleHandleW(nullptr), nullptr);
     if (!tooltip) return;
     ::SetPropW(parent,L"Discogger.Help",tooltip);
-    const HDC dc = ::GetDC(parent);
-    const int dpi = dc ? ::GetDeviceCaps(dc, LOGPIXELSX) : 96;
-    if (dc) ::ReleaseDC(parent,dc);
-    ::SendMessageW(tooltip,TTM_SETMAXTIPWIDTH,0,::MulDiv(420,dpi ? dpi : 96,96));
+    size_help(parent,tooltip);
     ::SendMessageW(tooltip,TTM_SETDELAYTIME,TTDT_INITIAL,400);
     ::SendMessageW(tooltip,TTM_SETDELAYTIME,TTDT_AUTOPOP,16000);
     for (const auto& tip : hints) {
@@ -196,6 +208,11 @@ inline void attach(HWND parent, int page) {
     }
 }
 inline LRESULT CALLBACK init(HWND parent, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR page) {
+    // WM_DPICHANGED and WM_DPICHANGED_AFTERPARENT on older SDK targets.
+    if (msg == 0x02E0 || msg == 0x02E3) {
+        const HWND tip = reinterpret_cast<HWND>(::GetPropW(parent,L"Discogger.Help"));
+        size_help(parent,tip,msg == 0x02E0 ? LOWORD(wp) : 0);
+    }
     if (msg == WM_NCDESTROY || (msg == WM_APP + 0x525 && wp == id)) {
         if (msg == WM_NCDESTROY) {
             ::RemoveWindowSubclass(parent,init,id);
