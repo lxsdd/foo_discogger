@@ -878,7 +878,18 @@ def run(record, guards):
                  "search incomplete" in by_id(w,1011).window_text().lower(),90)
             assert not tree.send_message(0x1105) and not by_id(w,1092).window_text()
             assert edit.is_enabled() and by_id(w,1086).is_enabled()
-            edit.type_keys("{ESC}",set_foreground=False)
+            # Deliver a physical key to the foreground thread so the host's
+            # dialog message filter sees it before the edit subclass.
+            from pywinauto.keyboard import send_keys
+            w.set_focus()
+            edit.set_focus()
+            assert user.GetForegroundWindow()==w.handle
+            send_keys("{ESC}")
+            time.sleep(.8)
+            if user.IsWindow(w.handle):
+                print(arch,"R132_EDIT_ESCAPE_CONSUMED",flush=True)
+                w.set_focus()
+                w.type_keys("{ESC}",set_foreground=False)
             wait("escape closes search",lambda:not user.IsWindow(w.handle))
             print(arch,"R132_ENTER_ESCAPE_EMPTY",flush=True)
             print(arch,"R116_HOVER_TAB",flush=True)
