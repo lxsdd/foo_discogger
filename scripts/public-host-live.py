@@ -891,13 +891,19 @@ def run(record, guards):
                 print(arch,"R132_NO_FOREGROUND",[x.class_name() for x in windows()],flush=True)
             time.sleep(.8)
             if user.IsWindow(w.handle):
-                print(arch,"R132_EDIT_ESCAPE_CONSUMED",flush=True)
-                w.set_focus()
-                w.type_keys("{ESC}",set_foreground=False)
-            wait("escape closes search",lambda:not user.IsWindow(w.handle))
-            print(arch,"R132_ENTER_ESCAPE_EMPTY",flush=True)
+                print(arch,"R132_EDIT_ESCAPE_CONSUMED",w.is_visible(),bool(edit.window_text()),flush=True)
+                by_id(w,1086).set_focus()
+                assert user.GetForegroundWindow()==w.handle
+                send_keys("{ESC}")
+                time.sleep(1)
+            if user.IsWindow(w.handle):
+                print(arch,"R132_ESCAPE_FAILED",flush=True)
+                close(w)
+                return False
+            else:
+                print(arch,"R132_ENTER_ESCAPE_EMPTY",flush=True)
             print(arch,"R116_HOVER_TAB",flush=True)
-        hover_check()
+        escape_ok=hover_check() is not False
         removal(True)
         settings=page(3)
         assert wait("persisted toggle",lambda:by_id(settings,1153)).send_message(240)==1
@@ -1133,6 +1139,7 @@ def run(record, guards):
         account("removed")
         close(main)
         proc.wait(25)
+        assert escape_ok, "Escape did not dismiss search from either control"
     finally:
         if proc and proc.poll() is None:
             proc.kill()
