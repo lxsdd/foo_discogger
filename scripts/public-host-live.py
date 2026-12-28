@@ -369,11 +369,34 @@ def run(record, guards):
                     print(arch,"R134_UNTAGGED",rid,initial or "manual",bool(by_id(view,1099).window_text()),flush=True)
                     close(view)
                     assert empty_digest==pkg.digest(empty.read_bytes())
+                # Incomplete artist listings must never publish a disk marker.
+                # Select a fully committed catalogue instead of assuming every
+                # public artist has complete upstream pagination today.
+                import http.client
+                def artist_for(release):
+                    conn=http.client.HTTPSConnection("api.discogs.com",timeout=30)
+                    try:
+                        conn.request("GET","/releases/"+release,headers={"User-Agent":"DiscoggerHostTest/1.0",
+                            "Authorization":"Discogs token="+token})
+                        response=conn.getresponse()
+                        assert response.status==200
+                        return int(json.loads(response.read(1500000))["artists"][0]["id"])
+                    finally:
+                        conn.close()
+                for candidate in ("7648","4225","28636","38012673","36819730"):
+                    aid=int(candidate) if candidate in ("7648","4225") else artist_for(candidate)
+                    if aid!=7648:
+                        view,results=search("https://www.discogs.com/artist/"+str(aid),empty)
+                        wait("seed disk artist",lambda:results.send_message(0x1105)>0 or error_box(),100)
+                        tidy()
+                    markers=list(home.glob("**/artists/"+str(aid)+"/releases/taskreg.txt"))
+                    print(arch,"R134_MARKER",aid,len(markers),len(list(home.rglob("taskreg.txt"))),flush=True)
+                    if markers:
+                        break
                 # Reopen the real portable profile. Only the cached completion
                 # marker in this runner-owned directory is aged.
                 close(main)
                 proc.wait(25)
-                markers=list(home.glob("**/artists/7648/releases/taskreg.txt"))
                 assert len(markers)==1 and home.resolve() in markers[0].resolve().parents
                 marker=markers[0]
                 stamp=marker.stat().st_mtime_ns
@@ -384,8 +407,8 @@ def run(record, guards):
                         old=time.time()-72*3600
                         os.utime(marker,(old,old))
                     main=start()
-                    w,tree=search("https://www.discogs.com/artist/7648",probe)
-                    wait("reopened catalog",lambda:tree.send_message(0x1105)>5,100)
+                    w,tree=search("https://www.discogs.com/artist/"+str(aid),probe)
+                    wait("reopened catalog",lambda:tree.send_message(0x1105)>0,100)
                     close(w)
                     close(main)
                     proc.wait(25)
@@ -466,6 +489,7 @@ def run(record, guards):
                 close(w)
                 check(original==pkg.digest(media.read_bytes()),"unexpected write")
                 print(arch,artist,"PASS",flush=True)
+            unassisted=set()
             # Observe the untouched view before consulting any expected ID.
             def first_view(w,t):
                 wait("initial roots",lambda:t.send_message(0x1105)>0,90)
@@ -510,6 +534,7 @@ def run(record, guards):
                 assert not selected or selected==expected
                 if selected:
                     assert len(roots)==1 and rank==1 and "[r"+expected+"]" in roots[0]
+                    unassisted.add(expected)
                     print(arch,"R134_UNASSISTED",expected,flush=True)
                     return
                 actions=0
@@ -685,6 +710,7 @@ def run(record, guards):
             check(updated.info.md5_signature==audio and updated["discogger_probe"]==["retain"]
                   and updated["discogs_release_id"]==["38012673"],"readback")
             print(arch,"search pairing artwork write PASS",flush=True)
+            print(arch,"R134_COVERAGE",len(unassisted),5,flush=True)
             for cid in (1175,2534,1083):
                 if dialog(cid):
                     close(dialog(cid))

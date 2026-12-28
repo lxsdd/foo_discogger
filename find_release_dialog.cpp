@@ -1511,7 +1511,9 @@ bool CFindReleaseDialog::on_search_artist_done_if_current(
         const auto title = m_qdm_search_query.find("title=");
         bool simple = true;
         for (const auto& field : m_qdm_search_query)
-            if (field.first != "artist=" && field.first != "title=" && !field.second.first.empty()) simple = false;
+            if (field.first != "artist=" && field.first != "title=" &&
+                !(field.first == "type=" && field.second.first == "all") &&
+                !field.second.first.empty()) simple = false;
         if (simple && release && release->artists.get_count() == 1 && release->artists[0] &&
             artist != m_qdm_search_query.end() && title != m_qdm_search_query.end() &&
             !artist->second.first.empty() && !title->second.first.empty() &&
