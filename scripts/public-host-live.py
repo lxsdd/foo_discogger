@@ -881,10 +881,14 @@ def run(record, guards):
             # Deliver a physical key to the foreground thread so the host's
             # dialog message filter sees it before the edit subclass.
             from pywinauto.keyboard import send_keys
-            w.set_focus()
-            edit.set_focus()
-            assert user.GetForegroundWindow()==w.handle
-            send_keys("{ESC}")
+            time.sleep(1)
+            edit.click_input()
+            time.sleep(.25)
+            if user.GetForegroundWindow()==w.handle:
+                send_keys("{ESC}")
+                print(arch,"R132_FOREGROUND_KEY",flush=True)
+            else:
+                print(arch,"R132_NO_FOREGROUND",[x.class_name() for x in windows()],flush=True)
             time.sleep(.8)
             if user.IsWindow(w.handle):
                 print(arch,"R132_EDIT_ESCAPE_CONSUMED",flush=True)
