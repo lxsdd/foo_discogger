@@ -26,7 +26,7 @@ on:
     inputs:
       recheck_r112:
         type: boolean
-        description: Recheck the approved R132 package without rebuilding it
+        description: Recheck the approved R133 package without rebuilding it
         default: false
       scope:
         description: Explicit sealed-package qualification scope
@@ -404,13 +404,13 @@ jobs:
         run: python -m pip install --quiet pywinauto==0.6.9 mutagen==1.47.0 soundfile==0.13.1 Pillow==12.2.0
       - name: Verify the regular component on both fresh profiles
         if: github.event_name == 'workflow_dispatch' && github.repository == 'lxsdd/foo_discogger' && github.event.repository.private == false && github.ref == 'refs/heads/chat/discogger-product-development' && github.actor == 'lxsdd' && github.sha == inputs.reviewed_sha
-        timeout-minutes: 28
+        timeout-minutes: 42
         env:
           QA_DISC_TOKEN: ${{ secrets.FB2K_DISCOGS_QA_TOKEN }}
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
         run: python -u scripts/public-host-live.py
 
-  r132-recheck:
+  r133-recheck:
     if: inputs.recheck_r112 && github.event_name == 'workflow_dispatch' && github.repository == 'lxsdd/foo_discogger' && github.event.repository.private == false && github.ref == 'refs/heads/chat/discogger-product-development' && github.actor == 'lxsdd' && github.sha == inputs.reviewed_sha
     runs-on: windows-latest
     permissions:
@@ -439,8 +439,8 @@ jobs:
         if: inputs.scope != 'regular' && inputs.scope != 'guards'
         shell: pwsh
         env:
-          STUDIO_URL: ${{ secrets.R132_STUDIO_LINK }}
-          BASELINE_URL: ${{ inputs.scope == 'baseline' && secrets.R132_BASELINE_LINK || '' }}
+          STUDIO_URL: ${{ secrets.R133_STUDIO_LINK }}
+          BASELINE_URL: ${{ inputs.scope == 'baseline' && secrets.R133_BASELINE_LINK || '' }}
         run: |
           $ErrorActionPreference='Stop'
           $names = @('STUDIO')
@@ -469,18 +469,18 @@ jobs:
           }
           ./validate_release_binaries.ps1
           if($LASTEXITCODE){throw 'R4 binary check'}
-      - name: Recover only the approved R132 archive from the public run
+      - name: Recover only the approved R133 archive from the public run
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          PACKAGE_KEY: ${{ secrets.R132_RECHECK_ONCE }}
+          PACKAGE_KEY: ${{ secrets.R133_RECHECK_ONCE }}
         run: |
           $ErrorActionPreference = 'Stop'
           $key = [Convert]::FromBase64String($env:PACKAGE_KEY)
           Remove-Item Env:PACKAGE_KEY
           if ($key.Length -ne 32) { throw 'No session key' }
           $buf = [Text.StringBuilder]::new()
-          gh run view 52280951830 -R lxsdd/foo_discogger --log | ForEach-Object {
+          gh run view 52373432324 -R lxsdd/foo_discogger --log | ForEach-Object {
             if ($_ -match 'SEALED_DATA (\d+) ([a-zA-Z0-9+/=]+)\s*$') {
               if ($buf.Length -ne [int]$Matches[1]) { throw 'Invalid offset' }
               [void]$buf.Append($Matches[2])
@@ -492,13 +492,13 @@ jobs:
           $cipher = [byte[]]::new($plain.Length)
           [Array]::Copy($payload,412,$cipher,0,$plain.Length)
           $aes = [Security.Cryptography.AesGcm]::new($key,16)
-          $aes.Decrypt([byte[]]$payload[384..395],$cipher,[byte[]]$payload[396..411],$plain,[Text.Encoding]::ASCII.GetBytes('52a77078f1fd09faf2e621dfdffbb3300d640b61'))
+          $aes.Decrypt([byte[]]$payload[384..395],$cipher,[byte[]]$payload[396..411],$plain,[Text.Encoding]::ASCII.GetBytes('1f421ac4854f0c9e0e88bca0707f91a464d9aaeb'))
           $aes.Dispose()
           $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($plain))
-          if ($hash -ne '824939823A586655AD7C56BF5BF118B0F4C021B06CA301D2315A118B03042C25') { throw 'Archive mismatch' }
+          if ($hash -ne '730C6CC318636271723FA6F0FC858E274B3A22EDCC2F972CD5B71DBB66A0E54F') { throw 'Archive mismatch' }
           $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/discogger-download"
-          [IO.File]::WriteAllBytes("$dir/foo_discogger_lxsdd_R132.fb2k-component",$plain)
-          Write-Output "R132_VERIFIED $hash"
+          [IO.File]::WriteAllBytes("$dir/foo_discogger_lxsdd_R133.fb2k-component",$plain)
+          Write-Output "R133_VERIFIED $hash"
       - name: Prepare disposable fixtures and pinned hosts
         id: ready
         run: |
@@ -506,7 +506,7 @@ jobs:
           python candidate/scripts/r112_recheck.py
       - name: Run explicit qualification scope
         env:
-          R132_SCOPE: ${{ inputs.scope }}
+          R133_SCOPE: ${{ inputs.scope }}
           QA_DISC_TOKEN: ${{ secrets.FB2K_DISCOGS_QA_TOKEN }}
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
         run: python -u candidate/scripts/public-host-live.py

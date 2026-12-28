@@ -45,6 +45,9 @@ def press(w, cid):
     wait("ready-"+str(cid), b.is_enabled)
     b.post_message(245)
 
+class GuiInfo(ctypes.Structure):
+    _fields_=[("size",ctypes.c_uint),("flags",ctypes.c_uint),("active",ctypes.c_void_p),("focus",ctypes.c_void_p),("others",ctypes.c_void_p*4),("rect",ctypes.c_long*4)]
+
 def run(record, guards):
     arch = record["architecture"]
     pkg.no_host()
@@ -56,7 +59,7 @@ def run(record, guards):
     components, dbs, mirrors = pkg.native_package_layout(home,arch)
     data = pkg.unpack(root/"discogger-download"/record["file"],record["package_sha256"],
                       record["dll_sha256"],record["database_sha256"],arch)
-    coload=env.get("R132_SCOPE") in ("timing","baseline","outages")
+    coload=env.get("R133_SCOPE") in ("timing","baseline","outages")
     if coload:
         import zipfile,psutil
         prefix="x64/" if arch=="x64" else ""
@@ -200,13 +203,13 @@ def run(record, guards):
         proc.wait(25)
         main=start()
         if coload:
-            rev="R132" if guards else "R124"
+            rev="R133" if guards else "R124"
             modules={Path(m.path).resolve() for m in psutil.Process(proc.pid).memory_maps() if m.path.lower().endswith(".dll")}
             for path,raw in required.items():
                 assert path.resolve() in modules and path.read_bytes()==raw, path.name
             print(arch,"R117_MODULES",rev,len(required),user.GetDpiForWindow(main.handle),flush=True)
             account("saved")
-            if env.get("R132_SCOPE")=="outages":
+            if env.get("R133_SCOPE")=="outages":
                 from r112_recheck import disconnected
                 def error_box():
                     return next((x for x in windows() if "exception" in x.window_text().lower()),None)
@@ -271,7 +274,21 @@ def run(record, guards):
                     assert len(results)==seq+1
                 results.sort()
                 print(arch,"R125_COLOAD_WARM",len(results),round((results[14]+results[15])/2,2),round(results[28],2),flush=True)
-                close(w)
+                from pywinauto.keyboard import send_keys
+                for index,cid in enumerate((1083,1099,1092)):
+                    if index:
+                        w,tree=search("artist= Estiva & title= Via Balearia")
+                    wait("query settled",lambda:by_id(w,1086).is_enabled() and tree.send_message(0x1105)>0)
+                    target=by_id(w,cid)
+                    target.click_input()
+                    time.sleep(.25)
+                    state=GuiInfo()
+                    state.size=ctypes.sizeof(state)
+                    assert user.GetGUIThreadInfo(user.GetWindowThreadProcessId(w.handle,None),ctypes.byref(state))
+                    assert state.focus==target.handle and user.GetForegroundWindow()==w.handle
+                    send_keys("{ESC}")
+                    wait("companion edit Escape",lambda:not user.IsWindow(w.handle),5)
+                    print(arch,"R133_COLOAD_ESCAPE",cid,flush=True)
                 assert pkg.digest(media.read_bytes())==original
                 with disconnected(exe):
                     w,tree=search("https://www.discogs.com/artist/7648")
@@ -880,8 +897,6 @@ def run(record, guards):
             edit.set_focus()
             edit.type_keys("{TAB}",set_foreground=False)
             time.sleep(.3)
-            class GuiInfo(ctypes.Structure):
-                _fields_=[("size",ctypes.c_uint),("flags",ctypes.c_uint),("active",ctypes.c_void_p),("focus",ctypes.c_void_p),("others",ctypes.c_void_p*4),("rect",ctypes.c_long*4)]
             state=GuiInfo()
             state.size=ctypes.sizeof(state)
             assert user.GetGUIThreadInfo(user.GetWindowThreadProcessId(w.handle,None),ctypes.byref(state))
@@ -1180,15 +1195,15 @@ def run(record, guards):
 if __name__=="__main__":
     check(re.fullmatch(r"[a-zA-Z0-9_-]{16,256}",token),"QA token unavailable")
     failed=False
-    mode=env.get("R132_SCOPE","regular")
+    mode=env.get("R133_SCOPE","regular")
     for scope in (("regular","outages") if mode=="regular-and-outages" else ("guards","outages") if mode=="guards-and-outages" else (mode,)):
-        env["R132_SCOPE"]=scope
+        env["R133_SCOPE"]=scope
         for row in json.loads((root/"discogger-download"/"records.json").read_text()):
             stage="install"
             try:
-                if env.get("R132_SCOPE") not in ("timing","outages","guards"):
+                if env.get("R133_SCOPE") not in ("timing","outages","guards"):
                     run(row,False)
-                if env.get("R132_SCOPE")!="baseline":
+                if env.get("R133_SCOPE")!="baseline":
                     run(row,True)
             except Exception as exc:
                 print(row["architecture"],"FAILED",stage,type(exc).__name__,[t.lineno for t in __import__('traceback').extract_tb(exc.__traceback__)][-6:],flush=True)
