@@ -662,8 +662,7 @@ def run(record, guards):
                     if attempts>=4:
                         break
                 if selected is None:
-                    print(arch,"R125_LAYOUT_BLOCKED",discs,attempts,flush=True)
-                    continue
+                    raise AssertionError("required layout unavailable")
                 rec,pieces,keys=selected
                 print(arch,"R125_LAYOUT",discs,rec["id"],len(keys),flush=True)
                 files=[]
@@ -689,6 +688,11 @@ def run(record, guards):
                     files.append(target)
                 def protected():
                     return [(pkg.digest(x.read_bytes()),x.stat().st_mtime_ns) for x in files]
+                input_positions=[]
+                for path in files:
+                    fixture_tags=FLAC(path)
+                    input_positions.append((int(fixture_tags["discnumber"][0]),int(fixture_tags["tracknumber"][0])))
+                assert sorted(input_positions)==keys and input_positions!=keys
                 untouched_set=protected()
                 for route in ["Tagging/Discogger/","Discogger/",""]:
                     subprocess.run([str(exe),"/context_command:"+route+"Search Discogs...",*map(str,files)],
@@ -711,14 +715,16 @@ def run(record, guards):
                     press(match,2534)
                     review=wait("edition comparison",lambda:dialog(2536))
                     values=by_id(review,2536).window_text().casefold()
-                    d,i=keys[index]
-                    label=pieces[index]["title"].strip().casefold()
+                    # The automatic pairing view follows the supplied file order.
+                    # Read the expected position from the immutable pre-dialog fixture.
+                    d,i=input_positions[index]
+                    label=pieces[keys.index((d,i))]["title"].strip().casefold()
                     assert "current discogs release: "+str(rec["id"]) in values
                     actual=re.search(r"current discogs release: \d+\s+disc (\d+), row (\d+) ",values)
                     local=re.search(r"local disc / track: (\d+) / (\d+)",values)
                     assert local
                     source_key=tuple(map(int,local.groups()))
-                    assert source_key in keys and source_key not in seen
+                    assert source_key==(d,i) and source_key not in seen
                     seen.add(source_key)
                     source_title=pieces[keys.index(source_key)]["title"].strip().casefold()
                     assert "local title: "+source_title in values
