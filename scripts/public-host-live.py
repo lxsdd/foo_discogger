@@ -937,6 +937,13 @@ def run(record, guards):
         assert remove_copy.parent==folder and guard(test)==old and prompt.send_message(0x400)&65535==7
         by_id(prompt,6).click_input()
         wait("approved removal",lambda:not user.IsWindow(pv.handle),55)
+        final=wait("review actual field list",lambda:next((w for w in windows() if w.window_text()=="Discogger: confirm metadata removals"),None))
+        details=" ".join(x.window_text() for x in final.descendants(class_name="Static"))
+        assert final.send_message(0x400)&65535==7
+        assert "DISCOGGER_PROBE" in details.upper() and "Selection #1:" in details and "Selection #2:" not in details
+        assert guard(remove_copy)[0]==old[0] and guard(test)==old
+        by_id(final,6).click_input()
+        wait("field review closed",lambda:not user.IsWindow(final.handle))
         # Preview destruction precedes the asynchronous file update.
         deadline=time.monotonic()+35
         while True:
