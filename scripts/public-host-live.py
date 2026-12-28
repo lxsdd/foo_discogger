@@ -937,12 +937,25 @@ def run(record, guards):
         assert remove_copy.parent==folder and guard(test)==old and prompt.send_message(0x400)&65535==7
         by_id(prompt,6).click_input()
         wait("approved removal",lambda:not user.IsWindow(pv.handle),55)
-        time.sleep(2)
-        dismiss()
-        reread=FLAC(remove_copy)
-        assert "discogger_probe" not in reread and reread["discogs_release_id"]==["38012673"]
+        # Preview destruction precedes the asynchronous file update.
+        deadline=time.monotonic()+35
+        while True:
+            time.sleep(.5)
+            try:
+                reread=FLAC(remove_copy)
+            except OSError:
+                if time.monotonic()>deadline:
+                    raise
+                continue
+            removed="discogger_probe" not in reread
+            assigned=reread.get("discogs_release_id")==["38012673"]
+            if (removed and assigned) or time.monotonic()>deadline:
+                break
+        print(arch,"R128_READBACK",removed,assigned,guard(remove_copy)[0]!=old[0],flush=True)
         assert reread.info.md5_signature==audio and guard(test)==old
-        print(arch,"R128_APPROVED_REMOVAL",flush=True)
+        dismiss()
+        if removed and assigned:
+            print(arch,"R128_APPROVED_REMOVAL",flush=True)
         removal(False)
         for case in ("replace","lock"):
             target=folder/(case+".flac")
@@ -1139,6 +1152,7 @@ def run(record, guards):
         account("removed")
         close(main)
         proc.wait(25)
+        assert removed and assigned, "Approved removal readback failed"
         assert escape_ok, "Escape did not dismiss search from either control"
     finally:
         if proc and proc.poll() is None:
