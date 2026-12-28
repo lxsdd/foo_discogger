@@ -690,6 +690,11 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 	ceqwb_artist_search.SetEnterEscHandlers();
 	cewb_release_url.SetEnterEscHandlers();
 
+    // Some hosts route an edit key directly to the subclass. Defer destruction
+    // until the edit has returned from its window procedure.
+    for (HWND field : { static_cast<HWND>(m_edit_artist), static_cast<HWND>(m_edit_filter), static_cast<HWND>(m_edit_release) })
+        ::SetWindowSubclass(field, SearchEscapeProc, 1, 0);
+
 	COLORREF link_color = get_hyper_link_color(m_dark.IsDark());
 
 	//first override ext. style

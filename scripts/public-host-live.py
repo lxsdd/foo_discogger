@@ -637,12 +637,16 @@ def run(record, guards):
             for performer,album in [("Portishead","Dummy"),("Miles Davis","Kind Of Blue"),
                                     ("Kraftwerk","Computer World"),("Boards Of Canada","Geogaddi"),
                                     ("Massive Attack","Mezzanine"),("Nina Simone","Pastel Blues"),
-                                    ("Radiohead","In Rainbows"),("Daft Punk","Discovery")]:
+                                    ("Radiohead","In Rainbows"),("Daft Punk","Discovery"),
+                                    ("Björk","Homogenic"),("Depeche Mode","Violator"),
+                                    ("R.E.M.","Automatic For The People"),("The Prodigy","The Fat Of The Land")]:
                 w,tree=search("artist= "+performer+" & title= "+album,fresh)
                 entries,initial=first_view(w,tree)
                 hits=[i for i,text in enumerate(entries,1) if album.casefold() in text.casefold()]
                 print(arch,"R119_INDEPENDENT",album,len(entries),hits[:1],bool(initial),flush=True)
                 assert hits and not initial
+                # A non-edition search must not carry a previous release into Next.
+                assert not by_id(w,1092).window_text().strip()
                 close(w)
                 assert pkg.digest(fresh.read_bytes())==untouched
             # Select independent multi-disc editions by actual API track layout.
@@ -832,9 +836,26 @@ def run(record, guards):
             press(find,1198)
             match=wait("manual match",lambda:dialog(2534),90)
             time.sleep(3)
-            press(match,1170)
-            pv=wait("manual preview",lambda:dialog(1175),90)
-            wait("preview ready",lambda:pv.is_enabled() and by_id(pv,1188).is_enabled() and by_id(pv,1175).send_message(0x173,0,0),75)
+            button=wait("preview command",lambda:by_id(match,1170))
+            wait("preview enabled",button.is_enabled)
+            tick=time.perf_counter()
+            button.post_message(245)
+            pv=None
+            visible=None
+            while time.perf_counter()-tick<90:
+                if pv is None:
+                    pv=dialog(1175)
+                if pv and pv.is_enabled():
+                    write=by_id(pv,1188)
+                    if write and write.is_enabled() and visible is None:
+                        visible=round(1000*(time.perf_counter()-tick),2)
+                    art=by_id(pv,1175)
+                    if visible is not None and art and art.send_message(0x173,0,0):
+                        print(arch,"R133_PREVIEW_ART_MS",visible,round(1000*(time.perf_counter()-tick),2),flush=True)
+                        break
+                time.sleep(.005)
+            else:
+                raise TimeoutError("preview or bitmap unavailable")
             time.sleep(1)
             return pv
         def dismiss():
@@ -884,24 +905,14 @@ def run(record, guards):
             time.sleep(1)
             edit.click_input()
             time.sleep(.25)
-            if user.GetForegroundWindow()==w.handle:
-                send_keys("{ESC}")
-                print(arch,"R132_FOREGROUND_KEY",flush=True)
-            else:
-                print(arch,"R132_NO_FOREGROUND",[x.class_name() for x in windows()],flush=True)
-            time.sleep(.8)
+            assert user.GetForegroundWindow()==w.handle
+            send_keys("{ESC}")
+            time.sleep(1)
             if user.IsWindow(w.handle):
-                print(arch,"R132_EDIT_ESCAPE_CONSUMED",w.is_visible(),bool(edit.window_text()),flush=True)
-                by_id(w,1086).set_focus()
-                assert user.GetForegroundWindow()==w.handle
-                send_keys("{ESC}")
-                time.sleep(1)
-            if user.IsWindow(w.handle):
-                print(arch,"R132_ESCAPE_FAILED",flush=True)
+                print(arch,"R133_EDIT_ESCAPE_FAILED",flush=True)
                 close(w)
                 return False
-            else:
-                print(arch,"R132_ENTER_ESCAPE_EMPTY",flush=True)
+            print(arch,"R133_EDIT_ESCAPE_PASS",flush=True)
             print(arch,"R116_HOVER_TAB",flush=True)
         escape_ok=hover_check() is not False
         removal(True)
@@ -1160,7 +1171,7 @@ def run(record, guards):
         close(main)
         proc.wait(25)
         assert removed and assigned, "Approved removal readback failed"
-        assert escape_ok, "Escape did not dismiss search from either control"
+        assert escape_ok, "Escape did not dismiss search from the artist edit"
     finally:
         if proc and proc.poll() is None:
             proc.kill()

@@ -39,6 +39,12 @@ public:
 	~CFindReleaseDialog();
 
 	virtual BOOL PreTranslateMessage(MSG* pMsg) override {
+        if (pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_ESCAPE &&
+            (pMsg->hwnd == m_edit_artist || pMsg->hwnd == m_edit_filter || pMsg->hwnd == m_edit_release) &&
+            ::IsWindowEnabled(m_hWnd) && !::GetCapture()) {
+            ::PostMessage(m_hWnd, WM_COMMAND, IDCANCEL, 0);
+            return TRUE;
+        }
 		return ::IsDialogMessage(m_hWnd, pMsg);
 	}
 
@@ -46,6 +52,17 @@ public:
 #pragma warning( disable : 26454 )
 
 	LRESULT OnResultHelp(int, LPNMHDR, BOOL&);
+    static LRESULT CALLBACK SearchEscapeProc(HWND field, UINT msg, WPARAM key, LPARAM flags, UINT_PTR id, DWORD_PTR) {
+        if (msg == WM_NCDESTROY) ::RemoveWindowSubclass(field, SearchEscapeProc, id);
+        if (msg == WM_KEYDOWN && key == VK_ESCAPE && !::GetCapture()) {
+            HWND owner = ::GetParent(field);
+            if (::IsWindowEnabled(owner)) {
+                ::PostMessage(owner, WM_COMMAND, IDCANCEL, 0);
+                return 0;
+            }
+        }
+        return ::DefSubclassProc(field, msg, key, flags);
+    }
     static constexpr UINT refresh_search_message = WM_APP + 0x62a;
     LRESULT OnCacheRefresh(UINT, WPARAM, LPARAM, BOOL&);
     BEGIN_MSG_MAP(CFindReleaseDialog)
