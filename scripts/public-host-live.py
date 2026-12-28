@@ -355,6 +355,33 @@ def run(record, guards):
                 tidy()
                 assert saved==(pkg.digest(media.read_bytes()),media.stat().st_mtime_ns)
                 print(arch,"R118_IMAGE_RECOVERED",flush=True)
+                # Reopen the real portable profile. Only the cached completion
+                # marker in this runner-owned directory is aged.
+                close(main)
+                proc.wait(25)
+                markers=list(home.glob("**/artists/7648/releases/taskreg.txt"))
+                assert len(markers)==1 and home.resolve() in markers[0].resolve().parents
+                marker=markers[0]
+                stamp=marker.stat().st_mtime_ns
+                probe=folder/"catalogue.flac"
+                probe.write_bytes(pristine)
+                for aged in (False,True):
+                    if aged:
+                        old=time.time()-72*3600
+                        os.utime(marker,(old,old))
+                    main=start()
+                    w,tree=search("https://www.discogs.com/artist/7648",probe)
+                    wait("reopened catalog",lambda:tree.send_message(0x1105)>5,100)
+                    close(w)
+                    close(main)
+                    proc.wait(25)
+                    if aged:
+                        assert marker.stat().st_mtime_ns>stamp
+                    else:
+                        assert marker.stat().st_mtime_ns==stamp
+                    assert probe.read_bytes()==pristine
+                    print(arch,"R134_DISK", "refreshed" if aged else "reused",flush=True)
+                main=start()
                 account("remove")
                 close(main)
                 proc.wait(25)
@@ -467,6 +494,10 @@ def run(record, guards):
                 rank=next((i for i,v in enumerate(roots,1) if "[r"+expected+"]" in v),0)
                 print(arch,"R119_FIRST",expected,"rank",rank,"roots",len(roots),"initial",selected or "open",flush=True)
                 assert not selected or selected==expected
+                if selected:
+                    assert len(roots)==1 and rank==1 and "[r"+expected+"]" in roots[0]
+                    print(arch,"R134_UNASSISTED",expected,flush=True)
+                    return
                 actions=0
                 def candidates():
                     return [n for n in t.roots() if title.casefold() in n.text().casefold()]

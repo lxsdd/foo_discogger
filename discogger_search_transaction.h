@@ -114,6 +114,11 @@ struct optional_search_limit {
     bool discovery_failed = false;
     int http_status = 0; // classified HTTP response only, never raw error text
     std::size_t memory_reads = 0, disk_reads = 0, network_reads = 0;
+    // Set before preview filtering. A single visible row alone is insufficient.
+    bool sole_original_release = false;
+    bool permits_preselection() const noexcept {
+        return sole_original_release && !reported_total && !discovery_failed && !http_status;
+    }
     bool reached() const noexcept { return reported_total != 0; }
 };
 template <typename Array>

@@ -110,6 +110,18 @@ int main() {
         collect_review_only_editions(filter, unrelated, emit);
         assert(emitted.size() == 2 && filter.allow_suggestion(true, "900"));
         optional_search_limit failed{0, true, 403};
+        optional_search_limit single;
+        assert(!single.permits_preselection());
+        single.sole_original_release = true;
+        assert(single.permits_preselection());
+        single.discovery_failed = true;
+        assert(!single.permits_preselection());
+        single.discovery_failed = false;
+        single.reported_total = 1;
+        assert(!single.permits_preselection());
+        single.reported_total = 0;
+        single.http_status = 429;
+        assert(!single.permits_preselection());
         optional_search_limit capped_and_failed{1001, true, 429};
         assert(!failed.reached() && failed.discovery_failed && failed.http_status == 403);
         assert(capped_and_failed.reached() && capped_and_failed.discovery_failed);

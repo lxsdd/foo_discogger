@@ -1279,6 +1279,8 @@ LRESULT CFindReleaseDialog::OnButtonSearch(WORD /*wNotifyCode*/, WORD wID, HWND 
 		// Never carry an old release into a new explicit search, even on failure.
         if (::IsWindow(m_edit_release)) uSetWindowText(m_edit_release, "");
         m_dispatched_query = uGetWindowText(m_edit_artist);
+        m_dispatched_release_edit = current_release_edit_request();
+        m_dispatched_filter = current_filter_request();
         m_completed_search = 0;
         m_refresh_ticket = 0;
         route_artist_search(trot_text, true, bid);
@@ -1493,6 +1495,38 @@ bool CFindReleaseDialog::on_search_artist_done_if_current(
     if (!::IsWindow(owner) || !g_discogs || g_discogs->find_release_dialog != this ||
         m_hWnd != owner || !is_current_search_request(ticket)) return true;
     if (!append) m_completed_search = ticket;
+    // Preselect only a complete, single original edition with a matching
+    // individual credit. The user must still review and advance explicitly.
+    if (ticket && !append && ticket != m_refresh_ticket && optional_limit.permits_preselection() &&
+        (m_query_mode & SearchMode::AT) && !(m_query_mode & SearchMode::VA) &&
+        exact.get_count() == 1 && exact[0] && !other.get_count() &&
+        !exact[0]->master_releases.get_count() && exact[0]->releases.get_count() == 1 &&
+        m_dispatched_query.get_length() && m_dispatched_query.equals(uGetWindowText(m_edit_artist)) &&
+        m_dispatched_release_edit == current_release_edit_request() &&
+        m_dispatched_filter == current_filter_request() &&
+        !::GetWindowTextLengthW(m_edit_filter) && !::GetWindowTextLengthW(m_edit_release) &&
+        ::IsWindow(m_release_tree) && !TreeView_GetSelection(m_release_tree)) {
+        const auto release = exact[0]->releases[0];
+        const auto artist = m_qdm_search_query.find("artist=");
+        const auto title = m_qdm_search_query.find("title=");
+        bool simple = true;
+        for (const auto& field : m_qdm_search_query)
+            if (field.first != "artist=" && field.first != "title=" && !field.second.first.empty()) simple = false;
+        if (simple && release && release->artists.get_count() == 1 && release->artists[0] &&
+            artist != m_qdm_search_query.end() && title != m_qdm_search_query.end() &&
+            !artist->second.first.empty() && !title->second.first.empty() &&
+            discogger_search::valid_release_id(release->id.c_str()) &&
+            stricmp_utf8(artist->second.first.c_str(),release->artists[0]->name.c_str()) == 0 &&
+            stricmp_utf8(title->second.first.c_str(),release->title.c_str()) == 0) {
+            const std::string id(release->id.c_str());
+            const auto row = TreeView_GetRoot(m_release_tree);
+            if (row && !TreeView_GetNextSibling(m_release_tree,row) &&
+                refresh_row_id(m_release_tree,row) == L"[r" + std::wstring(id.begin(),id.end()) + L"]") {
+                TreeView_SelectItem(m_release_tree,row);
+                return true;
+            }
+        }
+    }
     if (restoring && ::IsWindow(m_release_tree) && m_dispatched_query.equals(uGetWindowText(m_edit_artist)) &&
         (!m_restore_selection.empty() || !m_restore_top.empty())) {
         m_refresh_ticket = 0;

@@ -960,6 +960,8 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
     va_res_cap.first += fallback_artist->master_releases.get_count();
 	va_res_cap.second = fake_artist->releases.get_count();
     va_res_cap.second += fallback_artist->releases.get_count();
+    staged_limit.sole_original_release = !used_broad_fallback && !va_res_cap.first &&
+        va_res_cap.second == 1 && fake_artist->releases.get_count() == 1;
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
     // These are parsed preview candidates, never independently fetched probes.
     discogger_live_search_qa::parsed_masters.store(static_cast<unsigned>(va_res_cap.first));

@@ -701,6 +701,7 @@ private:
     discogger_async::search_request_epoch m_profile_request_epoch;
     discogger_async::search_request_epoch m_search_request_epoch;
     pfc::string8 m_dispatched_query;
+    std::uint64_t m_dispatched_release_edit = 0, m_dispatched_filter = 0;
     std::uint64_t m_completed_search = 0, m_refresh_ticket = 0;
     std::uint64_t m_refresh_edit = 0, m_refresh_filter = 0;
     std::wstring m_restore_selection, m_restore_top;
