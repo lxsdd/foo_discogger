@@ -263,7 +263,15 @@ def run(record, guards):
             button=by_id(v,1086)
             button.send_message(245)
             edit.set_edit_text("28636")
-            wait("race finish",lambda:any("[r36819730]" in n.text() for n in t.roots()),90)
+            def refreshed_result():
+                # Do not dereference retired tree items during the rebuild.
+                if not button.is_enabled() or "search reads" not in by_id(v,1011).window_text().lower():
+                    return False
+                tree=by_id(v,1018)
+                if not tree or not tree.send_message(0x1105):
+                    return False
+                return any("[r36819730]" in n.text() for n in tree.roots())
+            wait("race finish",refreshed_result,90)
             time.sleep(.5)
             assert edit.window_text()=="28636"
             close(v)
