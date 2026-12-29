@@ -193,6 +193,9 @@ public static class DiscoggerWindowTest {
       return "Search text and Search button vertical centers differ";
     if(search.Right>button.Left || button.Left-search.Right>32)
       return "Search edit overlaps or is too far from Search button";
+    Rect edition=rects[1092], nextButton=rects[1198];
+    if(edition.Right>nextButton.Left || Math.Abs(edition.Top+edition.Bottom-nextButton.Top-nextButton.Bottom)>12 || edition.Top<=rects[1018].Bottom)
+      return "Release ID and Next must share a separate footer row";
     Rect artists=rects[1080], releases=rects[1018];
     if(artists.Right>releases.Left) return "Artist list overlaps release tree";
     if(filter.Top>artists.Top || filter.Bottom>artists.Bottom)

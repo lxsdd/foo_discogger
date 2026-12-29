@@ -52,13 +52,13 @@ bool my_threaded_process::service_query(service_ptr& p_out, const GUID& p_guid) 
 };
 
 void CConfigurationDialog::InitTabs() {
-	tab_table.append_single(tab_entry("Searching", searching_dialog_proc, IDD_DIALOG_CONF_FIND_RELEASE));
-	tab_table.append_single(tab_entry("Searching Adv.", searching_adv_dialog_proc, IDD_DIALOG_CONF_FIND_ADV_RELEASE));
+	tab_table.append_single(tab_entry("Search", searching_dialog_proc, IDD_DIALOG_CONF_FIND_RELEASE));
+	tab_table.append_single(tab_entry("Queries", searching_adv_dialog_proc, IDD_DIALOG_CONF_FIND_ADV_RELEASE));
 	tab_table.append_single(tab_entry("Matching", matching_dialog_proc, IDD_DIALOG_CONF_MATCHING));
 	tab_table.append_single(tab_entry("Tagging", tagging_dialog_proc, IDD_DIALOG_CONF_TAGGING));
 	tab_table.append_single(tab_entry("Cache", caching_dialog_proc, IDD_DIALOG_CONF_CACHING));
 	tab_table.append_single(tab_entry("Artwork", art_dialog_proc, IDD_DIALOG_CONF_ART));
-	tab_table.append_single(tab_entry("UI Options", ui_dialog_proc, IDD_DIALOG_CONF_UI));
+	tab_table.append_single(tab_entry("Display", ui_dialog_proc, IDD_DIALOG_CONF_UI));
 	tab_table.append_single(tab_entry("Account", oauth_dialog_proc, IDD_DIALOG_CONF_OAUTH));
 }
 

@@ -124,6 +124,7 @@ public:
     long long runner_test_search_reuse();
 private:
     int fixture_requests = -1;
+    int fixture_rate_attempts = -1;
 public:
 #endif
     void fetch_search_html(const pfc::string8& url, const pfc::string8& params,

@@ -589,7 +589,7 @@ def run(record, guards):
                     time.sleep(.5)
                     initial=by_id(view,1092).window_text().strip()
                     assert initial in ("",rid)
-                    print(arch,"R134_UNTAGGED",rid,initial or "manual",bool(by_id(view,1099).window_text()),flush=True)
+                    print(arch,"R134_UNTAGGED",rid,initial or "manual",bool(by_id(view,1099).window_text()), "roots",len(results.roots()),"incomplete","incomplete" in (by_id(view,1011).window_text().lower() if by_id(view,1011) else ""),"broader","broader" in (by_id(view,1011).window_text().lower() if by_id(view,1011) else ""),flush=True)
                     close(view)
                     assert empty_digest==pkg.digest(empty.read_bytes())
                 # Incomplete artist listings must never publish a disk marker.

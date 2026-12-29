@@ -95,6 +95,17 @@ long long Fetcher::runner_test_search_reuse() {
     replay();
     if (fixture_requests != 40) throw std::runtime_error("Refresh failed");
     fixture_requests = -1;
+    // This isolated QA fetcher never sends a request during this probe.
+    fixture_rate_attempts = 0;
+    pfc::string8 body("stale");
+    bool refused = false;
+    const auto started_rate = GetTickCount64();
+    try { fetch_html("https://example.invalid/", "", body, cancel, false); }
+    catch (const http_429_exception&) { refused = true; }
+    const int attempts = fixture_rate_attempts;
+    fixture_rate_attempts = -1;
+    if (!refused || attempts != 2 || body.get_length() || GetTickCount64() - started_rate < 2900)
+        throw std::runtime_error("Retry-After or output invalidation failed");
     return us;
 }
 #endif
@@ -293,6 +304,12 @@ void Fetcher::fetch_url_impl(const pfc::string8 &url, const pfc::string8 &params
             pfc::string8 retry_after_header;
 			try {
                 p_abort.check();
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+                if (fixture_rate_attempts >= 0) {
+                    retry_after_header = ++fixture_rate_attempts == 1 ? "3" : "3600";
+                    throw http_429_exception();
+                }
+#endif
                 // A failed request and its response stream are never reused.
 				const http_request::ptr request = client->create_request("GET");
 
