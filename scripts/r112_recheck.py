@@ -314,7 +314,7 @@ def search_regression(arch,exe,token,media,dialog,by_id,wait,press,close):
 def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot,windows):
     tracks=titles(token)
     by_position={}
-    for name in ("mp3","mixed","short-mixed"):
+    for name in (("mixed",) if os.getenv("R134_SCOPE")=="safety" else ("mp3","mixed","short-mixed")):
         print(arch,"R112_START",name,flush=True)
         originals=exe.parent.parent/(name+"-originals")
         work=exe.parent.parent/(name+"-copies")
@@ -429,6 +429,15 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot,windows):
                         completed[file]=(digest(file),file.stat().st_mtime_ns)
                 if completed:
                     assert "requested tags present" in messages or "requested="+str(len(completed)) in messages
+                if os.getenv("R134_SCOPE")=="safety":
+                    import re
+                    lines=re.findall(r"#([0-9]+) (requested tags present|unchanged|different tags - inspect|unverified - inspect)",messages)
+                    print(arch,"R134_AUDIT",lines,flush=True)
+                    assert len(completed)==len(copies)-1 and len(lines)==len(copies)
+                    for ordinal,path in enumerate(copies,1):
+                        number,status=lines[ordinal-1]
+                        assert int(number)==ordinal
+                        assert status==("requested tags present" if path in completed else "unchanged")
                 print(arch,"R134_PARTIAL",len(completed),len(copies)-len(completed),flush=True)
                 error.post_message(16)
                 time.sleep(1)

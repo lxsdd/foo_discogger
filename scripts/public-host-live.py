@@ -202,6 +202,49 @@ def run(record, guards):
         close(main)
         proc.wait(25)
         main=start()
+        if env.get("R134_SCOPE")=="safety":
+            account("saved")
+            from r112_recheck import batches
+            batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot,windows)
+            testdir=folder/"cue-test"
+            testdir.mkdir()
+            image=testdir/"image.wav"
+            with wave.open(str(image),"wb") as stream:
+                stream.setparams((2,2,44100,0,"NONE","not compressed"))
+                for _ in range(90):
+                    stream.writeframesraw(bytes(176400))
+            cue=testdir/"album.cue"
+            cue.write_text('PERFORMER "Orinoko"\nTITLE "Island"\nFILE "image.wav" WAVE\n  TRACK 01 AUDIO\n    TITLE "First"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE "Second"\n    INDEX 01 00:45:00\n',encoding="ascii")
+            def frozen():
+                return {x.name:(pkg.digest(x.read_bytes()),x.stat().st_mtime_ns) for x in testdir.iterdir()}
+            old=frozen()
+            for route in ["Tagging/Discogger/","Discogger/",""]:
+                subprocess.run([str(exe),"/context_command:"+route+"Search Discogs...",str(cue)],cwd=home,check=True,timeout=20)
+                time.sleep(1.5)
+                if dialog(1083): break
+            entry=wait("external cue search",lambda:dialog(1083))
+            by_id(entry,1092).set_edit_text("28636")
+            press(entry,1198)
+            match=wait("external cue match",lambda:dialog(2534),90)
+            time.sleep(3)
+            press(match,1170)
+            preview=wait("external cue preview",lambda:dialog(1175),90)
+            wait("cue preview ready",lambda:by_id(preview,1188).is_enabled())
+            time.sleep(2)
+            assert testdir.parent==folder and frozen()==old
+            press(preview,1188)
+            err=wait("external cue refusal",lambda:next((w for w in windows() if "exception" in w.window_text().lower()),None),45)
+            message=" ".join(x.window_text() for x in err.descendants()).lower()
+            assert "virtual cue/subsong" in message and frozen()==old
+            close(err)
+            for cid in (1175,2534,1083):
+                if dialog(cid): close(dialog(cid))
+            account("remove")
+            close(main)
+            proc.wait(25)
+            assert frozen()==old
+            print(arch,"R134_EXTERNAL_CUE_SAFE",flush=True)
+            return
         if env.get("R134_SCOPE")=="matching":
             account("saved")
             import http.client
@@ -1373,7 +1416,7 @@ if __name__=="__main__":
         for row in json.loads((root/"discogger-download"/"records.json").read_text()):
             stage="install"
             try:
-                if env.get("R134_SCOPE") not in ("timing","outages","guards","matching"):
+                if env.get("R134_SCOPE") not in ("timing","outages","guards","matching","safety"):
                     run(row,False)
                 if env.get("R134_SCOPE")!="baseline":
                     run(row,True)
