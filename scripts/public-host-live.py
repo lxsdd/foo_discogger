@@ -222,7 +222,8 @@ def run(record, guards):
                 return dict(position=pos,title=name,type_="track",duration="%d:%02d"%divmod(seconds,60))
             record["formats"]=[dict(name="CD",qty="1",descriptions=["Album"])]
             record["tracklist"]=[track("1","Opening",70),track("2a","Middle",60),track("2b","Secret",20),
-                track("3","Part One",90),track("4","Part Two",100),
+                dict(position="",type_="index",title="Suite",duration="3:10",
+                     sub_tracks=[track("3.1","Part One",90),track("3.2","Part Two",100)]),
                 dict(position="",type_="heading",title="Bonus Tracks",duration=""),track("5","Bonus",110)]
             for base in (home,home/"profile"):
                 cache=base/"foo_discogger-cache"/"artists"/"1013"/"release"/"28636"
@@ -268,11 +269,32 @@ def run(record, guards):
                 count=sum(x.casefold() in values for x in ("opening","middle","secret","part one","part two","bonus"))
                 print(arch,"R134_PAIR",i+1,count,"discogs title: "+title.casefold() in values,
                       "original assignment for this file: disc 1, row "+str(i+1) in values,flush=True)
+                assert "original assignment for this file: disc 1, row "+str(i+1) in values
                 assert "discogs title: "+title.casefold() in values
                 assert "local title: "+title.casefold() in values
                 assert "current discogs release: 28636" in values and "disc 1, row "+str(i+1)+" " in values
                 close(review)
                 wait("review closed",match.is_enabled)
+            def move_review(key,expected_title):
+                remote=by_id(match,1002)
+                local=by_id(match,1004)
+                remote.set_focus()
+                remote.type_keys(key,set_foreground=False,pause=.15)
+                time.sleep(.4)
+                for ctrl in (remote,local):
+                    ctrl.set_focus()
+                    ctrl.type_keys("{HOME}",set_foreground=False)
+                press(match,2534)
+                review=wait("manual reorder",lambda:dialog(2536))
+                values=by_id(review,2536).window_text().casefold()
+                assert "local title: opening" in values
+                assert "original assignment for this file: disc 1, row 1" in values
+                assert "discogs title: "+expected_title in values
+                close(review)
+                wait("manual review closed",match.is_enabled)
+            move_review("{HOME}^+{DOWN}","middle + secret")
+            move_review("{DOWN}^+{UP}","opening")
+            print(arch,"R134_MANUAL_RESTORE",flush=True)
             close(match)
             if dialog(1083): close(dialog(1083))
             assert protected_set()==before
@@ -805,7 +827,7 @@ def run(record, guards):
                                     ("Kraftwerk","Computer World"),("Boards Of Canada","Geogaddi"),
                                     ("Massive Attack","Mezzanine"),("Nina Simone","Pastel Blues"),
                                     ("Radiohead","In Rainbows"),("Daft Punk","Discovery"),
-                                    ("BjÃ¶rk","Homogenic"),("Depeche Mode","Violator"),
+                                    ("BjÃƒÂ¶rk","Homogenic"),("Depeche Mode","Violator"),
                                     ("R.E.M.","Automatic For The People"),("The Prodigy","The Fat Of The Land")]:
                 w,tree=search("artist= "+performer+" & title= "+album,fresh)
                 entries,initial=first_view(w,tree)
