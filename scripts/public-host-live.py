@@ -202,6 +202,85 @@ def run(record, guards):
         close(main)
         proc.wait(25)
         main=start()
+        if env.get("R134_SCOPE")=="matching":
+            account("saved")
+            import http.client
+            conn=http.client.HTTPSConnection("api.discogs.com",timeout=30)
+            try:
+                conn.request("GET","/releases/28636",headers={"User-Agent":"DiscoggerHostTest/1.0",
+                    "Authorization":"Discogs token="+token})
+                resp=conn.getresponse()
+                assert resp.status==200
+                record=json.loads(resp.read(1500000))
+            finally:
+                conn.close()
+            assert record["id"]==28636 and record["artists"][0]["id"]==1013
+            print(arch,"R134_DISPLAY",user.GetDpiForWindow(main.handle),user.GetSystemMetrics(80),flush=True)
+            close(main)
+            proc.wait(25)
+            def track(pos,name,seconds):
+                return dict(position=pos,title=name,type_="track",duration="%d:%02d"%divmod(seconds,60))
+            record["formats"]=[dict(name="CD",qty="1",descriptions=["Album"])]
+            record["tracklist"]=[track("1","Opening",70),track("2a","Middle",60),track("2b","Secret",20),
+                track("3","Part One",90),track("4","Part Two",100),
+                dict(position="",type_="heading",title="Bonus Tracks",duration=""),track("5","Bonus",110)]
+            for base in (home,home/"profile"):
+                cache=base/"foo_discogger-cache"/"artists"/"1013"/"release"/"28636"
+                assert home.resolve() in cache.resolve().parents
+                cache.mkdir(parents=True,exist_ok=False)
+                (cache/"root.json").write_text(json.dumps(record),encoding="utf-8")
+                (cache/"taskreg.txt").touch()
+            files=[]
+            expected=["Opening","Middle + Secret","Part One","Part Two","Bonus"]
+            for i,title in enumerate(expected,1):
+                file=folder/f"qa-{i}.flac"
+                with sf.SoundFile(file,"w",samplerate=16000,channels=1,subtype="PCM_16") as out:
+                    for _ in range(60+10*i):
+                        out.buffer_write(bytes(32000),dtype="int16")
+                tags=FLAC(file)
+                for key,val in dict(title=title,artist="Orinoko",album="Island",discnumber="1",
+                                    tracknumber=str(i),discogs_artist_id="1013",discogs_release_id="28636").items():
+                    tags[key]=val
+                tags.save()
+                files.append(file)
+            def protected_set():
+                return [(pkg.digest(x.read_bytes()),x.stat().st_mtime_ns) for x in files]
+            before=protected_set()
+            main=start()
+            for route in ["Tagging/Discogger/","Discogger/",""]:
+                subprocess.run([str(exe),"/context_command:"+route+"Search Discogs...",*map(str,files)],
+                               cwd=home,check=True,timeout=20)
+                time.sleep(1.5)
+                if dialog(1083): break
+            entry=wait("fixture search",lambda:dialog(1083))
+            by_id(entry,1092).set_edit_text("28636")
+            press(entry,1198)
+            match=wait("fixture pairing",lambda:dialog(2534),90)
+            time.sleep(3)
+            for i,title in enumerate(expected):
+                for cid in (1004,1002):
+                    item=by_id(match,cid)
+                    item.set_focus()
+                    item.type_keys("{DOWN}" if i else "{HOME}",set_foreground=False)
+                press(match,2534)
+                review=wait("fixture review",lambda:dialog(2536))
+                values=by_id(review,2536).window_text().casefold()
+                count=sum(x.casefold() in values for x in ("opening","middle","secret","part one","part two","bonus"))
+                print(arch,"R134_PAIR",i+1,count,"discogs title: "+title.casefold() in values,
+                      "original assignment for this file: disc 1, row "+str(i+1) in values,flush=True)
+                assert "discogs title: "+title.casefold() in values
+                assert "local title: "+title.casefold() in values
+                assert "current discogs release: 28636" in values and "disc 1, row "+str(i+1)+" " in values
+                close(review)
+                wait("review closed",match.is_enabled)
+            close(match)
+            if dialog(1083): close(dialog(1083))
+            assert protected_set()==before
+            print(arch,"R134_HIDDEN_BONUS_CANCEL",flush=True)
+            account("remove")
+            close(main)
+            proc.wait(25)
+            return
         if coload:
             rev="R134" if guards else "R124"
             modules={Path(m.path).resolve() for m in psutil.Process(proc.pid).memory_maps() if m.path.lower().endswith(".dll")}
@@ -726,7 +805,7 @@ def run(record, guards):
                                     ("Kraftwerk","Computer World"),("Boards Of Canada","Geogaddi"),
                                     ("Massive Attack","Mezzanine"),("Nina Simone","Pastel Blues"),
                                     ("Radiohead","In Rainbows"),("Daft Punk","Discovery"),
-                                    ("Björk","Homogenic"),("Depeche Mode","Violator"),
+                                    ("BjÃ¶rk","Homogenic"),("Depeche Mode","Violator"),
                                     ("R.E.M.","Automatic For The People"),("The Prodigy","The Fat Of The Land")]:
                 w,tree=search("artist= "+performer+" & title= "+album,fresh)
                 entries,initial=first_view(w,tree)
@@ -1272,7 +1351,7 @@ if __name__=="__main__":
         for row in json.loads((root/"discogger-download"/"records.json").read_text()):
             stage="install"
             try:
-                if env.get("R134_SCOPE") not in ("timing","outages","guards"):
+                if env.get("R134_SCOPE") not in ("timing","outages","guards","matching"):
                     run(row,False)
                 if env.get("R134_SCOPE")!="baseline":
                     run(row,True)
