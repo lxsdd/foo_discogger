@@ -31,7 +31,7 @@ on:
       scope:
         description: Explicit sealed-package qualification scope
         type: choice
-        options: [safety, matching, outages, timing, baseline, regular, regular-and-outages, guards, guards-and-outages]
+        options: [selection, safety, matching, outages, timing, baseline, regular, regular-and-outages, guards, guards-and-outages]
         default: outages
       reviewed_sha:
         description: Exact reviewed public candidate commit for owner-only live checks
@@ -419,7 +419,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        if: inputs.scope != 'safety' && inputs.scope != 'matching' && inputs.scope != 'regular' && inputs.scope != 'guards'
+        if: inputs.scope != 'selection' && inputs.scope != 'safety' && inputs.scope != 'matching' && inputs.scope != 'regular' && inputs.scope != 'guards'
         with:
           repository: lxsdd/foo_metadata_isolation-public
           ref: f8bd97f7bf21e456e05cf87ca091ceba9158e36d
@@ -429,14 +429,14 @@ jobs:
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@v4
-        if: inputs.scope != 'safety' && inputs.scope != 'matching' && inputs.scope != 'regular' && inputs.scope != 'guards'
+        if: inputs.scope != 'selection' && inputs.scope != 'safety' && inputs.scope != 'matching' && inputs.scope != 'regular' && inputs.scope != 'guards'
         with:
           repository: lxsdd/foobar2000_component_template
           ref: 31a35947a7527826c2199491692802e3ce3d8bd7
           path: external/sdk-template
           persist-credentials: false
       - name: Verify pinned companion and baseline from one-use draft links
-        if: inputs.scope != 'safety' && inputs.scope != 'matching' && inputs.scope != 'regular' && inputs.scope != 'guards'
+        if: inputs.scope != 'selection' && inputs.scope != 'safety' && inputs.scope != 'matching' && inputs.scope != 'regular' && inputs.scope != 'guards'
         shell: pwsh
         env:
           STUDIO_URL: ${{ secrets.R134_STUDIO_LINK }}
@@ -454,9 +454,9 @@ jobs:
             if((Get-FileHash $path).Hash -ne $expected){throw 'Companion mismatch'}
           }
       - uses: microsoft/setup-msbuild@v2
-        if: inputs.scope != 'safety' && inputs.scope != 'matching' && inputs.scope != 'regular' && inputs.scope != 'guards'
+        if: inputs.scope != 'selection' && inputs.scope != 'safety' && inputs.scope != 'matching' && inputs.scope != 'regular' && inputs.scope != 'guards'
       - name: Build unchanged Metadata Isolation R4 regular binaries
-        if: inputs.scope != 'safety' && inputs.scope != 'matching' && inputs.scope != 'regular' && inputs.scope != 'guards'
+        if: inputs.scope != 'selection' && inputs.scope != 'safety' && inputs.scope != 'matching' && inputs.scope != 'regular' && inputs.scope != 'guards'
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'

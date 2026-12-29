@@ -202,6 +202,77 @@ def run(record, guards):
         close(main)
         proc.wait(25)
         main=start()
+        if env.get("R134_SCOPE")=="selection":
+            account("saved")
+            import http.client
+            from urllib.parse import urlencode
+            def reference(**params):
+                conn=http.client.HTTPSConnection("api.discogs.com",timeout=30)
+                try:
+                    conn.request("GET","/database/search?"+urlencode(params),headers={"User-Agent":"DiscoggerHostTest/1.0",
+                        "Authorization":"Discogs token="+token})
+                    r=conn.getresponse()
+                    assert r.status==200
+                    return json.loads(r.read(3000000))
+                finally:
+                    conn.close()
+            # Freeze a separate live cohort before opening the component.
+            cases=[]
+            for artist in ("Yotto","Ben Böhmer","Lane 8","Nora En Pure","Marsh","Tinlicker"):
+                found=reference(type="release",artist=artist,format="File",per_page=50,sort="year",sort_order="desc")
+                seen=set()
+                for hit in found["results"]:
+                    credit,sep,title=hit.get("title","").partition(" - ")
+                    if not sep or credit.casefold()!=artist.casefold() or title in seen or not re.fullmatch(r"[\w .,'()/-]{4,60}",title):
+                        continue
+                    seen.add(title)
+                    cases.append((artist,title,str(hit["id"])))
+                    if len(seen)==2: break
+                time.sleep(1.5)
+            assert len(cases)>=6
+            unknown=folder/"unknown.flac"
+            with sf.SoundFile(unknown,"w",samplerate=16000,channels=1,subtype="PCM_16") as out:
+                out.buffer_write(bytes(320000),dtype="int16")
+            before=(pkg.digest(unknown.read_bytes()),unknown.stat().st_mtime_ns)
+            selected=0
+            for artist,title,source_id in cases:
+                expected=reference(type="release",artist=artist,release_title=title,per_page=100)
+                ids={str(h["id"]) for h in expected["results"] if h["title"].casefold()==(artist+" - "+title).casefold()}
+                v,t=search("artist= "+artist+" & title= "+title,unknown)
+                def outcome():
+                    summary=by_id(v,1011).window_text().lower()
+                    return by_id(v,1086).is_enabled() and ("search reads" in summary or "no entries" in summary or "incomplete" in summary)
+                wait("cohort complete",outcome,100)
+                time.sleep(.5)
+                chosen=by_id(v,1092).window_text().strip()
+                roots=[n.text() for n in t.roots()]
+                print(arch,"R134_COHORT",source_id,len(ids),len(roots),chosen or "manual",flush=True)
+                if chosen:
+                    assert ids=={chosen} and len(roots)==1 and "[r"+chosen+"]" in roots[0]
+                    assert "incomplete" not in by_id(v,1011).window_text().lower()
+                    selected+=1
+                close(v)
+                assert before==(pkg.digest(unknown.read_bytes()),unknown.stat().st_mtime_ns)
+            print(arch,"R134_TOTAL",selected,len(cases),flush=True)
+            # Replace the ID while an uncached request is pending.
+            v,t=search("artist= Estiva & title= Via Balearia",unknown)
+            wait("race seed",lambda:t.send_message(0x1105)>0,90)
+            edit=by_id(v,1092)
+            query=by_id(v,1083)
+            query.set_edit_text("artist= Matt Fax & title= Till You Let Go")
+            button=by_id(v,1086)
+            button.send_message(245)
+            edit.set_edit_text("28636")
+            wait("race finish",lambda:any("[r36819730]" in n.text() for n in t.roots()),90)
+            time.sleep(.5)
+            assert edit.window_text()=="28636"
+            close(v)
+            assert before==(pkg.digest(unknown.read_bytes()),unknown.stat().st_mtime_ns)
+            print(arch,"R134_PENDING_EDIT",flush=True)
+            account("remove")
+            close(main)
+            proc.wait(25)
+            return
         if env.get("R134_SCOPE")=="safety":
             account("saved")
             from r112_recheck import batches
@@ -1416,7 +1487,7 @@ if __name__=="__main__":
         for row in json.loads((root/"discogger-download"/"records.json").read_text()):
             stage="install"
             try:
-                if env.get("R134_SCOPE") not in ("timing","outages","guards","matching","safety"):
+                if env.get("R134_SCOPE") not in ("timing","outages","guards","matching","safety","selection"):
                     run(row,False)
                 if env.get("R134_SCOPE")!="baseline":
                     run(row,True)
