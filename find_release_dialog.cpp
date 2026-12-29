@@ -511,7 +511,7 @@ void CFindReleaseDialog::SetSearchModeText(const pfc::string8 msg, bool mode_pre
 	if (mode_prefix) {
 		if (msg.length()) {
 			buffer << GetSearchModeMsg();
-			buffer << ": ";
+			if (buffer.get_length()) buffer << ": ";
 			buffer << msg;
 		}
 	}
@@ -1381,7 +1381,7 @@ pfc::string8 search_query_run_message(const QueryDefMap qdm_search_query, const 
             switch (optional_limit.http_status) {
             case 401: msg << "Discogs authorization failed (HTTP 401). "; break;
             case 403: msg << "Discogs access denied (HTTP 403). "; break;
-            case 429: msg << "Discogs rate limit (HTTP 429); retry later. "; break;
+            case 429: msg << "Discogs rate limit (HTTP 429). Wait before searching again. "; break;
             case 500: case 502: case 503: case 504:
                 msg << "Discogs server unavailable. "; break;
             default: msg << "Discogs could not complete the additional search. "; break;
@@ -1393,7 +1393,7 @@ pfc::string8 search_query_run_message(const QueryDefMap qdm_search_query, const 
     }
 	if (no_matches) {
 		if (!out_va_cap.first && !out_va_cap.second) {
-			msg = "no entries found.";
+			msg = "no entries found. Try fewer words or paste a release ID.";
 			if (m_query_mode & SearchMode::AT) {
                 // Restored/interrupted queries may not have a complete field map.
                 // Rendering "no entries found" must never throw a map exception.
@@ -1529,6 +1529,14 @@ bool CFindReleaseDialog::on_search_artist_done_if_current(
             if (row && !TreeView_GetNextSibling(m_release_tree,row) &&
                 refresh_row_id(m_release_tree,row) == L"[r" + std::wstring(id.begin(),id.end()) + L"]") {
                 TreeView_SelectItem(m_release_tree,row);
+                if (::IsWindow(owner) && g_discogs && g_discogs->find_release_dialog == this &&
+                    m_hWnd == owner && is_current_search_request(ticket) &&
+                    pfc::string8(uGetWindowText(m_edit_release)).equals(id.c_str())) {
+                    pfc::string8 hint("One exact match found. Check the edition before clicking Next.");
+                    hint << "  [Search reads: memory " << optional_limit.memory_reads
+                         << ", disk " << optional_limit.disk_reads << ", network " << optional_limit.network_reads << "]";
+                    SetSearchModeText(hint);
+                }
                 return true;
             }
         }
@@ -1609,6 +1617,8 @@ void CFindReleaseDialog::on_search_artist_done(const pfc::array_t<Artist_ptr>& p
         msg << (incoming_review_only
             ? " Review the matches on the right. Expand a master to compare editions."
             : " No exact artist match; alternative releases require review.");
+    if (!msg.get_length() && !no_matches && (m_query_mode & SearchMode::AT))
+        msg << "Check the edition and release ID before clicking Next.";
     if (optional_limit.memory_reads || optional_limit.disk_reads || optional_limit.network_reads) {
         msg << "  [Search reads: memory " << optional_limit.memory_reads
             << ", disk " << optional_limit.disk_reads << ", network " << optional_limit.network_reads << "]";
@@ -3874,6 +3884,21 @@ std::pair<size_t, size_t> CFindReleaseDialog::runner_qa_populated_search_rows() 
     if (!on_search_artist_done_if_current(latest, changed_artists, exact, false, cap, capped_rate) ||
         m_dctree.Get_Size() != 1)
         throw std::runtime_error("Native current search completion was incorrectly discarded.");
+    // Exercise the real status control without consuming Discogs quota.
+    if (!::IsWindow(m_static_search_msg) ||
+        pfc::string8(uGetWindowText(m_static_search_msg)).find_first("HTTP 429") == ~0)
+        throw std::runtime_error("Rate-limit status missing from the native dialog.");
+    HWND probe_tip = ::CreateWindowExW(0, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_NOPREFIX,
+        0, 0, 0, 0, m_hWnd, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+    if (!probe_tip) throw std::runtime_error("Tooltip creation failed.");
+    bool scaled = true;
+    for (UINT dpi : {96u, 144u, 192u, 96u}) {
+        discogger_help::size_help(m_hWnd, probe_tip, dpi);
+        scaled = scaled && ::SendMessageW(probe_tip, TTM_GETMAXTIPWIDTH, 0, 0) == ::MulDiv(420,dpi,96);
+    }
+    ::DestroyWindow(probe_tip);
+    if (!scaled) throw std::runtime_error("Tooltip width did not follow the requested DPI.");
+    log_msg("DISCOGGER_NATIVE_RATE_AND_SCALE=PASS");
     on_search_artist_done(exact, alternatives, false);
     if (m_dctree.Get_Size() != 5)
         throw std::runtime_error("Native search epoch QA failed to restore preview.");

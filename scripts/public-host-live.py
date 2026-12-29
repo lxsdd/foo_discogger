@@ -749,6 +749,7 @@ def run(record, guards):
                 assert not selected or selected==expected
                 if selected:
                     assert len(roots)==1 and rank==1 and "[r"+expected+"]" in roots[0]
+                    assert "One exact match found." in by_id(w,1011).window_text()
                     unassisted.add(expected)
                     print(arch,"R134_UNASSISTED",expected,flush=True)
                     return
@@ -1199,6 +1200,9 @@ def run(record, guards):
             wait("empty query status",lambda:"no entries" in by_id(w,1011).window_text().lower() or
                  "search incomplete" in by_id(w,1011).window_text().lower(),90)
             assert not tree.send_message(0x1105) and not by_id(w,1092).window_text()
+            status=by_id(w,1011).window_text()
+            if "no entries" in status.lower():
+                assert "paste a release ID" in status and not status.startswith(":")
             assert edit.is_enabled() and by_id(w,1086).is_enabled()
             # Deliver a physical key to the foreground thread so the host's
             # dialog message filter sees it before the edit subclass.
