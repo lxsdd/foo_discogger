@@ -520,7 +520,7 @@ void CFindReleaseDialog::SetSearchModeText(const pfc::string8 msg, bool mode_pre
 	}
 
     const HWND status_window = m_static_search_msg;
-    fb2k::inMainThread([status_window, buffer] {
+    fb2k::inMainThread2([status_window, buffer] {
         if (::IsWindow(status_window) &&
             ::GetDlgCtrlID(status_window) == IDC_STATIC_FIND_REL_SEARCH_STATS)
             uSetWindowText(status_window, buffer);
