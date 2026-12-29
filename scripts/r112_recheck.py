@@ -16,9 +16,9 @@ from mutagen.id3 import PRIV, APIC, ID3, TALB, TBPM, TKEY, TIT2, TPE1, TRCK, TXX
 from PIL import Image
 import soundfile as sf
 
-PACKAGE = "356d165e483eb1a5519703d418032b81804f12d6b8b5d2d323edf2ce2ae97377"
-DLL = {"Win32":"f855cfd1d498fdc7d87e7e368a03e001e67a5737a92dbd93fb06d460da3fb5e5",
-       "x64":"fc44eb8d252a8186a0678864baa26523da16d5199fb8bd26f889cdb6a8cbe186"}
+PACKAGE = "617cefadeb72ce1c1cef0fb05c4bffe8195f55ec950fcc29c3c8243ea8a24cd0"
+DLL = {"Win32":"3434ef5c70dd03315bb908021b766de2ce1d6dac263a86e34180287d9d7d57a0",
+       "x64":"496ec5cf5d1c1985e13fa345e2680b61379bb6a26b0e6f50b7a9cfe85f5f53e4"}
 ROOT = Path(os.environ["RUNNER_TEMP"])
 
 
