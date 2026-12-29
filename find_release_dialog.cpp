@@ -1277,6 +1277,10 @@ LRESULT CFindReleaseDialog::OnButtonSearch(WORD /*wNotifyCode*/, WORD wID, HWND 
         if ((::GetKeyState(VK_SHIFT) & 0x8000) != 0 && discogs_interface)
             discogs_interface->fetcher->clear_search_cache();
 		// Never carry an old release into a new explicit search, even on failure.
+        // A cache hit can reuse the same HTREEITEM. Drop the old caret
+        // before clearing its ID so choosing that row emits TVN_SELCHANGED.
+        if (::IsWindow(m_release_tree) && TreeView_GetSelection(m_release_tree))
+            TreeView_SelectItem(m_release_tree, nullptr);
         if (::IsWindow(m_edit_release)) uSetWindowText(m_edit_release, "");
         m_dispatched_query = uGetWindowText(m_edit_artist);
         m_dispatched_release_edit = current_release_edit_request();

@@ -648,7 +648,7 @@ def run(record, guards):
                         if reads and button.is_enabled() and t.send_message(0x1105)>0:
                             counts=tuple(map(int,reads.groups()))
                             assert counts[0]>0 and counts[2]==0
-                            if any("[r38012673]" in n.text() for n in t.roots()):
+                            if field.window_text().strip()=="38012673" and any("[r38012673]" in n.text() for n in t.roots()):
                                 samples.append((time.perf_counter_ns()-started)/1.e6)
                                 break
                         time.sleep(.005)
@@ -665,8 +665,8 @@ def run(record, guards):
                     button.click_input()
                 finally:
                     send_keys("{VK_SHIFT up}")
-                assert not field.window_text().strip()
-                wait("explicit refresh",lambda:button.is_enabled() and
+                assert field.window_text().strip() in ("","38012673")
+                wait("explicit refresh",lambda:button.is_enabled() and field.window_text().strip()=="38012673" and
                      re.search(r"network [1-9]\d*\]",stats.window_text()) and
                      any("[r38012673]" in n.text() for n in t.roots()),90)
                 print(arch,"R125_REFRESH_PASS",flush=True)
