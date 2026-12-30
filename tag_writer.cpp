@@ -15,6 +15,10 @@
 #include <limits>
 #include <new>
 #include <cstring>
+#include "discogger_review_display.h"
+#include <cstdint>
+#include <vector>
+#include <utility>
 
 
 namespace {
@@ -1733,13 +1737,7 @@ discogger_match_policy::match_basis TagWriter::review_basis_for_pair(size_t file
 }
 
 namespace {
-std::string review_display_text(const char* value) {
-    if (!value || !*value) return "(not available)";
-    if (std::strlen(value) > 240) return "(long value omitted)";
-    std::string result(value);
-    for (char& c : result) if (static_cast<unsigned char>(c) < 32) c = ' ';
-    return result;
-}
+using discogger_ui::review_display_text;
 std::string review_duration(int seconds) {
     return seconds > 0 ? std::to_string(seconds / 60) + ":" +
         (seconds % 60 < 10 ? "0" : "") + std::to_string(seconds % 60) : "(unknown)";

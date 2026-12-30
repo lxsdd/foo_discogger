@@ -233,7 +233,7 @@ inline joint_assignment_result unique_complete_assignment(
         return i;
     };
     for (std::size_t i=0; i<n; ++i) {
-        if (edges[i].empty()) return joint_assignment_result::none;
+        // An empty row is an incompatible singleton. Still inspect other groups for ambiguity.
         if (edges[i].size()>joint_assignment_limit) return joint_assignment_result::unavailable;
         for (auto col : edges[i]) {
             if (col>=n) return joint_assignment_result::unavailable;
@@ -243,9 +243,10 @@ inline joint_assignment_result unique_complete_assignment(
     }
     std::vector<std::vector<std::size_t>> groups(n);
     for (std::size_t i=0; i<n; ++i) groups[root(i)].push_back(i);
+    bool saw_incompatible = false, saw_unavailable = false, saw_ambiguous = false;
     for (const auto& rows : groups) {
         if (rows.empty()) continue;
-        if (rows.size()>joint_assignment_limit) return joint_assignment_result::unavailable;
+        if (rows.size()>joint_assignment_limit) { saw_unavailable = true; continue; }
         std::vector<std::size_t> columns, mapped;
         std::vector<std::vector<std::size_t>> block(rows.size());
         for (std::size_t r=0; r<rows.size(); ++r) {
@@ -257,11 +258,21 @@ inline joint_assignment_result unique_complete_assignment(
                 block[r].push_back(local[col]);
             }
         }
-        if (columns.size()!=rows.size()) return joint_assignment_result::none;
+        if (columns.size()!=rows.size()) { saw_incompatible = true; continue; }
         const auto result=solve_assignment_group(block,mapped);
-        if (result!=joint_assignment_result::unique) return result;
+        if (result==joint_assignment_result::ambiguous) { saw_ambiguous = true; continue; }
+        if (result==joint_assignment_result::none) { saw_incompatible = true; continue; }
+        if (result==joint_assignment_result::unavailable) { saw_unavailable = true; continue; }
         for (std::size_t r=0; r<rows.size(); ++r) staged[rows[r]]=columns[mapped[r]];
     }
+    // A proven ambiguous component is a review veto, even if a separate
+    // component is incomplete or exceeds the supported solver budget.
+    // The caller falls back to weaker matching on none/unavailable, but
+    // rejects ambiguous. Never make that decision depend on row ordering.
+    // This does not claim that the *whole* graph has multiple perfect maps.
+    if (saw_ambiguous) return joint_assignment_result::ambiguous;
+    if (saw_incompatible) return joint_assignment_result::none;
+    if (saw_unavailable) return joint_assignment_result::unavailable;
     output.swap(staged);
     return joint_assignment_result::unique;
 }

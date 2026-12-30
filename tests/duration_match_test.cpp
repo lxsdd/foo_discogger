@@ -1,3 +1,4 @@
+#include "../discogger_review_display.h"
 #include "../discogger_duration_match.h"
 #include "../discogger_match_policy.h"
 #include "../discogger_number_match.h"
@@ -155,6 +156,28 @@ void joint_assignment_cases() {
     linked.back()={256};
     linked[255]={255};
     assert(unique_complete_assignment(linked,output)==result::unique && output.size()==257);
+    // A disconnected unresolved component must not erase known ambiguity
+    // and send an order-dependent candidate into weaker duration fallback.
+    std::vector<std::vector<std::size_t>> mixed(257);
+    for (std::size_t i=4; i<mixed.size(); ++i) mixed[i]={i};
+    mixed[0]={0,1}; mixed[1]={0,1}; mixed[2]={2}; mixed[3]={2};
+    output={99};
+    assert(unique_complete_assignment(mixed,output)==result::ambiguous);
+    std::swap(mixed[0],mixed[2]); std::swap(mixed[1],mixed[3]);
+    assert(unique_complete_assignment(mixed,output)==result::ambiguous);
+    assert((output==std::vector<std::size_t>{99}));
+    mixed[0].clear();
+    assert(unique_complete_assignment(mixed,output)==result::ambiguous);
+    std::reverse(mixed.begin(),mixed.end());
+    assert(unique_complete_assignment(mixed,output)==result::ambiguous);
+    assert((output==std::vector<std::size_t>{99}));
+    std::vector<std::vector<std::size_t>> budget_mixed(259);
+    budget_mixed[0]={0,1}; budget_mixed[1]={0,1};
+    for (std::size_t i=2; i<budget_mixed.size(); ++i) budget_mixed[i]={i,2+(i-2+1)%257};
+    assert(unique_complete_assignment(budget_mixed,output)==result::ambiguous);
+    std::reverse(budget_mixed.begin(),budget_mixed.end());
+    assert(unique_complete_assignment(budget_mixed,output)==result::ambiguous);
+    assert((output==std::vector<std::size_t>{99}));
     output={0,1};
     std::vector<std::vector<std::size_t>> large(manual_review_limit + 1);
     assert(unique_complete_assignment(large, output) == result::unavailable);
@@ -162,6 +185,13 @@ void joint_assignment_cases() {
 }
 
 int main() {
+    using discogger_ui::review_display_text;
+    assert(review_display_text("a\nb")=="a\\x0Ab");
+    assert(review_display_text("\xE2\x80\xAE")=="\\u202E");
+    assert(review_display_text("\xFF")=="\\xFF");
+    const auto mix=review_display_text((std::string(109,'x')+"\xC3\xA9"+std::string(200,'y')+" (Dub)").c_str());
+    assert(mix.find(" [middle omitted] ")==109 && mix.substr(mix.size()-6)==" (Dub)");
+    assert(review_display_text(std::string(4097,'x').c_str()).find("not fully inspected")!=std::string::npos);
     using discogger_match_policy::match_basis;
     using discogger_match_policy::basis_label;
     using discogger_match_policy::action;

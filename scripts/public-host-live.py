@@ -207,13 +207,25 @@ def run(record, guards):
             import http.client
             from urllib.parse import urlencode
             def reference(**params):
+                for attempt in range(3):
+                    data,code,after=reference_once(params)
+                    if code==200:
+                        return data
+                    print(arch,"REFERENCE_HTTP",code,attempt+1,flush=True)
+                    if attempt==2 or code not in (429,500,502,503,504):
+                        raise AssertionError("reference service unavailable")
+                    if after and (not after.isdigit() or int(after)>60):
+                        raise AssertionError("reference cooldown outside budget")
+                    time.sleep(max(int(after or 0),15*(attempt+1)))
+            def reference_once(params):
                 conn=http.client.HTTPSConnection("api.discogs.com",timeout=30)
                 try:
                     conn.request("GET","/database/search?"+urlencode(params),headers={"User-Agent":"DiscoggerHostTest/1.0",
                         "Authorization":"Discogs token="+token})
                     r=conn.getresponse()
-                    assert r.status==200
-                    return json.loads(r.read(3000000))
+                    if r.status!=200:
+                        return None,r.status,r.getheader("Retry-After")
+                    return json.loads(r.read(3000000)),200,None
                 finally:
                     conn.close()
             # Freeze a separate live cohort before opening the component.
