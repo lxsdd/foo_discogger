@@ -26,7 +26,7 @@ on:
     inputs:
       recheck_r112:
         type: boolean
-        description: Recheck the approved R138 package without rebuilding it
+        description: Recheck the approved R139 package without rebuilding it
         default: false
       scope:
         description: Explicit sealed-package qualification scope
@@ -410,7 +410,7 @@ jobs:
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
         run: python -u scripts/public-host-live.py
 
-  r138-recheck:
+  r139-recheck:
     if: inputs.recheck_r112 && github.event_name == 'workflow_dispatch' && github.repository == 'lxsdd/foo_discogger' && github.event.repository.private == false && github.ref == 'refs/heads/chat/discogger-product-development' && github.actor == 'lxsdd' && github.sha == inputs.reviewed_sha
     runs-on: windows-latest
     permissions:
@@ -439,8 +439,8 @@ jobs:
         if: inputs.scope != 'selection' && inputs.scope != 'safety' && inputs.scope != 'matching' && inputs.scope != 'regular' && inputs.scope != 'guards'
         shell: pwsh
         env:
-          STUDIO_URL: ${{ secrets.R138_STUDIO_LINK }}
-          BASELINE_URL: ${{ inputs.scope == 'baseline' && secrets.R138_BASELINE_LINK || '' }}
+          STUDIO_URL: ${{ secrets.R139_STUDIO_LINK }}
+          BASELINE_URL: ${{ inputs.scope == 'baseline' && secrets.R139_BASELINE_LINK || '' }}
         run: |
           $ErrorActionPreference='Stop'
           $names = @('STUDIO')
@@ -469,18 +469,18 @@ jobs:
           }
           ./validate_release_binaries.ps1
           if($LASTEXITCODE){throw 'R4 binary check'}
-      - name: Recover only the approved R138 archive from the public run
+      - name: Recover only the approved R139 archive from the public run
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          PACKAGE_KEY: ${{ secrets.R138_RECHECK_ONCE }}
+          PACKAGE_KEY: ${{ secrets.R139_RECHECK_ONCE }}
         run: |
           $ErrorActionPreference = 'Stop'
           $key = [Convert]::FromBase64String($env:PACKAGE_KEY)
           Remove-Item Env:PACKAGE_KEY
           if ($key.Length -ne 32) { throw 'No session key' }
           $buf = [Text.StringBuilder]::new()
-          gh run view 52719356025 -R lxsdd/foo_discogger --log | ForEach-Object {
+          gh run view 52776894813 -R lxsdd/foo_discogger --log | ForEach-Object {
             if ($_ -match 'SEALED_DATA (\d+) ([a-zA-Z0-9+/=]+)\s*$') {
               if ($buf.Length -ne [int]$Matches[1]) { throw 'Invalid offset' }
               [void]$buf.Append($Matches[2])
@@ -492,13 +492,13 @@ jobs:
           $cipher = [byte[]]::new($plain.Length)
           [Array]::Copy($payload,412,$cipher,0,$plain.Length)
           $aes = [Security.Cryptography.AesGcm]::new($key,16)
-          $aes.Decrypt([byte[]]$payload[384..395],$cipher,[byte[]]$payload[396..411],$plain,[Text.Encoding]::ASCII.GetBytes('919a3a8a723996346a13d7ff8d809909c5a12448'))
+          $aes.Decrypt([byte[]]$payload[384..395],$cipher,[byte[]]$payload[396..411],$plain,[Text.Encoding]::ASCII.GetBytes('c9b80bc49a83381f4f65383cd3349584e0cb249c'))
           $aes.Dispose()
           $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($plain))
-          if ($hash -ne 'A9CE0D43191BEC0ED2762E5FC123102A42E64812D86C6D41070B0CA219A0353F') { throw 'Archive mismatch' }
+          if ($hash -ne 'F3C618A126F8F30F03654D2D10E02D3C6B69575C81397FC8FF336512BAD24703') { throw 'Archive mismatch' }
           $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/discogger-download"
-          [IO.File]::WriteAllBytes("$dir/foo_discogger_lxsdd_R138.fb2k-component",$plain)
-          Write-Output "R138_VERIFIED $hash"
+          [IO.File]::WriteAllBytes("$dir/foo_discogger_lxsdd_R139.fb2k-component",$plain)
+          Write-Output "R139_VERIFIED $hash"
       - name: Prepare disposable fixtures and pinned hosts
         id: ready
         run: |
@@ -506,7 +506,7 @@ jobs:
           python candidate/scripts/r112_recheck.py
       - name: Run explicit qualification scope
         env:
-          R138_SCOPE: ${{ inputs.scope }}
+          R139_SCOPE: ${{ inputs.scope }}
           QA_DISC_TOKEN: ${{ secrets.FB2K_DISCOGS_QA_TOKEN }}
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
         run: python -u candidate/scripts/public-host-live.py
