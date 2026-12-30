@@ -138,7 +138,7 @@ STYLE DS_SETFONT | DS_FIXEDSYS | DS_CONTROL | WS_CHILD | WS_SYSMENU
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
     LTEXT           "Writing tags",IDC_GRP_STATIC_CFG_WRITE_TAGS,6,25,308,12
-    CONTROL         "Skip preview tags dialog",IDC_CHK_SKIP_PREVIEW_DIALOG,
+    CONTROL         "Keep matching open before writing",IDC_CHK_SKIP_PREVIEW_DIALOG,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,41,134,10
     CONTROL         "Delete unmapped tags (may remove BPM, KEY and custom fields)",IDC_CHK_REMOVE_OTHER_TAGS,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,53,235,10
@@ -159,6 +159,8 @@ BEGIN
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,219,277,10
     LTEXT           "Multi-value fields",IDC_GRP_STATIC_CFG_MULTIVALUES,6,153,308,12
     CONTROL         "Log updates",IDC_CHK_CFG_TAGSAVE_LOG_FLAG,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,10,56,10
+    CONTROL         "Ask before deleting tags",IDC_CONFIRM_TAG_REMOVAL,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,237,137,11
+    CONTROL         "Ask before overwriting artwork",IDC_CONFIRM_ART_REPLACE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,155,237,154,11
     CONTROL         "Sticky preview panel",IDC_CHK_CFG_TAGSAVE_PRV_WRITECLOSE_FLAG,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,73,10,79,10
 END

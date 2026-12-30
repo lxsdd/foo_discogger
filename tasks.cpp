@@ -281,25 +281,23 @@ void generate_tags_task::on_success(HWND p_wnd) {
 	}
 	else {
 
-		//destroy track matching dialog and launch write tags process
-
-        if (m_track_matching_dialog && origin_is_current()) {
-
-			m_track_matching_dialog->destroy_all();
-
-			try {
-				service_ptr_t<write_tags_task> task = new service_impl_t<write_tags_task>(m_tag_writer);
-				task->start();
-			}
-			catch (locked_task_exception e)
-			{
-				log_msg(e.what());
-			}
-		}
-
-
-
-	}
+		// No implicit write from automatic navigation or a closed preview.
+        if (!direct_current || !direct_status || !direct_current() || !m_tag_writer->ResultsReady()) {
+            if (direct_status) direct_status("No write - selection or settings changed. Review again.");
+            on_error(p_wnd);
+            return;
+        }
+        try {
+            service_ptr_t<write_tags_task> task = new service_impl_t<write_tags_task>(m_tag_writer);
+            task->direct_current = direct_current;
+            task->direct_status = direct_status;
+            task->direct_skip_art = ::IsDlgButtonChecked(m_owner_window, IDC_CHK_SKIP_ARTWORK) != BST_UNCHECKED;
+            task->start();
+        } catch (...) {
+            on_error(p_wnd);
+            throw;
+        }
+    }
     release_generation();
 }
 
@@ -427,10 +425,16 @@ void write_tags_task::safe_run(threaded_process_status &p_status, abort_callback
 }
 
 void write_tags_task::on_success(HWND p_wnd) {
+    const auto validate_command = [&]() {
+        if (prompt_flags != CONF.tag_save_flags || (direct_current && !direct_current()))
+            throw foo_discogs_exception("Write stopped: the matching window, rules or selection changed.");
+    };
+    validate_command();
     // Revalidate on UI thread before destructive-change approval or artwork.
     const auto require_reload = [this]() {
         m_tag_writer->RequireFreshPreview();
         m_tag_writer->ResetMask();
+        if (direct_status) direct_status("Cancelled - nothing submitted. Preview to reload.");
         if (preview_origin_is_current())
             m_preview_origin->refresh_write_action();
     };
@@ -472,6 +476,7 @@ void write_tags_task::on_success(HWND p_wnd) {
     }
     bool tag_deletions_approved = false;
     if (removed_fields || removed_values) {
+        const bool saved_removal = CONF.remove_other_tags && (prompt_flags & TAGSAVE_NO_REMOVE_PROMPT);
         pfc::string8 warning;
         warning << "Discogger is about to REMOVE " << removed_fields
                 << " metadata field(s) and " << removed_values
@@ -482,13 +487,14 @@ void write_tags_task::on_success(HWND p_wnd) {
         if (affected_count > 16) warning << "\nAdditional affected files: " << (affected_count - 16);
         warning << "\n\nThese removals cannot be undone automatically after a partial disk write."
                 << "\nContinue with this destructive operation?";
-        if (uMessageBox(p_wnd ? p_wnd : core_api::get_main_window(), warning.get_ptr(),
+        if (!saved_removal && uMessageBox(p_wnd ? p_wnd : core_api::get_main_window(), warning.get_ptr(),
             "Discogger: confirm metadata removals",
             MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_APPLMODAL) != IDYES) {
             finfo->discard_pending_changes();
             require_reload();
             return;
         }
+        validate_command();
         tag_deletions_approved = true;
     }
 
@@ -501,7 +507,7 @@ void write_tags_task::on_success(HWND p_wnd) {
 		bool lo_skip_global_defs = (LOWORD(lpskip)) & ARTSAVE_SKIP_USER_FLAG;
 		bool user_wants_skip_write_artwork = (HIWORD(lpskip)) & ARTSAVE_SKIP_USER_FLAG;
 
-		bool bskip_art = user_wants_skip_write_artwork || lo_skip_global_defs;
+		bool bskip_art = direct_current ? direct_skip_art : (user_wants_skip_write_artwork || lo_skip_global_defs);
 
 		const auto& config = m_artwork_request->config;
         const auto& selection = m_artwork_request->selection;
@@ -510,6 +516,19 @@ void write_tags_task::on_success(HWND p_wnd) {
         bool bfile_match = selection.file_match;
 
 		if (!bskip_art && (bconf_art_save || bcustom_art_save)) {
+            if (direct_current && !(prompt_flags & TAGSAVE_NO_ART_PROMPT) &&
+                ((config.save_album_art && config.album_art_overwrite) ||
+                 (config.save_artist_art && config.artist_art_overwrite) ||
+                 config.embed_album_art || config.embed_artist_art || bcustom_art_save)) {
+                if (uMessageBox(p_wnd ? p_wnd : core_api::get_main_window(),
+                    "The selected rules may replace existing artwork. Continue with tags and artwork?",
+                    "Discogger: confirm artwork replacement", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+                    finfo->discard_pending_changes();
+                    require_reload();
+                    return;
+                }
+                validate_command();
+            }
             if (!approve_new_artwork_request(p_wnd)) {
                 finfo->discard_pending_changes();
                 require_reload();
@@ -597,7 +616,8 @@ void write_tags_task::on_success(HWND p_wnd) {
     // here: failure cleanup may restore wrappers while a worker reads them.
     m_tag_writer->RequireFreshPreview();
     m_tag_writer->ResetMask();
-    m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved);
+    validate_command();
+    m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved, direct_status);
     // Presentation failure after a confirmed submission cannot trigger
     // on_error/discard while the physical SDK callback still owns the data.
     try {
@@ -629,6 +649,7 @@ void write_tags_task::on_error(HWND p_wnd) {
     if (preview_origin_is_current()) {
         try { m_preview_origin->refresh_write_action(); } catch (...) {}
     }
+    if (direct_status) direct_status("Write stopped - inspect the error and use Preview to reload.");
     if (cleanup_failures) {
         add_error("Tagging stopped: preview cleanup was incomplete. Reload the physical tags and regenerate the preview before retrying.", true);
         display_errors();

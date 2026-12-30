@@ -652,15 +652,15 @@ assert "stable_write_copies<file_info_impl> staged_infos" in header
 assert "std::shared_ptr<discogger_async_tag_payload> m_write_payload;" in header
 assert "m_write_payload(std::move(write_payload))" in header
 assert "payload->infos_to_write[outptr] = payload->staged_infos.append_copy(wrapper->info);" in manager
-assert "std::move(keep_alive), payload);" in manager
+assert "std::move(keep_alive), payload, std::move(report_status));" in manager
 assert ">(payload->items_to_update, outptr)" in manager
 assert ">(payload->infos_to_write, outptr)" in manager
 assert manager.index("payload->staged_infos.append_copy(wrapper->info)") < manager.index("api->update_info_async_simple(")
 assert "m_gate.finish(success" in manager
-assert "m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved)" in tasks
+assert "m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved, direct_status)" in tasks
 assert "artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities, single_cover]" in tasks
-assert tasks.index("artwork_after_tags = [release_id") < tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved)")
-assert "new service_impl_t<download_art_task>" in tasks[tasks.index("artwork_after_tags = [release_id"):tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved)")]
+assert tasks.index("artwork_after_tags = [release_id") < tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved, direct_status)")
+assert "new service_impl_t<download_art_task>" in tasks[tasks.index("artwork_after_tags = [release_id"):tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved, direct_status)")]
 print("PASS: dependent artwork is gated by asynchronous physical tag completion; positive/negative portable gate tests are separate.")
 
 # Real physical metadata no-op: compare the pre-edit snapshot including ReplayGain.

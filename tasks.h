@@ -88,6 +88,8 @@ public:
 	~generate_tags_task();
     // Reserve the existing generation lease before mutating shared preparation state.
     bool reserve_for_preparation();
+    std::function<bool()> direct_current;
+    std::function<void(const std::string&)> direct_status;
     void cancel_preparation() noexcept;
 	void start();
 
@@ -123,6 +125,10 @@ private:
 class write_tags_task : public foo_discogs_threaded_process_callback
 {
 public:
+    std::function<bool()> direct_current;
+    std::function<void(const std::string&)> direct_status;
+    bool direct_skip_art = false;
+    int prompt_flags = CONF.tag_save_flags;
     write_tags_task(TagWriter_ptr tag_writer, CPreviewTagsDialog* origin = nullptr);
 	void start();
 

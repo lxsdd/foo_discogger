@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "tags.h"
 #include "discogger_tooltips.h"
 #include "tests/native_stage_timings.h"
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
@@ -3382,9 +3383,9 @@ LRESULT CTrackMatchingDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPA
 			//;
 		}
 		if (m_tag_writer->m_match_status == MATCH_SUCCESS &&
-			(m_conf.skip_mng_flag & SkipMng::RELEASE_DLG_MATCHED)) {
-            const bool show_preview = !(m_conf.skip_mng_flag & SkipMng::PREVIEW_DLG) ||
-                CONF.remove_other_tags || CONF.album_art_overwrite || CONF.artist_art_overwrite;
+			(m_conf.skip_mng_flag & SkipMng::RELEASE_DLG_MATCHED) &&
+            !(m_conf.skip_mng_flag & SkipMng::PREVIEW_DLG)) {
+            const bool show_preview = true; // Automatic navigation is never a write command.
             try {
                 service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, show_preview);
                 if (!task->reserve_for_preparation()) {
@@ -3576,7 +3577,12 @@ void CTrackMatchingDialog::match_message_update(pfc::string8 local_msg) {
 		newmessage.set_string(match_manual);
 		goto showwindow;
 	case MATCH_FAIL:
-		newmessage.set_string(match_failed);
+		if (!count_mismatch && m_tag_writer->m_finfo_manager->get_item_count() == 1 &&
+            m_tag_writer->m_match_review_reason == discogger_match_policy::review_reason::insufficient) {
+            newmessage.set_string("Unconfirmed 1:1 pair - NO EVIDENCE. Review before writing.");
+            goto showwindow;
+        }
+        newmessage.set_string(match_failed);
         newmessage << discogger_match_policy::review_suffix(m_tag_writer->m_match_review_reason);
 		goto showwindow;
 	case MATCH_ASSUME:
@@ -4083,9 +4089,11 @@ LRESULT CTrackMatchingDialog::OnButtonPreviewTags(WORD /*wNotifyCode*/, WORD wID
 }
 
 LRESULT CTrackMatchingDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
-    if (CONF.remove_other_tags || CONF.album_art_overwrite || CONF.artist_art_overwrite) {
-        BOOL handled = TRUE;
-        return OnButtonPreviewTags(0, IDC_BTN_PREVIEW_TAGS, nullptr, handled);
+    // Only this explicit command may request a direct submission.
+    if (!is_enabled() || !m_tag_writer || !m_tag_writer->GetRelease()) return TRUE;
+    if (m_tag_writer->PreviewReloadRequired()) {
+        uSetDlgItemText(m_hWnd, IDC_STATIC_MATCH_TRACKS_MSG, "Review required - use Preview to reload physical tags.");
+        return TRUE;
     }
 #ifdef SIM_VA_MA_BETA
 	if (m_conf.find_release_dlg_flags & CFindReleaseDialog::FLG_VA_AS_MA) {
@@ -4122,6 +4130,75 @@ LRESULT CTrackMatchingDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, 
 		uMessageBox(m_hWnd, "A track row is no longer available. Review or reopen the track lists before continuing.", "Track matching", MB_OK | MB_ICONWARNING);
 		return TRUE;
 	}
+
+    // Bind the command to the living dialog, complete visible pairing and
+    // saved rules. Re-read all of them after generation and modal callbacks.
+    const auto owner = preview_owner_ticket();
+    const auto window = m_hWnd;
+    const auto writer = m_tag_writer;
+    const auto live = [this, owner, window, writer]() {
+        return !owner.expired() && g_discogs && g_discogs->track_matching_dialog == this &&
+            ::IsWindow(window) && m_hWnd == window && m_tag_writer == writer;
+    };
+    const auto rules = []() {
+        std::vector<std::string> values{
+            std::to_string(CONF.tag_save_flags), std::to_string(CONF.remove_other_tags),
+            CONF.raw_remove_exclude_tags.c_str(), CONF.multivalue_fields.c_str(),
+            std::to_string(CONF.awt_get_alt_mode()), std::to_string(CONF.replace_ANVs),
+            std::to_string(CONF.save_album_art), std::to_string(CONF.save_artist_art),
+            std::to_string(CONF.embed_album_art), std::to_string(CONF.embed_artist_art),
+            std::to_string(CONF.album_art_overwrite), std::to_string(CONF.artist_art_overwrite),
+            CONF.album_art_directory_string.get_ptr(), CONF.album_art_filename_string.get_ptr(),
+            CONF.artist_art_directory_string.get_ptr(), CONF.artist_art_filename_string.get_ptr(),
+            std::to_string(CONF.album_art_fetch_all), std::to_string(CONF.artist_art_fetch_all)
+        };
+        for (const auto& entry : TAGS.get()) {
+            values.emplace_back(entry.tag_name.c_str());
+            values.emplace_back(static_cast<const char*>(entry.formatting_script));
+            values.push_back(std::to_string(entry.enable_write));
+            values.push_back(std::to_string(entry.enable_update));
+        }
+        return values;
+    };
+    const auto saved = rules();
+    const auto skip = IsDlgButtonChecked(IDC_CHK_SKIP_ARTWORK);
+    task->direct_current = [this, live, writer, rules, saved, skip]() {
+        if (!live() || writer->m_match_status != MATCH_SUCCESS || !writer->GetRelease() ||
+            !writer->m_finfo_manager || rules() != saved ||
+            IsDlgButtonChecked(IDC_CHK_SKIP_ARTWORK) != skip) return false;
+        const auto count = writer->m_finfo_manager->get_item_count();
+        if (!count || count != m_coord.GetFileTrackUiLvSize() ||
+            count != writer->GetRelease()->get_total_track_count() ||
+            count != writer->m_track_mappings.get_count()) return false;
+        track_mappings_list_type visible;
+        if (!generate_track_mappings(visible) || visible.get_count() != count) return false;
+        std::vector<bool> used(count);
+        for (size_t i = 0; i < count; ++i) {
+            const auto& a = visible[i];
+            const auto& b = writer->m_track_mappings[i];
+            if (!a.enabled || !b.enabled || a.file_index < 0 ||
+                static_cast<size_t>(a.file_index) >= count || used[a.file_index] ||
+                a.file_index != b.file_index || a.discogs_disc != b.discogs_disc ||
+                a.discogs_track != b.discogs_track) return false;
+            used[a.file_index] = true;
+            const auto basis = writer->review_basis_for_pair(a.file_index,a.discogs_disc,a.discogs_track);
+            if (basis == discogger_match_policy::match_basis::none ||
+                basis == discogger_match_policy::match_basis::assumed_order) return false;
+        }
+        return live();
+    };
+    task->direct_status = [this, live, window](const std::string& text) {
+        if (!live()) return;
+        enable(true);
+        if (live()) uSetDlgItemText(window, IDC_STATIC_MATCH_TRACKS_MSG, text.c_str());
+    };
+    if (!task->direct_current()) {
+        task->cancel_preparation();
+        task->direct_status("Direct write blocked - check the edition and track matches in Preview.");
+        return TRUE;
+    }
+    writer->ResetMask();
+    pushcfg();
 
 	try {
 		task->start();

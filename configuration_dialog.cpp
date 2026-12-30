@@ -618,7 +618,9 @@ void CConfigurationDialog::init_tagging_dialog(HWND wnd, bool subclass) {
 	uButton_SetCheck(wnd, IDC_CHK_CFG_TAGSAVE_AUTO_MULTIV_FLAG, conf.tag_save_flags & TAGSAVE_AUTO_MULTIV_FLAG);
 
 	uButton_SetCheck(wnd, IDC_CHK_CFG_TAGSAVE_LOG_FLAG, conf.tag_save_flags & TAGSAVE_LOG_FLAG);
-	uButton_SetCheck(wnd, IDC_CHK_CFG_TAGSAVE_PRV_WRITECLOSE_FLAG, conf.tag_save_flags & TAGSAVE_PREVIEW_STICKY_FLAG);
+	uButton_SetCheck(wnd, IDC_CONFIRM_TAG_REMOVAL, !(conf.tag_save_flags & TAGSAVE_NO_REMOVE_PROMPT));
+    uButton_SetCheck(wnd, IDC_CONFIRM_ART_REPLACE, !(conf.tag_save_flags & TAGSAVE_NO_ART_PROMPT));
+    uButton_SetCheck(wnd, IDC_CHK_CFG_TAGSAVE_PRV_WRITECLOSE_FLAG, conf.tag_save_flags & TAGSAVE_PREVIEW_STICKY_FLAG);
 
 	HWND hwnd_tag_credits = ::uGetDlgItem(wnd, IDC_BTN_EDIT_CAT_CREDIT);
 	::ShowWindow(hwnd_tag_credits, SW_HIDE);
@@ -1081,7 +1083,11 @@ void CConfigurationDialog::save_tagging_dialog(HWND wnd, bool dlgbind) {
 	else
 		conf_ptr->tag_save_flags &= ~(TAGSAVE_LOG_FLAG);
 	//keep preview open after tag writes
-	bcheck = uButton_GetCheck(wnd, IDC_CHK_CFG_TAGSAVE_PRV_WRITECLOSE_FLAG);
+	if (uButton_GetCheck(wnd, IDC_CONFIRM_TAG_REMOVAL)) conf_ptr->tag_save_flags &= ~TAGSAVE_NO_REMOVE_PROMPT;
+    else conf_ptr->tag_save_flags |= TAGSAVE_NO_REMOVE_PROMPT;
+    if (uButton_GetCheck(wnd, IDC_CONFIRM_ART_REPLACE)) conf_ptr->tag_save_flags &= ~TAGSAVE_NO_ART_PROMPT;
+    else conf_ptr->tag_save_flags |= TAGSAVE_NO_ART_PROMPT;
+    bcheck = uButton_GetCheck(wnd, IDC_CHK_CFG_TAGSAVE_PRV_WRITECLOSE_FLAG);
 	if (bcheck)
 		conf_ptr->tag_save_flags |= TAGSAVE_PREVIEW_STICKY_FLAG;
 	else {

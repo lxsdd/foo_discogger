@@ -8,6 +8,9 @@
 #define ARTSAVE_FILEMATCH_APP_FLAG             1 << 2
 
 //CFG_TAGSAVE_FLAGS/tag_save_flags
+// Opt-outs: zero and all legacy profiles ask by default.
+#define TAGSAVE_NO_REMOVE_PROMPT (1 << 3)
+#define TAGSAVE_NO_ART_PROMPT (1 << 4)
 #define TAGSAVE_LOG_FLAG                       1 << 0
 #define TAGSAVE_AUTO_MULTIV_FLAG               1 << 1
 #define TAGSAVE_PREVIEW_STICKY_FLAG            1 << 2

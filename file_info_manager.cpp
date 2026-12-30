@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "file_info_manager.h"
+#include "utils.h"
 #include "discogger_write_safety.h"
 #include "discogger_physical_targets.h"
 #include "discogger_metadata_targets.h"
@@ -171,7 +172,7 @@ void file_info_manager::read_infos_new() {
 
 void file_info_manager::write_infos(std::function<void()> after_success,
     discogger_write_safety::async_write_gate::lease write_lease,
-    bool tag_deletions_approved) {
+    bool tag_deletions_approved, std::function<void(const std::string&)> report_status) {
     if (!write_lease) throw foo_discogs_exception("Tagging stopped: no exclusive physical write lease");
 	size_t n = 0;
 	size_t outptr = 0;
@@ -298,7 +299,7 @@ void file_info_manager::write_infos(std::function<void()> after_success,
         try {
             service_ptr_t<write_tags_completion> callback =
                 new service_impl_t<write_tags_completion>(
-                    std::move(after_success), std::move(write_lease), std::move(keep_alive), payload);
+                    std::move(after_success), std::move(write_lease), std::move(keep_alive), payload, std::move(report_status));
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
             extern thread_local size_t discogger_qa_writer_submissions;
             ++discogger_qa_writer_submissions;
@@ -320,11 +321,15 @@ void file_info_manager::write_infos(std::function<void()> after_success,
         // may authorize another tag commit.
         begin_physical_read();
         after_success();
+        if (report_status) report_status("No tag changes. Artwork request dispatched separately.");
+    } else if (report_status) {
+        report_status("No tag changes - no files submitted.");
     }
 }
 
 void write_tags_completion::on_completion(unsigned p_code) {
     if (m_gate.completed()) return; // Ignore duplicate SDK notifications.
+    const bool had_artwork = static_cast<bool>(m_after_success);
     const bool success = p_code == metadb_io::update_info_success;
     // Failure cleanup can throw even after a partial physical SDK commit.
     // Keep its diagnostic without suppressing the bounded readback below.
@@ -363,6 +368,12 @@ void write_tags_completion::on_completion(unsigned p_code) {
     catch (...) {
         callback_cleanup_error = "Unknown callback cleanup or dependent artwork error";
     }
+    const auto notify = [this](const std::string& result) noexcept {
+        try {
+            if (m_report) m_report(result);
+            log_msg(result.c_str());
+        } catch (...) {} // Presentation cannot change the commit outcome.
+    };
     if (!success) {
         // A failed callback is not evidence that the host rolled back all files.
         // The readback is deliberately bounded, non-writing and path-free.
@@ -380,6 +391,9 @@ void write_tags_completion::on_completion(unsigned p_code) {
             ", different file identity=" + std::to_string(audit.identity_rebound) +
             " (different identity may reflect host replacement; continuity is not proven). "
             "Reload and inspect affected files before retrying.";
+        notify("Incomplete: requested=" + std::to_string(audit.requested) +
+            ", unchanged=" + std::to_string(audit.original) + ", divergent=" +
+            std::to_string(audit.divergent) + ", unreadable=" + std::to_string(audit.unreadable));
         message += audit.details();
         if (!callback_cleanup_error.empty()) {
             message += " Callback cleanup also failed: ";
@@ -388,7 +402,11 @@ void write_tags_completion::on_completion(unsigned p_code) {
         }
         add_error(message.c_str(), true);
         display_errors();
+    } else if (callback_cleanup_error.empty()) {
+        notify("Tags verified: " + std::to_string(m_write_payload->submitted_count) +
+            " file(s)." + (had_artwork ? " Check artwork separately." : ""));
     } else if (!callback_cleanup_error.empty()) {
+        notify("Tag commit reported. Verification or artwork dispatch failed - inspect files.");
         const std::string message =
             "Physical tag commit reported success, but verification or dependent callback failed: " +
             callback_cleanup_error;

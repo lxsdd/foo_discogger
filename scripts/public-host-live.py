@@ -1149,7 +1149,7 @@ def run(record, guards):
         print(arch,"R130_KEEP_EDIT",flush=True)
         def guard(path):
             return pkg.digest(path.read_bytes()),path.stat().st_mtime_ns
-        def open_preview(path):
+        def open_preview(path, matching_only=False):
             for prefix in ("Tagging/Discogger/","Discogger/",""):
                 subprocess.run(f'"{exe}" /context_command:"{prefix}Search Discogs..." "{path}"',cwd=home,timeout=20,check=True)
                 time.sleep(1.5)
@@ -1162,6 +1162,8 @@ def run(record, guards):
             time.sleep(3)
             button=wait("preview command",lambda:by_id(match,1170))
             wait("preview enabled",button.is_enabled)
+            if matching_only:
+                return match
             tick=time.perf_counter()
             button.post_message(245)
             pv=None
@@ -1520,6 +1522,92 @@ def run(record, guards):
         print(arch,"R116_CUE",guard(embedded)==cue_guard,snapshot(embedded).get("CUESHEET")==cue_meta["CUESHEET"],flush=True)
         assert snapshot(embedded).get("CUESHEET")==cue_meta["CUESHEET"] and content(embedded)==cue_content
         assert guard(embedded)==cue_guard and not list(folder.glob("cover.*"))
+        def configure(index,changes,expected=None):
+            win=page(index)
+            for cid,value in (expected or {}).items():
+                assert wait("persisted "+str(cid),lambda:by_id(win,cid)).send_message(240)==value
+            for cid,value in changes.items():
+                box=wait("option "+str(cid),lambda:by_id(win,cid))
+                if box.send_message(240)!=value:
+                    box.click_input()
+                wait("option applied "+str(cid),lambda:box.send_message(240)==value)
+            apply_page(win)
+        def direct(path,art=False):
+            match=open_preview(path,True)
+            skip=by_id(match,1010)
+            for _ in range(3):
+                if skip.send_message(240)==int(not art):
+                    break
+                skip.click_input()
+            assert skip.send_message(240)==int(not art)
+            label=by_id(match,1159)
+            print(arch,"R140_PAIR",label.window_text()[:70],flush=True)
+            by_id(match,1188).post_message(245)
+            return match,label
+        def status(match,label,prefix):
+            wait("direct "+prefix,lambda:label.window_text().startswith(prefix),50)
+            assert not dialog(1175) and by_id(match,1170).is_enabled()
+        def answer(title,accept):
+            box=wait("confirm "+title,lambda:next((x for x in windows() if x.window_text()==title),None))
+            assert box.send_message(0x400)&65535==7 and not dialog(1175)
+            by_id(box,6 if accept else 7).click_input()
+        configure(3,{1153:1},{1986:1,1987:1})
+        configure(2,{1140:0,1210:0})
+        direct_file=folder/"direct.flac"
+        direct_file.write_bytes(pristine)
+        before_direct=guard(direct_file)
+        match,label=direct(direct_file)
+        status(match,label,"Direct write blocked")
+        assert guard(direct_file)==before_direct
+        dismiss()
+        configure(2,{1210:1})
+        match,label=direct(direct_file)
+        answer("Discogger: confirm metadata removals",False)
+        status(match,label,"Cancelled")
+        assert guard(direct_file)==before_direct
+        dismiss()
+        match,label=direct(direct_file)
+        answer("Discogger: confirm metadata removals",True)
+        status(match,label,"Tags verified")
+        assert "discogger_probe" not in FLAC(direct_file) and FLAC(direct_file).info.md5_signature==audio
+        dismiss()
+        time.sleep(1)
+        stable=guard(direct_file)
+        match,label=direct(direct_file)
+        status(match,label,"No tag changes")
+        assert guard(direct_file)==stable
+        dismiss()
+        print(arch,"R140_DIRECT_DECLINE_APPROVE_NOOP",flush=True)
+        configure(3,{1986:0},{1987:1})
+        configure(5,{1054:1,1161:1})
+        close(main)
+        proc.wait(25)
+        main=start()
+        configure(3,{},{1986:0,1987:1,1153:1})
+        art_path=folder/"direct-art.flac"
+        art_path.write_bytes(pristine)
+        cover_path=folder/"cover.jpg"
+        from PIL import Image
+        Image.new("RGB",(35,35),"blue").save(cover_path)
+        initial=(guard(art_path),guard(cover_path))
+        match,label=direct(art_path,True)
+        answer("Discogger: confirm artwork replacement",False)
+        status(match,label,"Cancelled")
+        assert initial==(guard(art_path),guard(cover_path))
+        dismiss()
+        configure(3,{1987:0},{1986:0})
+        close(main)
+        proc.wait(25)
+        main=start()
+        configure(3,{},{1986:0,1987:0})
+        match,label=direct(art_path,True)
+        status(match,label,"Tags verified")
+        wait("direct cover replaced",lambda:cover_path.exists() and guard(cover_path)[0]!=initial[1][0],70)
+        assert FLAC(art_path).info.md5_signature==audio and "discogger_probe" not in FLAC(art_path)
+        with Image.open(cover_path) as saved_cover:
+            saved_cover.verify()
+        dismiss()
+        print(arch,"R140_DIRECT_SAVED_RULES_ARTWORK_PERSIST",flush=True)
         settings=page(7)
         apply_page(settings)
         account("remove")
