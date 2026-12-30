@@ -3765,10 +3765,10 @@ pfc::string8 CTrackMatchingDialog::review_all_message(bool ambiguous) {
     if (!release) return "Track matching overview unavailable. Review the current release.";
     const size_t remote = m_coord.GetDiscogsTrackUiLvSize();
     const size_t local = m_coord.GetFileTrackUiLvSize();
-    if (std::max(remote, local) > row_limit) return too_large(remote, local).c_str();
+    if ((std::max)(remote, local) > row_limit) return too_large(remote, local).c_str();
     std::vector<Row> visible;
-    visible.reserve(std::max(remote, local));
-    for (size_t i = 0; i < std::max(remote, local); ++i) {
+    visible.reserve((std::max)(remote, local));
+    for (size_t i = 0; i < (std::max)(remote, local); ++i) {
         if (!live()) return "Track matching overview unavailable. The displayed rows changed.";
         Row row;
         bool remote_valid = i >= remote, local_valid = i >= local;
