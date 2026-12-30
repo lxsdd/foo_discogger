@@ -59,7 +59,7 @@ def run(record, guards):
     components, dbs, mirrors = pkg.native_package_layout(home,arch)
     data = pkg.unpack(root/"discogger-download"/record["file"],record["package_sha256"],
                       record["dll_sha256"],record["database_sha256"],arch)
-    coload=env.get("R139_SCOPE") in ("timing","baseline","outages")
+    coload=env.get("R140_SCOPE") in ("timing","baseline","outages")
     if coload:
         import zipfile,psutil
         prefix="x64/" if arch=="x64" else ""
@@ -202,7 +202,7 @@ def run(record, guards):
         close(main)
         proc.wait(25)
         main=start()
-        if env.get("R139_SCOPE")=="selection":
+        if env.get("R140_SCOPE")=="selection":
             account("saved")
             import http.client
             from urllib.parse import urlencode
@@ -293,7 +293,7 @@ def run(record, guards):
             close(main)
             proc.wait(25)
             return
-        if env.get("R139_SCOPE")=="safety":
+        if env.get("R140_SCOPE")=="safety":
             account("saved")
             from r112_recheck import batches
             batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot,windows)
@@ -336,7 +336,7 @@ def run(record, guards):
             assert frozen()==old
             print(arch,"R134_EXTERNAL_CUE_SAFE",flush=True)
             return
-        if env.get("R139_SCOPE")=="matching":
+        if env.get("R140_SCOPE")=="matching":
             account("saved")
             import http.client
             conn=http.client.HTTPSConnection("api.discogs.com",timeout=30)
@@ -438,13 +438,13 @@ def run(record, guards):
             proc.wait(25)
             return
         if coload:
-            rev="R139" if guards else "R124"
+            rev="R140" if guards else "R124"
             modules={Path(m.path).resolve() for m in psutil.Process(proc.pid).memory_maps() if m.path.lower().endswith(".dll")}
             for path,raw in required.items():
                 assert path.resolve() in modules and path.read_bytes()==raw, path.name
             print(arch,"R117_MODULES",rev,len(required),user.GetDpiForWindow(main.handle),flush=True)
             account("saved")
-            if env.get("R139_SCOPE")=="outages":
+            if env.get("R140_SCOPE")=="outages":
                 from r112_recheck import disconnected
                 def error_box():
                     return next((x for x in windows() if "exception" in x.window_text().lower()),None)
@@ -1574,10 +1574,17 @@ def run(record, guards):
         time.sleep(1)
         stable=guard(direct_file)
         match,label=direct(direct_file)
-        status(match,label,"No tag changes")
+        time.sleep(2)
+        blocked="blocked" in label.window_text()
+        if blocked:
+            probe=FLAC(direct_file)
+            for key in ("discogs_master_release_id","discogs_country","discogs_catalog","discogs_release_year"):
+                print(arch,"R140_HINT",key,str(probe.get(key))[:90],flush=True)
+        else:
+            status(match,label,"No tag changes")
         assert guard(direct_file)==stable
         dismiss()
-        print(arch,"R140_DIRECT_DECLINE_APPROVE_NOOP",flush=True)
+        print(arch,"R140_DIRECT_DECLINE_APPROVE",not blocked,flush=True)
         configure(3,{1986:0},{1987:1})
         configure(5,{1054:1,1161:1})
         close(main)
@@ -1617,6 +1624,7 @@ def run(record, guards):
         account("removed")
         close(main)
         proc.wait(25)
+        assert not blocked, "Second write rejected the saved edition"
         assert removed and assigned, "Approved removal readback failed"
         assert escape_ok, "Escape did not dismiss search from the artist edit"
     finally:
@@ -1627,15 +1635,15 @@ def run(record, guards):
 if __name__=="__main__":
     check(re.fullmatch(r"[a-zA-Z0-9_-]{16,256}",token),"QA token unavailable")
     failed=False
-    mode=env.get("R139_SCOPE","regular")
+    mode=env.get("R140_SCOPE","regular")
     for scope in (("regular","matching","safety","selection","outages") if mode=="complete" else ("regular","outages") if mode=="regular-and-outages" else ("guards","outages") if mode=="guards-and-outages" else (mode,)):
-        env["R139_SCOPE"]=scope
+        env["R140_SCOPE"]=scope
         for row in json.loads((root/"discogger-download"/"records.json").read_text()):
             stage="install"
             try:
-                if env.get("R139_SCOPE") not in ("timing","outages","guards","matching","safety","selection"):
+                if env.get("R140_SCOPE") not in ("timing","outages","guards","matching","safety","selection"):
                     run(row,False)
-                if env.get("R139_SCOPE")!="baseline":
+                if env.get("R140_SCOPE")!="baseline":
                     run(row,True)
             except Exception as exc:
                 print(row["architecture"],"FAILED",stage,type(exc).__name__,[t.lineno for t in __import__('traceback').extract_tb(exc.__traceback__)][-6:],flush=True)
