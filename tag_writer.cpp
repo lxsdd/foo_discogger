@@ -310,8 +310,14 @@ bool TagWriter::compatible_local_release_hints(const track_mappings_list_type& m
                 count ? info.meta_get("DISCOGS_RELEASE_ID", 0) : nullptr))
             return false;
         const size_t master_count = info.meta_get_count_by_name("DISCOGS_MASTER_RELEASE_ID");
-        if (!discogger_search::compatible_local_release_id(release->master_id.c_str(), master_count,
-                master_count ? info.meta_get("DISCOGS_MASTER_RELEASE_ID", 0) : nullptr))
+        // The default mapping serializes a missing master as literal zero.
+        // Accept this sentinel only with a verified concrete release ID.
+        const auto local_master = master_count ? info.meta_get("DISCOGS_MASTER_RELEASE_ID", 0) : nullptr;
+        const bool absent_master = release->loaded && count == 1 && master_count == 1 &&
+            local_master && std::strcmp(local_master, "0") == 0 &&
+            (!release->master_id.get_length() || release->master_id.equals("0"));
+        if (!absent_master && !discogger_search::compatible_local_release_id(
+                release->master_id.c_str(), master_count, local_master))
             edition_conflict = true;
         const auto scalar = [&](const char* field, const char* remote, bool year) {
             const size_t n = info.meta_get_count_by_name(field);

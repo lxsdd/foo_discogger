@@ -201,7 +201,7 @@ void file_info_manager::write_infos(std::function<void()> after_success,
     try {
         auto identify = metadata_identity_reader();
         const auto identity = discogger_write_safety::inspect_metadata_target_identities(
-            count, [&](size_t i) { return info_wrappers[i]->mask; },
+            count, [&](size_t i) { return report_status || info_wrappers[i]->mask; },
             [&](size_t i) { return items[i]->get_path(); }, identify,
             [&](size_t i, const std::string& observed) {
                 return discogger_write_safety::metadata_snapshot_identity_matches(
@@ -224,7 +224,7 @@ void file_info_manager::write_infos(std::function<void()> after_success,
     // selected physical targets before staging even the first write. A failed
     // SDK read or mismatched metadata must reject the entire batch.
     for (size_t i = 0; i < count; ++i) {
-        if (!info_wrappers[i]->mask) continue;
+        if (!report_status && !info_wrappers[i]->mask) continue;
         try {
             const char* path = items[i]->get_path();
             if (!path || !*path)

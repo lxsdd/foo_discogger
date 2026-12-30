@@ -385,6 +385,8 @@ static void runner_qa_numbered_track_matching(metadb_handle_list_cref files) {
         edition_case("DISCOGS_COUNTRY", nullptr, nullptr, true, MATCH_SUCCESS);
         release->master_id = "";
         edition_case("DISCOGS_MASTER_RELEASE_ID", "410990", nullptr, true, MATCH_FAIL);
+        edition_case("DISCOGS_MASTER_RELEASE_ID", "0", nullptr, true, MATCH_FAIL);
+        edition_case("DISCOGS_MASTER_RELEASE_ID", "0", nullptr, true, MATCH_SUCCESS, release->id.c_str());
         release->country = "";
         release->release_year = "";
         release->labels.force_reset();

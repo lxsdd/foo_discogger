@@ -4291,7 +4291,8 @@ print('PASS: atomic original object-cache lookup/copy and actual native API/rese
 metadata_manager = (root / 'file_info_manager.cpp').read_text(encoding='utf-8-sig')
 assert '#include "discogger_metadata_targets.h"' in metadata_manager
 assert metadata_manager.index('inspect_metadata_target_identities(') < metadata_manager.index('auto payload = std::make_shared<discogger_async_tag_payload>();')
-assert 'count, [&](size_t i) { return info_wrappers[i]->mask; }' in metadata_manager
+assert 'count, [&](size_t i) { return report_status || info_wrappers[i]->mask; }' in metadata_manager
+assert 'if (!report_status && !info_wrappers[i]->mask) continue;' in metadata_manager
 metadata_native_fixture = (root / 'tests/native-artwork-identity-fixture.h').read_text(encoding='utf-8-sig')
 assert 'metadata_identity(alias) == metadata_identity_result::duplicate' in metadata_native_fixture
 assert 'metadata_identity(other) == metadata_identity_result::ready' in metadata_native_fixture

@@ -1545,7 +1545,11 @@ def run(record, guards):
             by_id(match,1188).post_message(245)
             return match,label
         def status(match,label,prefix):
-            wait("direct "+prefix,lambda:label.window_text().startswith(prefix),50)
+            try:
+                wait("direct "+prefix,lambda:label.window_text().startswith(prefix),50)
+            except TimeoutError:
+                print(arch,"R140_STOP",label.window_text()[:100],[(x.window_text()[:70]) for x in windows() if x.class_name()=="#32770"][:8],flush=True)
+                raise
             assert not dialog(1175) and by_id(match,1170).is_enabled()
         def answer(title,accept):
             box=wait("confirm "+title,lambda:next((x for x in windows() if x.window_text()==title),None))
@@ -1608,7 +1612,24 @@ def run(record, guards):
         main=start()
         configure(3,{},{1986:0,1987:0})
         match,label=direct(art_path,True)
-        status(match,label,"Tags verified")
+        def artwork_state():
+            review=next((x for x in windows() if x.window_text()=="Discogger - Review artwork again"),None)
+            if review:
+                return review
+            return label.window_text().startswith("Tags verified")
+        time.sleep(3)
+        print(arch,"R140_ART_STATE",label.window_text()[:95],[x.window_text()[:58] for x in windows() if x.class_name()=="#32770"][:8],flush=True)
+        outcome=wait("artwork physical state",artwork_state,60)
+        if outcome is not True:
+            assert guard(cover_path)==initial[1] and "discogger_probe" not in FLAC(art_path)
+            by_id(outcome,1).click_input()
+            status(match,label,"Tags verified")
+            dismiss()
+            print(arch,"R140_REBOUND_WITHHELD",flush=True)
+            match,label=direct(art_path,True)
+            status(match,label,"No tag changes")
+        else:
+            status(match,label,"Tags verified")
         wait("direct cover replaced",lambda:cover_path.exists() and guard(cover_path)[0]!=initial[1][0],70)
         assert FLAC(art_path).info.md5_signature==audio and "discogger_probe" not in FLAC(art_path)
         with Image.open(cover_path) as saved_cover:
