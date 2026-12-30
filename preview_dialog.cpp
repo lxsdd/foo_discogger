@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #include "discogger_tooltips.h"
 #include "discogger_result_alignment.h"
+#include <tuple>
+#include <vector>
 
 #include <GdiPlus.h>
 #pragma comment(lib, "gdiplus.lib")
@@ -235,23 +237,27 @@ inline bool get_diff_release_name(TagWriter_ptr tag_writer, pfc::string8& rel_de
 CPreviewTagsDialog::~CPreviewTagsDialog() {
     m_preview_owner.close();
 
-	awt_update_mod_flag(/*fromFlag*/false);
+    if (g_discogs && g_discogs->preview_tags_dialog == this)
+	    awt_update_mod_flag(/*fromFlag*/false);
 
 	if (::IsWindow(m_uilist.m_hWnd)) {
 		m_uilist.SetSelection(bit_array_true(), bit_array_false());
 
 		if (m_uilist.TableEdit_IsActive()) {
-			m_uilist.TableEdit_Abort(true);
+			m_uilist.TableEdit_Abort(g_discogs && g_discogs->preview_tags_dialog == this);
 		}
 		ListView_SetItemCount(m_uilist.m_hWnd, 0);
 	}
 
-	if (g_discogs->preview_modal_tag_dialog) {
-		CPreviewLeadingTagDialog* dlg = g_discogs->preview_modal_tag_dialog;
-		dlg->destroy();
-	}
+    if (g_discogs && g_discogs->preview_tags_dialog == this) {
+        auto* dlg = g_discogs->preview_modal_tag_dialog;
+        if (dlg && ::IsWindow(dlg->m_hWnd) && dlg->IsForWriter(m_tag_writer))
+            dlg->destroy();
+    }
 	DeleteObject(m_preview_bitmap);
-	g_discogs->preview_tags_dialog = nullptr;
+    // Detail destruction may pump messages and create a replacement.
+    if (g_discogs && g_discogs->preview_tags_dialog == this)
+        g_discogs->preview_tags_dialog = nullptr;
 }
 
 LRESULT CPreviewTagsDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
@@ -423,12 +429,43 @@ LRESULT CPreviewTagsDialog::OnContextMenu(UINT uMsg, WPARAM wParam, LPARAM lPara
 
 bool CPreviewTagsDialog::context_menu_show(HWND wnd, size_t isel, LPARAM lParamPos) {
 
-	if (!m_tag_writer || !m_tag_writer->GetRelease()) {
-		return false;
-	}
+    const auto owner = preview_owner_ticket();
+    const auto writer = m_tag_writer;
+    const HWND owner_window = m_hWnd;
+    const auto current = [&]() noexcept {
+        return !owner.expired() && g_discogs && g_discogs->preview_tags_dialog == this &&
+            m_hWnd == owner_window && ::IsWindow(owner_window) && m_tag_writer == writer;
+    };
+    if (!current() || !writer || !writer->GetRelease()) return false;
+    const auto release = writer->GetRelease();
+    const bool ready = !g_discogs->locked_tag_generation && writer->ResultsReady();
+    const auto mode = get_preview_mode();
+    const auto item_count = m_uilist.GetItemCount();
+    // TrackPopupMenu pumps messages. The index/selection is only meaningful
+    // in the exact result generation observed when the menu opened.
+    struct reviewed_row {
+        tag_result_ptr source, draft;
+        std::vector<size_t> approvals;
+    };
+    const auto flags = [](const tag_result& r) {
+        std::vector<size_t> out{r.changed, r.result_approved, r.r_approved.get_count(),
+            r.r_usr_approved.size(), r.r_usr_modded.size()};
+        for (size_t i = 0; i < r.r_approved.get_count(); ++i) out.push_back(r.r_approved[i]);
+        for (size_t i = 0; i < r.r_usr_approved.size(); ++i) out.push_back(r.r_usr_approved.get(i));
+        for (size_t i = 0; i < r.r_usr_modded.size(); ++i) out.push_back(r.r_usr_modded.get(i));
+        return out;
+    };
+    std::vector<reviewed_row> rows;
+    if (ready) {
+        for (size_t i = 0; i < writer->tag_results.get_count(); ++i) {
+            const auto row = writer->tag_results[i];
+            rows.push_back({row, make_tag_value_draft(row), row ? flags(*row) : std::vector<size_t>{}});
+        }
+    }
 
 	bool bvk_apps = lParamPos == -1;
 	bit_array_bittable selmask = m_uilist.GetSelectionMask();
+    const auto original_selection = selmask;
 	isel = m_uilist.GetSingleSel();
 	bool bsingle_selection = isel != ~0;
 	size_t csel = m_uilist.GetSelectedCount();
@@ -475,12 +512,12 @@ bool CPreviewTagsDialog::context_menu_show(HWND wnd, size_t isel, LPARAM lParamP
 		if (b_result_list) {
 			if (bsingle_selection) {
 
-				bool binplace = is_result_editable(isel);
-				uAppendMenu(menu, MF_STRING | (m_tag_writer && m_tag_writer->ResultsReady() &&
+				bool binplace = ready && is_result_editable(isel);
+				uAppendMenu(menu, MF_STRING | (ready &&
                     ::IsWindowEnabled(m_uilist.m_hWnd) ? 0 : MF_DISABLED | MF_GRAYED),
                     ID_PREVIEW_CMD_EDIT_RESULT_TAG, "&Review / edit by track");
 				uAppendMenu(menu, MF_STRING | (binplace && is_enabled() ? 0 : MF_DISABLED | MF_GRAYED), ID_PREVIEW_CMD_EDIT_RESULT_TAGINP, "E&dit (in-place)");
-				uAppendMenu(menu, MF_STRING, ID_PREVIEW_CMD_COPY, "&Copy");
+				uAppendMenu(menu, MF_STRING | (ready ? 0 : MF_DISABLED | MF_GRAYED), ID_PREVIEW_CMD_COPY, "&Copy");
 
 				uAppendMenu(menu, MF_SEPARATOR, 0, 0);
 			}
@@ -510,7 +547,7 @@ bool CPreviewTagsDialog::context_menu_show(HWND wnd, size_t isel, LPARAM lParamP
 			}
 		}
 
-		if (csel) {
+		if (csel && ready) {
 
 			PreView pv = get_preview_mode();
 
@@ -533,16 +570,41 @@ bool CPreviewTagsDialog::context_menu_show(HWND wnd, size_t isel, LPARAM lParamP
 			str_force_wu << "&Force Write && Update selected tag" << (csel > 1 ? "s" : "");
 
 			uAppendMenu(menu, MF_SEPARATOR, 0, 0);
-			const bool can_write = is_enabled() && m_tag_writer->ResultsReady();
+			const bool can_write = is_enabled() && ready;
             uAppendMenu(menu, MF_STRING | (csel && can_write ? 0 : MF_DISABLED | MF_GRAYED), ID_PREVIEW_CMD_WRITE_TAGS_MASK, str);
 			uAppendMenu(menu, MF_STRING | (csel && can_write ? 0 : MF_DISABLED | MF_GRAYED), ID_PREVIEW_CMD_WRITE_TAGS_MASK_FORCE_WU, str_force_wu);
 		}
 		uAppendMenu(menu, MF_SEPARATOR, 0, 0);
-		uAppendMenu(menu, MF_STRING | (!(is_enabled() && m_tag_writer->ResultsReady()) ? MF_DISABLED | MF_GRAYED : 0), ID_PREVIEW_CMD_WRITE_TAGS, "&Write all tags");
+		uAppendMenu(menu, MF_STRING | (!(is_enabled() && ready) ? MF_DISABLED | MF_GRAYED : 0), ID_PREVIEW_CMD_WRITE_TAGS, "&Write all tags");
 
 		int cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD, point.x, point.y, 0, wnd, 0);
 		DestroyMenu(menu);
 
+        if (!cmd || !current() || writer->GetRelease() != release ||
+            !::IsWindow(wnd)) return false;
+        // A mode change, busy/ready transition, reordering or same-size
+        // replacement invalidates the displayed selection. Never apply
+        // an old index/mask or copy a different row after reentry.
+        if (ready != (!g_discogs->locked_tag_generation && writer->ResultsReady()) ||
+            mode != get_preview_mode() || item_count != m_uilist.GetItemCount()) return false;
+        const auto now_selection = m_uilist.GetSelectionMask();
+        if (now_selection.size() != original_selection.size()) return false;
+        for (size_t i = 0; i < original_selection.size(); ++i)
+            if (now_selection.get(i) != original_selection.get(i)) return false;
+        if (ready) {
+            if (rows.size() != writer->tag_results.get_count()) return false;
+            for (size_t i = 0; i < rows.size(); ++i) {
+                const auto row = writer->tag_results[i];
+                const auto& original = rows[i];
+                if (row != original.source) return false;
+                if (row && (!original.draft || row->tag_entry != original.draft->tag_entry ||
+                    !tag_preview_values_equal(*row, *original.draft) || original.approvals != flags(*row))) return false;
+            }
+        }
+        else if (cmd == ID_PREVIEW_CMD_EDIT_RESULT_TAG || cmd == ID_PREVIEW_CMD_EDIT_RESULT_TAGINP ||
+            cmd == ID_PREVIEW_CMD_COPY || cmd == ID_PREVIEW_CMD_WRITE_TAGS ||
+            cmd == ID_PREVIEW_CMD_WRITE_TAGS_MASK || cmd == ID_PREVIEW_CMD_WRITE_TAGS_MASK_FORCE_WU)
+            return false;
 		context_menu_switch(wnd, point, cmd, selmask, vartists);
 	}
 	catch (...) {}
@@ -562,7 +624,9 @@ bool CPreviewTagsDialog::context_menu_switch(HWND wnd, POINT point, int cmd, bit
 
 	// WRITE TAGS
 	case ID_PREVIEW_CMD_WRITE_TAGS: {
-
+        if (!g_discogs || !m_tag_writer || !m_tag_writer->ResultsReady() || !is_enabled() ||
+            g_discogs->locked_tag_generation || discogger_write_safety::physical_write_gate().busy())
+            return TRUE;
 		m_tag_writer->ResetMask();
 
 		//todo: param 1 to stick or crash
@@ -573,21 +637,27 @@ bool CPreviewTagsDialog::context_menu_switch(HWND wnd, POINT point, int cmd, bit
 
 	// WRITE TAGS FORCE WRITE AND UPDATE
 	case ID_PREVIEW_CMD_WRITE_TAGS_MASK_FORCE_WU:
-
-		m_tag_writer->tag_results_mask_force_wu = true;
-
-		[[fallthrough]];
-
 	// WRITE SELECTED TAGS
 	case ID_PREVIEW_CMD_WRITE_TAGS_MASK: {
-
-		pfc::bit_array_bittable tag_mask(bit_array_false(), TAGS.get_count());
-		auto fpos = 0;
-		while ((fpos = selmask.find_first(true, fpos, selmask.size())) < selmask.size()) {
-			tag_mask.set(fpos, true);
-			fpos++;
-		}
-		//todo: lock selections?
+        if (!g_discogs || !m_tag_writer || !m_tag_writer->ResultsReady() || !is_enabled() ||
+            g_discogs->locked_tag_generation || discogger_write_safety::physical_write_gate().busy())
+            return TRUE;
+        // Use the visible result generation, not subsequently modified TAGS.
+        // Only a valid explicit nonempty selection may replace the mask.
+        const size_t count = m_tag_writer->tag_results.get_count();
+        pfc::bit_array_bittable tag_mask(bit_array_false(), count);
+        size_t fpos = 0, selected = 0;
+        while ((fpos = selmask.find_first(true, fpos, selmask.size())) < selmask.size()) {
+            if (fpos >= count) return TRUE;
+            tag_mask.set(fpos, true);
+            ++selected;
+            ++fpos;
+        }
+        if (!selected) return TRUE;
+        // Every selected-write intent explicitly chooses force or ordinary;
+        // never inherit force from a cancelled prior selection.
+        m_tag_writer->ResetMask();
+        m_tag_writer->tag_results_mask_force_wu = cmd == ID_PREVIEW_CMD_WRITE_TAGS_MASK_FORCE_WU;
 		m_vstats_mask = selmask;
 		m_tag_writer->tag_results_mask = tag_mask;
 		m_tag_writer->tag_results_mask_mode = get_preview_mode();
@@ -658,6 +728,8 @@ bool CPreviewTagsDialog::context_menu_switch(HWND wnd, POINT point, int cmd, bit
 		size_t isel = selmask.find_first(true, 0, selmask.size());
 		//open result item dlg
 
+        if (!g_discogs || g_discogs->preview_tags_dialog != this ||
+            g_discogs->locked_tag_generation || !::IsWindowEnabled(m_uilist.m_hWnd)) return true;
 		if (isel < selmask.size() && m_tag_writer && m_tag_writer->ResultsReady() &&
             isel < m_tag_writer->tag_results.get_count() && m_tag_writer->tag_results[isel] &&
             m_tag_writer->tag_results[isel]->tag_entry) {
@@ -665,8 +737,15 @@ bool CPreviewTagsDialog::context_menu_switch(HWND wnd, POINT point, int cmd, bit
 				fb2k::newDialog <CPreviewLeadingTagDialog>(core_api::get_main_window(), m_tag_writer, isel, get_preview_mode());
 			}
 			else {
-				::SetFocus(g_discogs->preview_modal_tag_dialog->m_hWnd);
-				g_discogs->preview_modal_tag_dialog->ReloadItem(core_api::get_main_window(), isel, get_preview_mode());
+                auto* detail = g_discogs->preview_modal_tag_dialog;
+                if (!::IsWindow(detail->m_hWnd) || !detail->IsForWriter(m_tag_writer)) {
+                    uMessageBox(m_hWnd, "Close the other tag detail before opening this result.",
+                        "Discogger - Review changes", MB_OK | MB_ICONWARNING);
+                    return true;
+                }
+                // ReloadItem itself posts focus after rendering. Avoid a
+                // synchronous SetFocus before dereferencing the detail.
+                detail->ReloadItem(core_api::get_main_window(), isel, get_preview_mode());
 			}
 		}
 		return true;
@@ -721,7 +800,10 @@ bool CPreviewTagsDialog::context_menu_switch(HWND wnd, POINT point, int cmd, bit
 }
 
 bool CPreviewTagsDialog::check_write_tags_status() {
-    if (!m_tag_writer || !m_tag_writer->ResultsReady()) return false;
+    if (m_tag_writer && m_tag_writer->PreviewReloadRequired())
+        return true; // button is read-only Reload, not Write
+    if (!m_tag_writer || !m_tag_writer->ResultsReady() ||
+        discogger_write_safety::physical_write_gate().busy()) return false;
 
 	auto checkstate = m_tristate.GetState();
 	bool skip_art = checkstate == BST_CHECKED;
@@ -769,7 +851,8 @@ bool CPreviewTagsDialog::init_other_controls_and_results() {
 }
 
 bool CPreviewTagsDialog::replace_tag_result(size_t item, tag_result_ptr result, const tag_result_ptr& expected) {
-    if (!m_tag_writer || !m_tag_writer->ResultsReady() ||
+    if (discogger_write_safety::physical_write_gate().busy() ||
+        !m_tag_writer || !m_tag_writer->ResultsReady() ||
         item >= m_tag_writer->tag_results.get_count() || !expected || !result ||
         m_tag_writer->tag_results[item] != expected || !expected->tag_entry ||
         result->tag_entry != expected->tag_entry || expected->tag_entry->freeze_tag_name)
@@ -785,16 +868,29 @@ bool CPreviewTagsDialog::replace_tag_result(size_t item, tag_result_ptr result, 
 }
 
 void CPreviewTagsDialog::refresh_ui_tag_results(bool computestat, pfc::bit_array_bittable tag_mask) {
-
+    if (!m_tag_writer || !m_tag_writer->ResultsReady() ||
+        discogger_write_safety::physical_write_gate().busy()) return;
 	if (computestat) {
 		compute_stats(tag_mask);
 	}
 	SetResults(m_tag_writer, get_preview_mode(), m_vstats);
 }
 
+void CPreviewTagsDialog::refresh_write_action() {
+    const auto owner = preview_owner_ticket();
+    const auto writer = m_tag_writer;
+    if (owner.expired() || !writer || !g_discogs || g_discogs->preview_tags_dialog != this ||
+        !::IsWindow(m_hWnd)) return;
+    const auto window = m_hWnd;
+    ::SetWindowTextW(GetDlgItem(IDC_BTN_WRITE_TAGS),
+        writer->PreviewReloadRequired() ? L"&Reload review" : L"&Write tags");
+    if (owner.expired() || !g_discogs || g_discogs->preview_tags_dialog != this ||
+        !::IsWindow(window) || m_hWnd != window || m_tag_writer != writer) return;
+    ::EnableWindow(GetDlgItem(IDC_BTN_WRITE_TAGS), check_write_tags_status());
+}
+
 void CPreviewTagsDialog::spawn_generate_tag_mappings() {
-	//todo
-	if (!is_enabled()) {
+	if (discogger_write_safety::physical_write_gate().busy() || !is_enabled()) {
 		return;
 	}
 
@@ -817,6 +913,11 @@ void CPreviewTagsDialog::GlobalReplace_ANV(bool state) {
 
 LRESULT CPreviewTagsDialog::OnCheckReplaceANVs(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
 
+    if (discogger_write_safety::physical_write_gate().busy() ||
+        (m_tag_writer && m_tag_writer->PreviewReloadRequired())) {
+        CheckDlgButton(IDC_CHK_REPLACE_ANV, CONF.replace_ANVs);
+        return FALSE;
+    }
 	bool enabled = IsDlgButtonChecked(IDC_CHK_REPLACE_ANV);
 
 	if (CONF.replace_ANVs != enabled) {
@@ -870,63 +971,182 @@ PreView CPreviewTagsDialog::get_preview_mode() {
 		PreView::Dbg;
 }
 
-LRESULT CPreviewTagsDialog::OnChangePreviewMode(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
-	int top = ListView_GetTopIndex(m_results_list);
-	int sel = ListView_GetSelectionMark(m_results_list);
-
-	SendMessage(m_results_list, WM_SETREDRAW, FALSE, 0);
-	refresh_ui_tag_results(false);
-
-	SendMessage(m_results_list, LVM_ENSUREVISIBLE,
-		SendMessage(m_results_list, LVM_GETITEMCOUNT, 0, 0) - 1, TRUE);	//move to end
-	SendMessage(m_results_list, LVM_ENSUREVISIBLE, top, TRUE);			//move to top
-
-	ListView_SetItemState(m_results_list, sel, LVNI_SELECTED | LVNI_FOCUSED, LVNI_SELECTED | LVNI_FOCUSED);
-	SendMessage(m_results_list, WM_SETREDRAW, TRUE, 0);
-
-	m_uilist.Invalidate(1);
-
-	return FALSE;
+LRESULT CPreviewTagsDialog::OnChangePreviewMode(WORD /*wNotifyCode*/, WORD /*wID*/, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
+    const auto owner = preview_owner_ticket();
+    const auto writer = m_tag_writer;
+    const HWND list = m_results_list;
+    const auto live = [&]() noexcept {
+        return !owner.expired() && g_discogs && g_discogs->preview_tags_dialog == this &&
+            ::IsWindow(m_hWnd) && ::IsWindow(list) && m_results_list == list && m_uilist.m_hWnd == list;
+    };
+    const auto ready = [&]() {
+        return live() && writer && m_tag_writer == writer && writer->ResultsReady() &&
+            !g_discogs->locked_tag_generation;
+    };
+    if (!ready()) return FALSE;
+    const int top = ListView_GetTopIndex(list);
+    if (!ready()) return FALSE;
+    // The owner-data control already owns its selection. A selection mark
+    // of -1 is not an item; ListView_SetItemState(-1, SELECTED, ...) selects
+    // every native item. Never reconstruct selection from a focus marker.
+    // Switching the rendering mode must not issue a selection command.
+    ::SendMessage(list, WM_SETREDRAW, FALSE, 0);
+    const auto redraw = [&]() {
+        if (live()) {
+            ::SendMessage(list, WM_SETREDRAW, TRUE, 0);
+            if (live()) m_uilist.Invalidate(1);
+        }
+    };
+    try {
+        if (ready()) {
+            refresh_ui_tag_results(false);
+            if (ready()) {
+                const auto count = m_uilist.GetItemCount();
+                if (ready() && count > 0 && top >= 0 && static_cast<size_t>(top) < static_cast<size_t>(count))
+                    ::SendMessage(list, LVM_ENSUREVISIBLE, static_cast<WPARAM>(top), TRUE);
+            }
+        }
+    } catch (...) {
+        redraw();
+        throw;
+    }
+    redraw();
+    return FALSE;
 }
 
 LRESULT CPreviewTagsDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
-    const bool replacing_images = m_tristate.GetState() != BST_CHECKED &&
-        ((CONF.save_album_art && CONF.album_art_overwrite) || (CONF.save_artist_art && CONF.artist_art_overwrite));
-    if (CONF.remove_other_tags || replacing_images) {
-        std::wstring warning;
-        if (CONF.remove_other_tags) warning += L"Unmapped tags such as BPM, KEY or custom fields may be deleted.\n";
-        if (replacing_images) warning += L"Existing image files may be overwritten.\n";
-        warning += L"Continue with these settings?";
-        if (::MessageBoxW(m_hWnd, warning.c_str(), L"Discogger - Review changes",
-            MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES) return TRUE;
+    const auto owner = preview_owner_ticket();
+    const auto writer = m_tag_writer;
+    const auto current = [&]() noexcept {
+        return !owner.expired() && g_discogs && g_discogs->preview_tags_dialog == this &&
+            ::IsWindow(m_hWnd) && m_tag_writer == writer;
+    };
+    const auto ready = [&]() {
+        return current() && writer && !writer->PreviewReloadRequired() && !g_discogs->locked_tag_generation &&
+            !discogger_write_safety::physical_write_gate().busy() &&
+            is_enabled() && check_write_tags_status();
+    };
+    try {
+        if (current() && writer && writer->PreviewReloadRequired()) {
+            if (wID != IDC_BTN_WRITE_TAGS && wID) return TRUE;
+            if (discogger_write_safety::physical_write_gate().busy()) {
+                uMessageBox(m_hWnd, "The tag or artwork operation is still finishing. Reload the review after it completes.", "Discogger - Reload review", MB_OK | MB_ICONINFORMATION);
+                return TRUE;
+            }
+            if (!g_discogs->locked_tag_generation && is_enabled()) spawn_generate_tag_mappings();
+            return TRUE;
+        }
+        if (!ready()) return TRUE;
+        // Primary Write means all approved tags, not a stale force/selected
+        // mask left by a declined or failed context-menu request.
+        // Never mutate a writer already owned by an active physical task.
+        if (wID == IDC_BTN_WRITE_TAGS || !wID) writer->ResetMask();
+        // Commit the active editor while it still belongs to this review.
+        // Never index a selection that vanished during commit/repaint.
+        if (m_uilist.TableEdit_IsActive()) {
+            m_uilist.TableEdit_Abort(true);
+            if (!current()) return TRUE;
+            const int row = m_uilist.GetSingleSel();
+            if (row >= 0 && static_cast<size_t>(row) < static_cast<size_t>(m_uilist.GetItemCount()))
+                m_uilist.UpdateItem(row);
+        }
+        if (!ready()) return TRUE;
+        pushcfg();
+        if (!ready()) return TRUE;
+
+        // A modal warning can pump messages. Bind the actual visible result
+        // generation, edited content, approval bits and relevant write options.
+        const auto options = [&]() {
+            return std::make_tuple(bool(CONF.remove_other_tags), bool(CONF.save_album_art),
+                bool(CONF.album_art_overwrite), bool(CONF.save_artist_art), bool(CONF.artist_art_overwrite),
+                bool(CONF.embed_album_art), bool(CONF.embed_artist_art),
+                static_cast<int>(CONF.album_art_skip_default_cust),
+                static_cast<unsigned>(m_tristate.GetState()),
+                writer->tag_results_mask_force_wu, writer->tag_results_mask_mode);
+        };
+        const auto reviewed_options = options();
+        const bool replacing_images = m_tristate.GetState() != BST_CHECKED &&
+            ((CONF.save_album_art && CONF.album_art_overwrite) || (CONF.save_artist_art && CONF.artist_art_overwrite));
+        if (CONF.remove_other_tags || replacing_images) {
+            struct reviewed_row {
+                tag_result_ptr source, draft;
+                std::vector<size_t> flags;
+            };
+            const auto flags = [](const tag_result& r) {
+                std::vector<size_t> out{r.changed, r.result_approved, r.r_approved.get_count(),
+                    r.r_usr_approved.size(), r.r_usr_modded.size()};
+                for (size_t i = 0; i < r.r_approved.get_count(); ++i) out.push_back(r.r_approved[i]);
+                for (size_t i = 0; i < r.r_usr_approved.size(); ++i) out.push_back(r.r_usr_approved.get(i));
+                for (size_t i = 0; i < r.r_usr_modded.size(); ++i) out.push_back(r.r_usr_modded.get(i));
+                return out;
+            };
+            const auto mask = [&]() {
+                std::vector<bool> out;
+                for (size_t i = 0; i < writer->tag_results_mask.size(); ++i)
+                    out.push_back(writer->tag_results_mask.get(i));
+                return out;
+            };
+            const auto reviewed_mask = mask();
+            std::vector<reviewed_row> reviewed;
+            for (size_t i = 0; i < writer->tag_results.get_count(); ++i) {
+                const auto row = writer->tag_results[i];
+                auto draft = make_tag_value_draft(row);
+                if (!row || !draft) return TRUE;
+                reviewed.push_back({row, std::move(draft), flags(*row)});
+            }
+            std::wstring warning;
+            if (CONF.remove_other_tags) warning += L"Unmapped tags such as BPM, KEY or custom fields may be deleted.\n";
+            if (replacing_images) warning += L"Existing image files may be overwritten.\n";
+            warning += L"Continue with these settings?";
+            if (::MessageBoxW(m_hWnd, warning.c_str(), L"Discogger - Review changes",
+                MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES) return TRUE;
+            if (!ready()) return TRUE;
+            bool unchanged = reviewed_options == options() && reviewed_mask == mask() &&
+                reviewed.size() == writer->tag_results.get_count();
+            for (size_t i = 0; unchanged && i < reviewed.size(); ++i) {
+                const auto row = writer->tag_results[i];
+                unchanged = row && reviewed[i].source == row && row->tag_entry == reviewed[i].draft->tag_entry &&
+                    tag_preview_values_equal(*row, *reviewed[i].draft) && reviewed[i].flags == flags(*row);
+            }
+            if (!unchanged) {
+                uMessageBox(m_hWnd, "The preview or write options changed. Review the current results before writing.",
+                    "Discogger - Review changes", MB_OK | MB_ICONWARNING);
+                return TRUE;
+            }
+        }
+        if (!ready()) return TRUE;
+
+        service_ptr_t<write_tags_task> task = new service_impl_t<write_tags_task>(writer, this);
+        task->start();
+    } catch (...) {
+        log_msg("exception executing write tags task");
+        if (current())
+            uMessageBox(m_hWnd, "The write task could not be confirmed as started. Your preview remains open. Check the task status before retrying.",
+                "Discogger - Write not confirmed", MB_OK | MB_ICONWARNING);
+        return TRUE;
     }
 
-	if (m_uilist.TableEdit_IsActive()) {
-		m_uilist.TableEdit_Abort(true);
-		m_uilist.UpdateItem(m_uilist.GetSingleSel());
-	}
-
-	pushcfg();
-
-	try {
-
-		service_ptr_t<write_tags_task> task = new service_impl_t<write_tags_task>(m_tag_writer);
-		task->start();
-	}
-	catch (.../*locked_task_exception e*/)
-	{
-		log_msg("exception executing write tags task"/*e.what()*/);
-	}
-
-	if (!(CONF.tag_save_flags & TAGSAVE_PREVIEW_STICKY_FLAG) && (wID == IDC_BTN_WRITE_TAGS || !wID)) {
-		destroy_all();
-	}
-	return TRUE;
+    // Only a confirmed submission may close the same non-sticky review.
+    // A thrown start must never destroy the user's preview or matching state.
+    if (current() && !(CONF.tag_save_flags & TAGSAVE_PREVIEW_STICKY_FLAG) && (wID == IDC_BTN_WRITE_TAGS || !wID)) {
+        destroy_all();
+    }
+    return TRUE;
 }
 
 void CPreviewTagsDialog::cb_refresh_ui_tag_results(pfc::bit_array_bittable tag_mask) {
+    const auto owner = preview_owner_ticket();
+    const auto writer = m_tag_writer;
+    const auto window = m_hWnd;
+    const auto current = [&]() noexcept {
+        return !owner.expired() && g_discogs && g_discogs->preview_tags_dialog == this &&
+            ::IsWindow(window) && m_hWnd == window && m_tag_writer == writer;
+    };
+    if (!current()) return;
 	refresh_ui_tag_results(true, tag_mask);
+    if (!current()) return;
 	enable(true, true);
+    if (current()) refresh_write_action();
 }
 
 LRESULT CPreviewTagsDialog::OnButtonBack(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
@@ -944,22 +1164,33 @@ void CPreviewTagsDialog::pushcfg() {
 }
 
 LRESULT CPreviewTagsDialog::OnDestroy(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
+    const bool current = g_discogs && g_discogs->preview_tags_dialog == this;
+    auto* attached = current ? g_discogs->tag_mappings_dialog : nullptr;
     m_preview_owner.close();
-	pushcfg();
+    if (current) pushcfg();
 
-	if (g_discogs->tag_mappings_dialog &&
-		(conf.edit_tags_dlg_flags & (FLG_TAGMAP_DLG_ATTACHED | FLG_TAGMAP_DLG_OPENED)) == (FLG_TAGMAP_DLG_ATTACHED | FLG_TAGMAP_DLG_OPENED)) {
-		g_discogs->tag_mappings_dialog->destroy();
-	}
+    if (attached && g_discogs && g_discogs->preview_tags_dialog == this &&
+        g_discogs->tag_mappings_dialog == attached &&
+        (conf.edit_tags_dlg_flags & (FLG_TAGMAP_DLG_ATTACHED | FLG_TAGMAP_DLG_OPENED)) == (FLG_TAGMAP_DLG_ATTACHED | FLG_TAGMAP_DLG_OPENED)) {
+        attached->destroy();
+    }
 	cfg_dialog_position_preview_dlg.RemoveWindow(m_hWnd);
 	return 0;
 }
 
 LRESULT CPreviewTagsDialog::OnCancel(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
+    const auto owner = preview_owner_ticket();
+    if (!g_discogs || g_discogs->preview_tags_dialog != this) {
+        if (!owner.expired() && ::IsWindow(m_hWnd)) destroy();
+        return TRUE;
+    }
 	if (m_uilist.TableEdit_IsActive()) {
 		m_uilist.TableEdit_Abort(false);
 	}
-	destroy_all();
+    if (!owner.expired() && ::IsWindow(m_hWnd)) {
+        if (g_discogs && g_discogs->preview_tags_dialog == this) destroy_all();
+        else destroy(); // close this obsolete window, never the replacement matching view
+    }
 	return TRUE;
 }
 
@@ -972,6 +1203,9 @@ LRESULT CPreviewTagsDialog::OnListDoubleClick(LPNMHDR lParam) {
 		if (info->iItem != -1 && info->iSubItem != 1) {
 			const int isel = m_uilist.GetSingleSel();
 			const int icount = m_uilist.GetItemCount();
+            // The notification may outlive the selected row (keyboard or
+            // regeneration). It must refer to the current single selection.
+            if (isel < 0 || isel >= icount || info->iItem != isel) return FALSE;
 
 			bit_array_bittable selmask(icount);
 			selmask.set(isel, true);
@@ -1271,23 +1505,33 @@ LRESULT CPreviewTagsDialog::OnCustomDraw(int idCtrl, LPNMHDR lParam, BOOL& bHand
 }
 
 void CPreviewTagsDialog::enable(bool is_enabled, bool change_focus) {
+    const auto owner = preview_owner_ticket();
+    const auto writer = m_tag_writer;
+    const HWND window = m_hWnd;
+    const auto live = [&]() noexcept {
+        return !owner.expired() && g_discogs && g_discogs->preview_tags_dialog == this &&
+            m_hWnd == window && ::IsWindow(window) && m_tag_writer == writer;
+    };
+    if (!live()) return;
+    HWND hwndWriteTags = GetDlgItem(IDC_BTN_WRITE_TAGS);
+    ::uEnableWindow(hwndWriteTags, is_enabled && check_write_tags_status());
+    if (!live()) return;
+    HWND hwndANV = GetDlgItem(IDC_CHK_REPLACE_ANV);
+    ::uEnableWindow(hwndANV, is_enabled && writer && writer->GetRelease() &&
+        writer->tag_results.size() && writer->GetRelease()->has_anv());
+    if (!live()) return;
 
-	HWND hwndWriteTags = GetDlgItem(IDC_BTN_WRITE_TAGS);
-	::uEnableWindow(hwndWriteTags, is_enabled && check_write_tags_status());
-	HWND hwndANV = GetDlgItem(IDC_CHK_REPLACE_ANV);
-	::uEnableWindow(hwndANV, is_enabled && m_tag_writer && m_tag_writer->tag_results.size() && m_tag_writer->GetRelease()->has_anv());
+    for (HWND walk = ::GetWindow(window, GW_CHILD); walk != NULL; ) {
+        HWND next = ::GetWindow(walk, GW_HWNDNEXT);
+        if (walk != hwndWriteTags && walk != hwndANV)
+            ::uEnableWindow(walk, is_enabled);
+        if (!live()) return;
+        walk = next;
+    }
 
-	for (HWND walk = ::GetWindow(m_hWnd, GW_CHILD); walk != NULL; ) {
-		HWND next = ::GetWindow(walk, GW_HWNDNEXT);
-		if (next != hwndWriteTags && next != hwndANV)
-			::uEnableWindow(next, is_enabled);
-		walk = next;
-	}
-
-	if (g_discogs->preview_modal_tag_dialog) {
-		CPreviewLeadingTagDialog* dlg = g_discogs->preview_modal_tag_dialog;
-		dlg->enable(is_enabled);
-	}
+    auto* dlg = g_discogs->preview_modal_tag_dialog;
+    if (dlg && ::IsWindow(dlg->m_hWnd) && dlg->IsForWriter(writer))
+        dlg->enable(is_enabled);
 }
 
 bool CPreviewTagsDialog::is_enabled() {
@@ -1311,21 +1555,25 @@ void CPreviewTagsDialog::destroy_all() {
 }
 
 void CPreviewTagsDialog::go_back() {
-	if (m_uilist.TableEdit_IsActive()) {
-		m_uilist.TableEdit_Abort(true);
-	}
-	destroy();
+    const auto owner = preview_owner_ticket();
+    auto* matching = g_discogs ? g_discogs->track_matching_dialog : nullptr;
+    const auto matching_ticket = matching ? matching->preview_owner_ticket() : discogger_ui::preview_owner_ticket{};
+    const HWND matching_window = matching ? matching->m_hWnd : nullptr;
+    if (m_uilist.TableEdit_IsActive()) {
+        m_uilist.TableEdit_Abort(true);
+        if (owner.expired()) return;
+    }
+    destroy();
 
-	// back to track matching
-
-	if (g_discogs->track_matching_dialog) {
-
-		CTrackMatchingDialog* dlg = g_discogs->track_matching_dialog;
-		HWND hwndButton = ::GetDlgItem(dlg->m_hWnd, IDC_BTN_PREVIEW_TAGS);
-		::PostMessage(dlg->m_hWnd, WM_NEXTDLGCTL, (WPARAM)hwndButton, TRUE);
-
-		dlg->show();
-	}
+    // Destroy may reenter through attached windows. Only the matching
+    // dialog that belonged to this review may receive focus.
+    if (matching && !matching_ticket.expired() && g_discogs &&
+        g_discogs->track_matching_dialog == matching && ::IsWindow(matching_window) &&
+        matching->m_hWnd == matching_window) {
+        HWND hwndButton = ::GetDlgItem(matching_window, IDC_BTN_PREVIEW_TAGS);
+        ::PostMessage(matching_window, WM_NEXTDLGCTL, (WPARAM)hwndButton, TRUE);
+        matching->show();
+    }
 }
 
 void CPreviewTagsDialog::reset_default_columns(bool breset, bool bshowstats) {

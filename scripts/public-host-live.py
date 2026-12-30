@@ -1288,6 +1288,40 @@ def run(record, guards):
         if removed and assigned:
             print(arch,"R128_APPROVED_REMOVAL",flush=True)
         removal(False)
+        def sticky(enabled):
+            settings=page(3)
+            box=wait("sticky preview",lambda:by_id(settings,1118))
+            if bool(box.send_message(240))!=enabled:
+                box.click_input()
+            wait("sticky state",lambda:bool(box.send_message(240))==enabled)
+            apply_page(settings)
+        sticky(True)
+        copy_path=folder/"sticky-reload.flac"
+        copy_path.write_bytes(test.read_bytes())
+        pv=open_preview(copy_path)
+        if not by_id(pv,1010).send_message(240):
+            press(pv,1010)
+        action=by_id(pv,1188)
+        action.post_message(245)
+        def caption():
+            return action.window_text().replace("&","").lower()
+        wait("approval revoked",lambda:"reload review" in caption() and action.is_enabled(),55)
+        def submitted():
+            try:
+                return FLAC(copy_path).get("discogs_release_id")==["38012673"]
+            except (OSError,ValueError):
+                return False
+        wait("sticky physical readback",submitted,45)
+        time.sleep(2)
+        snapshot=guard(copy_path)
+        action.click_input()
+        wait("new review presented",lambda:"write tags" in caption(),45)
+        time.sleep(1)
+        assert guard(copy_path)==snapshot and guard(test)==old
+        assert FLAC(copy_path).info.md5_signature==audio
+        print(arch,"R138_STICKY_RELOAD_READ_ONLY",flush=True)
+        dismiss()
+        sticky(False)
         for case in ("replace","lock"):
             target=folder/(case+".flac")
             target.write_bytes(test.read_bytes())

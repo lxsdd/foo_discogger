@@ -31,6 +31,9 @@ public:
     discogger_ui::preview_owner_ticket preview_owner_ticket() const noexcept {
         return m_preview_owner.ticket();
     }
+    bool IsForWriter(const TagWriter_ptr& writer) const noexcept {
+        return m_tag_writer == writer;
+    }
 
 	enum {
 		IDD = IDD_DIALOG_PREVIEW_TAGS,
@@ -149,6 +152,7 @@ public:
 	bool replace_tag_result(size_t item, tag_result_ptr result, const tag_result_ptr& expected);
 	void refresh_ui_tag_results(bool computestat, pfc::bit_array_bittable tag_mask = {});
 	void spawn_generate_tag_mappings();
+    void refresh_write_action();
 	void cb_refresh_ui_tag_results(pfc::bit_array_bittable tag_mask);
 	void enable(bool v) override { enable(v, true); };
 	bool is_enabled();

@@ -27,10 +27,13 @@ void ILOD_preview_leading::CopyFromOriginal() {
 }
 
 void ILOD_preview_leading::TriggerAction() {
-
-	if (ilo_get_uilist()->GetSelectedCount()) {
-		listItemAction((CListControlOwnerData*)this, ilo_get_uilist()->GetFirstSelected());
-	}
+    auto* list = ilo_get_uilist();
+    if (!list || !list->GetSelectedCount()) return;
+    const size_t item = list->GetFirstSelected();
+    if (item >= list->GetItemCount()) return;
+    // Use the real owner-data list context, not a reinterpretation of
+    // this unrelated IListControlOwnerDataSource base.
+    listItemAction(list, item);
 }
 
 size_t ILOD_preview_leading::listGetItemCount(ctx_t ctx) {

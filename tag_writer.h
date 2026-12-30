@@ -43,7 +43,10 @@ class tag_result {
 
 public:
 
-	const tag_mapping_entry *tag_entry;
+    const tag_mapping_entry *tag_entry = nullptr;
+    // Keep the correct mapping generation alive even after regeneration.
+    // The raw view remains for existing readers and synchronous QA fixtures.
+    std::shared_ptr<const tag_mapping_entry> tag_entry_owner;
 	pfc::array_t<string_encoded_array> value;
 	pfc::array_t<string_encoded_array> old_value;
 	pfc::array_t<bool> r_approved;
@@ -81,7 +84,12 @@ public:
 	const pfc::array_t<ReleaseArtist_ptr> GetArtists();
 	bool Staging_Results();
 	void ResetMask();
-	bool ResultsReady() { return atm_tag_results_ready; }
+	bool ResultsReady() { return atm_tag_results_ready && !m_preview_reload_required; }
+    bool PreviewReloadRequired() const noexcept { return m_preview_reload_required.load(); }
+    void RequireFreshPreview() noexcept {
+        m_preview_reload_required.store(true);
+        atm_tag_results_ready.store(false);
+    }
     discogger_match_policy::match_basis review_basis_for_pair(size_t file_index, int disc, int track) const;
     pfc::string8 describe_match_review(size_t file_index, int disc, int track) const;
 
@@ -133,13 +141,14 @@ private:
     };
     std::vector<match_review_record> m_match_review;
     std::string m_match_review_release_id;
-    // tag_result::tag_entry points here; never at a temporary cfg_objList snapshot.
+    // Results alias an immutable mapping generation and retain it beyond regeneration.
     discogger_mapping::owned_snapshot<tag_mapping_entry> m_mapping_snapshot;
 
 	service_ptr_t<titleformat_object> m_track_script;
 
 
 	std::atomic<bool> atm_tag_results_ready = false;
+    std::atomic<bool> m_preview_reload_required = false;
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
     // Only the native runner fixture may synthesize a published result list.
     friend class ILOD_preview;

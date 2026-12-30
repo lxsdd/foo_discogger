@@ -86,6 +86,9 @@ public:
 	generate_tags_task(CTrackMatchingDialog *release_dialog, TagWriter_ptr tag_writer, bool show_preview_dialog);
 	generate_tags_task(CTagCreditDialog* credits_dialog, TagWriter_ptr tag_writer, tag_mapping_list_type* alt_mappings);
 	~generate_tags_task();
+    // Reserve the existing generation lease before mutating shared preparation state.
+    bool reserve_for_preparation();
+    void cancel_preparation() noexcept;
 	void start();
 
 private:
@@ -101,6 +104,7 @@ private:
 
     bool m_show_preview_dialog;
     bool m_generation_active = false;
+    bool m_launch_started = false;
     bool m_terminal_started = false;
     bool m_recovering = false;
     TagWriter_ptr m_tag_writer;
@@ -119,16 +123,15 @@ private:
 class write_tags_task : public foo_discogs_threaded_process_callback
 {
 public:
-	write_tags_task(TagWriter_ptr tag_writer) : m_tag_writer(tag_writer),
-        m_artwork_request(capture_artwork_request()),
-        m_artwork_skip_flags(CONF.album_art_skip_default_cust),
-        m_write_lease(discogger_write_safety::acquire_physical_write_lease()) {
-        if (!m_write_lease) throw locked_task_exception("Another Discogger tag/artwork write is active");
-    }
+    write_tags_task(TagWriter_ptr tag_writer, CPreviewTagsDialog* origin = nullptr);
 	void start();
 
 private:
 	TagWriter_ptr m_tag_writer;
+    CPreviewTagsDialog* m_preview_origin = nullptr;
+    HWND m_preview_window = nullptr;
+    discogger_ui::preview_owner_ticket m_preview_ticket;
+    bool preview_origin_is_current() const noexcept; // UI-only publication, never physical authorization.
     const artwork_request_ptr m_artwork_request;
     const int m_artwork_skip_flags;
     discogger_write_safety::async_write_gate::lease m_write_lease;

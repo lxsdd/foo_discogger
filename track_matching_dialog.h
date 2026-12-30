@@ -248,6 +248,7 @@ private:
 
 	bool generate_track_mappings(track_mappings_list_type& m_track_mappings);
     pfc::string8 review_pair_message(size_t row);
+    pfc::string8 review_all_message(bool ambiguous);
 	bool generate_artwork_guids(pfc::array_t<GUID>& my_album_art_ids, bool cfg_default);
 
 	bool context_menu_form(HWND wnd, LPARAM coords);

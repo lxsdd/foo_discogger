@@ -5,6 +5,7 @@
 #include "preview_dialog.h"
 #include "preview_ILO.h"
 #include "discogger_result_alignment.h"
+#include "discogger_async_write_lease.h"
 #include <stdexcept>
 
 void ILOD_preview::Enabled(bool enable) {
@@ -279,12 +280,13 @@ pfc::string8 ILOD_preview::listGetEditField(ctx_t ctx, size_t item, size_t subIt
 }
 
 void ILOD_preview::listSetEditField(ctx_t ctx, size_t item, size_t subItem, const char* val) {
-    const auto result = current_result(item);
-    if (!result || subItem != 1 || !val || !is_result_editable(item)) {
+    if (subItem != 1 || !val || !is_result_editable(item)) {
         auto* uilist = ilo_get_uilist();
         if (uilist && uilist->TableEdit_IsActive()) uilist->TableEdit_Abort(false);
         return;
     }
+    const auto result = current_result(item);
+    if (!result) return;
     string_encoded_array sea_val;
     if (result->value[0].has_array()) {
         std::vector<pfc::string8> vsplit;
@@ -294,6 +296,9 @@ void ILOD_preview::listSetEditField(ctx_t ctx, size_t item, size_t subItem, cons
     } else {
         sea_val = val;
     }
+    // A prepared edit may span UI callbacks. Never modify a generation
+    // currently owned by the physical writer or a replaced row.
+    if (!is_result_editable(item) || current_result(item) != result) return;
     // Preserve aggregate editing: one common proposed value for the tag.
     result->value.force_reset();
     result->value.append_single(sea_val);
@@ -315,6 +320,8 @@ void ILOD_preview::listSubItemClicked(ctx_t ctx, size_t item, size_t subItem) {
     }
 }
 bool ILOD_preview::is_result_editable(size_t item) {
+    if (!g_discogs || g_discogs->locked_tag_generation ||
+        discogger_write_safety::physical_write_gate().busy()) return false;
     const auto result = current_result(item);
     return result && m_preview_mode == PreView::Normal && g_discogs &&
         !g_discogs->preview_modal_tag_dialog && !result->tag_entry->freeze_tag_name;

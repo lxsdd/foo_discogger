@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include "discogger_result_alignment.h"
+#include "discogger_async_write_lease.h"
 
 // {7924918F-1A18-4873-AB52-8E2CC3C3C1F6}
 static const GUID guid_cfg_dialog_position_preview_modal_tag_dlg = { 0x7924918f, 0x1a18, 0x4873, { 0xab, 0x52, 0x8e, 0x2c, 0xc3, 0xc3, 0xc1, 0xf6 } };
@@ -17,14 +18,17 @@ static t_uint32 st_preview_current_tab;
 size_t CPreviewLeadingTagDialog::get_current_tab_index() { return st_preview_current_tab; }
 
 LRESULT CPreviewLeadingTagDialog::OnDestroy(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
-	pushcfg();
+    const bool current = g_discogs && g_discogs->preview_modal_tag_dialog == this;
+    m_preview_owner.close();
+    if (current) pushcfg();
 	cfg_dialog_position_preview_modal_tag_dlg.RemoveWindow(m_hWnd);
 	return 0;
 }
 
 CPreviewLeadingTagDialog::~CPreviewLeadingTagDialog() {
 
-	g_discogs->preview_modal_tag_dialog = nullptr;
+	if (g_discogs && g_discogs->preview_modal_tag_dialog == this)
+        g_discogs->preview_modal_tag_dialog = nullptr;
 }
 
 void CPreviewLeadingTagDialog::init_results() {
@@ -150,16 +154,58 @@ LRESULT CPreviewLeadingTagDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/,
 	return FALSE;
 }
 
-void CPreviewLeadingTagDialog::ReloadItem(HWND p_parent, size_t item, PreView parent_preview_mode) {
+void CPreviewLeadingTagDialog::ReloadItem(HWND p_parent, size_t item, PreView parent_preview_mode, bool generation_publish) {
 
-    if (!m_tag_writer || !m_tag_writer->ResultsReady() ||
-        item >= m_tag_writer->tag_results.get_count()) return;
+    const auto owner = preview_owner_ticket();
+    const auto writer = m_tag_writer;
+    const HWND detail_window = m_hWnd;
+    auto* parent = g_discogs ? g_discogs->preview_tags_dialog : nullptr;
+    const auto parent_owner = parent ? parent->preview_owner_ticket() : discogger_ui::preview_owner_ticket{};
+    const auto live = [&]() noexcept {
+        return !owner.expired() && !parent_owner.expired() && g_discogs &&
+            g_discogs->preview_modal_tag_dialog == this && g_discogs->preview_tags_dialog == parent &&
+            m_hWnd == detail_window && ::IsWindow(detail_window) && ::IsWindow(parent->m_hWnd) &&
+            m_tag_writer == writer && parent->IsForWriter(writer);
+    };
+    // The existing successful generate_tags_task owns the generation lock
+    // while publishing its uniquely matched detail row. All interactive
+    // reloads remain blocked during generation.
+    const auto generation_ready = [&]() {
+        return !g_discogs->locked_tag_generation ||
+            (generation_publish && parent_preview_mode == PreView::Undef);
+    };
+    if (!live() || !writer || !generation_ready() || !writer->ResultsReady() ||
+        item >= writer->tag_results.get_count()) return;
+    const auto target = writer->tag_results[item];
+    const auto from_source = m_source_result;
+    const auto from_draft = m_ptag_result;
+    const auto from_item = m_isel;
+    const auto ready = [&]() {
+        return live() && generation_ready() && writer->ResultsReady() &&
+            item < writer->tag_results.get_count() && writer->tag_results[item] == target && target &&
+            target->tag_entry;
+    };
+    const auto unchanged = [&]() {
+        return ready() && m_isel == from_item && m_source_result == from_source && m_ptag_result == from_draft;
+    };
+    if (!unchanged()) return;
     if (m_ui_list.TableEdit_IsActive()) m_ui_list.TableEdit_Abort(true);
+    if (!unchanged()) return;
     if (ilo_get_committed_result() && m_ptag_result &&
-        !tag_preview_values_equal(*m_source_result, *m_ptag_result) &&
-        ::MessageBoxW(m_hWnd, L"Discard unapplied edits and open the selected tag?",
-            L"Discogger", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
-        return;
+        !tag_preview_values_equal(*m_source_result, *m_ptag_result)) {
+        const auto reviewed_draft = make_tag_value_draft(m_ptag_result);
+        const auto reviewed_source = make_tag_value_draft(m_source_result);
+        if (!reviewed_draft || !reviewed_source ||
+            ::MessageBoxW(detail_window, L"Discard unapplied edits and open the selected tag?",
+                L"Discogger", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+            return;
+        // The confirmation applies to the original detail and requested
+        // target, not a new preview or a nested reload during the dialog.
+        if (!unchanged() || !ilo_get_committed_result() ||
+            !tag_preview_values_equal(*m_ptag_result, *reviewed_draft) ||
+            !tag_preview_values_equal(*m_source_result, *reviewed_source)) return;
+    }
+    if (!unchanged()) return;
 	m_isel = item;
 
 	if (parent_preview_mode != PreView::Undef) {
@@ -167,59 +213,90 @@ void CPreviewLeadingTagDialog::ReloadItem(HWND p_parent, size_t item, PreView pa
         st_preview_current_tab = parent_preview_mode == PreView::Diff ? 1 :
             parent_preview_mode == PreView::Original ? 2 : 0;
         SetMode(static_cast<PreView>(st_preview_current_tab));
+        if (!ready() || m_isel != item) return;
         uSendMessage(uGetDlgItem(IDC_TAB_PREVIEW_MODAL), TCM_SETCURSEL, st_preview_current_tab, 0);
 	}
 
+    if (!ready() || m_isel != item) return;
     try {
         init_results();
     } catch (const foo_discogs_exception&) {
         // A regeneration may invalidate the previous detail row; do not
         // continue rendering or applying the old draft.
-        ::DestroyWindow(m_hWnd);
+        if (live()) ::DestroyWindow(detail_window);
         return;
     }
 
+    if (!ready() || m_isel != item || m_source_result != target || !m_ptag_result) return;
 	// set tag name textbox
 	uSetDlgItemText(m_hWnd, IDC_PREVIEW_LEADING_TAG_NAME, m_ptag_result->tag_entry->tag_name);
+    if (!ready() || m_isel != item || m_source_result != target || !m_ptag_result) return;
     uSetDlgItemText(m_hWnd, IDC_PREVIEW_LEADING_TAG_RULE,
         static_cast<const char*>(m_ptag_result->tag_entry->formatting_script));
+	if (!ready() || m_isel != item || m_source_result != target || !m_ptag_result) return;
 	dynamic_cast<ILOD_preview_leading*>(this)->PullDlgResult();
+    if (!ready() || m_isel != item || m_source_result != target) return;
 
 	CRect rc_visible;
 	m_ui_list.GetClientRect(&rc_visible);
 	::RedrawWindow(m_ui_list.m_hWnd, &rc_visible, 0, RDW_INVALIDATE);
 
 	//set next control focus
-	::uPostMessage(m_hWnd, WM_NEXTDLGCTL, (WPARAM)(HWND)GetDlgItem(IDD_TAB_CTRL), TRUE);
+	if (ready() && m_isel == item && m_source_result == target) ::uPostMessage(detail_window, WM_NEXTDLGCTL, (WPARAM)(HWND)GetDlgItem(IDD_TAB_CTRL), TRUE);
 }
 
 bool CPreviewLeadingTagDialog::push_updates() {
+    const auto owner = preview_owner_ticket();
+    const auto writer = m_tag_writer;
+    const HWND detail_window = m_hWnd;
+    auto* dlg = g_discogs ? g_discogs->preview_tags_dialog : nullptr;
+    const auto parent_owner = dlg ? dlg->preview_owner_ticket() : discogger_ui::preview_owner_ticket{};
+    const auto live = [&]() noexcept {
+        return !owner.expired() && !parent_owner.expired() && g_discogs &&
+            g_discogs->preview_modal_tag_dialog == this && g_discogs->preview_tags_dialog == dlg &&
+            m_hWnd == detail_window && ::IsWindow(detail_window) && ::IsWindow(dlg->m_hWnd) &&
+            m_tag_writer == writer && dlg->IsForWriter(writer);
+    };
+    if (!live() || !writer || g_discogs->locked_tag_generation ||
+        discogger_write_safety::physical_write_gate().busy()) return false;
+    const auto item = m_isel;
+    const auto source_before = m_source_result;
+    const auto draft = m_ptag_result;
+    const auto current = [&]() {
+        return live() && !g_discogs->locked_tag_generation &&
+            !discogger_write_safety::physical_write_gate().busy() &&
+            m_isel == item && m_source_result == source_before && m_ptag_result == draft;
+    };
     if (m_ui_list.TableEdit_IsActive()) m_ui_list.TableEdit_Abort(true);
+    if (!current()) return false;
     const auto source = ilo_get_committed_result();
-    if (!source || !m_ptag_result || !g_discogs->preview_tags_dialog) {
-        ::MessageBoxW(m_hWnd, L"The preview has changed. Close this detail window and review the current results.",
+    if (!source || !draft) {
+        ::MessageBoxW(detail_window, L"The preview has changed. Close this detail window and review the current results.",
             L"Discogger", MB_OK | MB_ICONWARNING);
         return false;
     }
-    if (tag_preview_values_equal(*source, *m_ptag_result)) return true;
-    CPreviewTagsDialog* dlg = g_discogs->preview_tags_dialog;
-    if (!dlg->replace_tag_result(m_isel, m_ptag_result, source)) {
-        ::MessageBoxW(m_hWnd, L"The proposed edits no longer match the current tag preview.",
+    if (tag_preview_values_equal(*source, *draft)) return true;
+    if (!dlg->replace_tag_result(item, draft, source)) {
+        if (live()) ::MessageBoxW(detail_window, L"The proposed edits no longer match the current tag preview.",
             L"Discogger", MB_OK | MB_ICONWARNING);
         return false;
     }
-    pfc::bit_array_bittable tag_mask(bit_array_false(), m_tag_writer->tag_results.get_count());
-    tag_mask.set(m_isel, true);
+    if (!current() || ilo_get_committed_result() != source) return false;
+    pfc::bit_array_bittable tag_mask(bit_array_false(), writer->tag_results.get_count());
+    tag_mask.set(item, true);
     dlg->cb_refresh_ui_tag_results(tag_mask);
+    if (!current() || ilo_get_committed_result() != source) return false;
     m_ptag_result = make_tag_value_draft(source);
     PullDlgResult();
+    if (!live() || m_isel != item || ilo_get_committed_result() != source) return false;
     m_ui_list.UpdateItemsAll();
-    return true;
+    return live() && m_isel == item && ilo_get_committed_result() == source;
 }
 
 LRESULT CPreviewLeadingTagDialog::OnOK(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
 
-	if (push_updates()) destroy();
+	const auto owner = preview_owner_ticket();
+	if (push_updates() && !owner.expired() && g_discogs && g_discogs->preview_modal_tag_dialog == this) destroy();
 	return TRUE;
 }
 
@@ -231,8 +308,13 @@ LRESULT CPreviewLeadingTagDialog::OnApply(WORD /*wNotifyCode*/, WORD wID, HWND /
 
 LRESULT CPreviewLeadingTagDialog::OnCancel(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
 
+    const auto owner = preview_owner_ticket();
+    if (!g_discogs || g_discogs->preview_modal_tag_dialog != this) {
+        if (!owner.expired() && ::IsWindow(m_hWnd)) destroy();
+        return TRUE;
+    }
     if (m_ui_list.TableEdit_IsActive()) m_ui_list.TableEdit_Abort(false);
-	destroy();
+    if (!owner.expired() && ::IsWindow(m_hWnd)) destroy();
 	return TRUE;
 }
 
@@ -264,8 +346,50 @@ LRESULT CPreviewLeadingTagDialog::OnChangeTab(WORD /*wNotifyCode*/, LPNMHDR /*lP
 
 bool CPreviewLeadingTagDialog::context_menu_show(HWND wnd, size_t isel, LPARAM lParamPos) {
 
+    const auto owner = preview_owner_ticket();
+    const auto writer = m_tag_writer;
+    const HWND detail_window = m_hWnd;
+    auto* parent = g_discogs ? g_discogs->preview_tags_dialog : nullptr;
+    const auto parent_owner = parent ? parent->preview_owner_ticket() : discogger_ui::preview_owner_ticket{};
+    const auto live = [&]() noexcept {
+        return !owner.expired() && !parent_owner.expired() && g_discogs &&
+            g_discogs->preview_modal_tag_dialog == this && g_discogs->preview_tags_dialog == parent &&
+            m_hWnd == detail_window && ::IsWindow(detail_window) && ::IsWindow(parent->m_hWnd) &&
+            m_tag_writer == writer && parent->IsForWriter(writer);
+    };
+    if (!live() || !writer || g_discogs->locked_tag_generation ||
+        discogger_write_safety::physical_write_gate().busy()) return false;
+    const auto source = ilo_get_committed_result();
+    const auto draft = m_ptag_result;
+    const auto source_copy = make_tag_value_draft(source);
+    const auto draft_copy = make_tag_value_draft(draft);
+    if (!source_copy || !draft_copy) return false;
+    const auto tag_index = m_isel;
+    const auto tab = st_preview_current_tab;
+    const size_t count = m_ui_list.GetItemCount();
+    const size_t selected = m_ui_list.GetSelectedCount();
+    const size_t first = m_ui_list.GetFirstSelected();
+    if (isel != first) return false;
+    // Source and draft can change in-place while the popup pumps messages.
+    const auto flags = [](const tag_result& r) {
+        std::vector<size_t> out{r.changed, r.result_approved, r.r_approved.get_count(),
+            r.r_usr_approved.size(), r.r_usr_modded.size()};
+        for (size_t i = 0; i < r.r_approved.get_count(); ++i) out.push_back(r.r_approved[i]);
+        for (size_t i = 0; i < r.r_usr_approved.size(); ++i) out.push_back(r.r_usr_approved.get(i));
+        for (size_t i = 0; i < r.r_usr_modded.size(); ++i) out.push_back(r.r_usr_modded.get(i));
+        return out;
+    };
+    const auto approvals = flags(*source);
+    const auto same_original = [](const tag_result& a, const tag_result& b) {
+        if (a.old_value.get_count() != b.old_value.get_count()) return false;
+        for (size_t i = 0; i < a.old_value.get_count(); ++i) {
+            auto av = a.old_value[i], bv = b.old_value[i];
+            if (!av.get_cvalue().equals(bv.get_cvalue())) return false;
+        }
+        return true;
+    };
 	bool bvk_apps = lParamPos == -1;
-	bool bselected = isel != ~0;
+	bool bselected = selected != 0 && first < count;
 
 	POINT point;
 
@@ -292,15 +416,26 @@ bool CPreviewLeadingTagDialog::context_menu_show(HWND wnd, size_t isel, LPARAM l
 		bool is_results = wnd == m_ui_list.m_hWnd;
 
 		uAppendMenu(menu, MF_STRING | (bselected ? 0 : MF_DISABLED | MF_GRAYED), ID_CMD_COPY, "Copy\tCtrl+C");
-		uAppendMenu(menu, MF_STRING | (b_original && ilo_get_committed_result() &&
+		uAppendMenu(menu, MF_STRING | (b_original && is_enabled() && ilo_get_committed_result() &&
             m_ptag_result && m_ptag_result->tag_entry && !m_ptag_result->tag_entry->freeze_tag_name ?
             0 : MF_DISABLED | MF_GRAYED), ID_CMP_COPY_ORI, "Keep original values (all tracks)");
-		uAppendMenu(menu, MF_STRING | (bselected && b_leadin ? 0 : MF_DISABLED | MF_GRAYED), ID_CMD_EDIT, "&Edit");
+		uAppendMenu(menu, MF_STRING | (bselected && b_leadin && is_enabled() ? 0 : MF_DISABLED | MF_GRAYED), ID_CMD_EDIT, "&Edit");
 		uAppendMenu(menu, MF_SEPARATOR, 0, 0);
 		uAppendMenu(menu, MF_STRING | (is_enabled() ? 0 : MF_DISABLED | MF_GRAYED), ID_CMD_APPLY, "&Apply");
 		int cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD, point.x, point.y, 0, wnd, 0);
 		DestroyMenu(menu);
 
+        if (!cmd || !live() || !::IsWindow(wnd) || g_discogs->locked_tag_generation ||
+            discogger_write_safety::physical_write_gate().busy() ||
+            m_isel != tag_index || st_preview_current_tab != tab ||
+            ilo_get_committed_result() != source || m_ptag_result != draft ||
+            m_ui_list.GetItemCount() != count || m_ui_list.GetSelectedCount() != selected ||
+            m_ui_list.GetFirstSelected() != first ||
+            source->tag_entry != source_copy->tag_entry || draft->tag_entry != draft_copy->tag_entry ||
+            !tag_preview_values_equal(*source, *source_copy) ||
+            !tag_preview_values_equal(*draft, *draft_copy) ||
+            !same_original(*source, *source_copy) || !same_original(*draft, *draft_copy) ||
+            approvals != flags(*source)) return false;
 		context_menu_switch(wnd, point, is_results, cmd, selmask /*,ilist*/);
 	}
 	catch (...) {}
@@ -309,20 +444,41 @@ bool CPreviewLeadingTagDialog::context_menu_show(HWND wnd, size_t isel, LPARAM l
 
 bool CPreviewLeadingTagDialog::context_menu_switch(HWND wnd, POINT point, bool is_files, int cmd, bit_array_bittable selmask /*, CListControlOwnerData* ilist*/ ) {
 
+    const auto owner = preview_owner_ticket();
+    auto* parent = g_discogs ? g_discogs->preview_tags_dialog : nullptr;
+    const auto parent_owner = parent ? parent->preview_owner_ticket() : discogger_ui::preview_owner_ticket{};
+    const auto writer = m_tag_writer;
+    const auto live = [&]() noexcept {
+        return !owner.expired() && !parent_owner.expired() && g_discogs &&
+            g_discogs->preview_modal_tag_dialog == this && g_discogs->preview_tags_dialog == parent &&
+            ::IsWindow(m_hWnd) && ::IsWindow(parent->m_hWnd) && m_tag_writer == writer &&
+            parent->IsForWriter(writer);
+    };
+    if (!cmd || !live() || !writer || g_discogs->locked_tag_generation ||
+        discogger_write_safety::physical_write_gate().busy()) return false;
+    const auto source = ilo_get_committed_result();
+    const auto draft = m_ptag_result;
+    if (!source || !draft || !draft->tag_entry) return false;
 	size_t isel = m_ui_list.GetFirstSelected();
+    const bool valid_selection = m_ui_list.GetSelectedCount() != 0 && isel < m_ui_list.GetItemCount();
+    const auto row = m_isel;
+    const auto tab = st_preview_current_tab;
 
 	switch (cmd)
 	{
 
 	case ID_CMD_EDIT:
-
+        if (!valid_selection || !is_enabled() || tab != 0 || draft->tag_entry->freeze_tag_name) return false;
 		static_cast<ILOD_preview_leading*>(this)->TriggerAction();
 		return true;
 
 	case ID_CMD_COPY: {
-
+        if (!valid_selection) return false;
 		pfc::string8 out;
 		m_ui_list.GetSubItemText(isel, 2, out);
+        if (!live() || m_isel != row || st_preview_current_tab != tab ||
+            m_ui_list.GetFirstSelected() != isel ||
+            ilo_get_committed_result() != source || m_ptag_result != draft) return false;
 
 		ClipboardHelper::OpenScope scope;
 		scope.Open(core_api::get_main_window());
@@ -332,12 +488,12 @@ bool CPreviewLeadingTagDialog::context_menu_switch(HWND wnd, POINT point, bool i
 		return true;
 	}
 	case ID_CMD_APPLY:
-
+        if (!is_enabled()) return false;
 		push_updates();
 		return true;
 
 	case ID_CMP_COPY_ORI: {
-
+        if (!is_enabled() || tab != 2 || draft->tag_entry->freeze_tag_name) return false;
 		static_cast<ILOD_preview_leading*>(this)->CopyFromOriginal();
 		return true;
 	}

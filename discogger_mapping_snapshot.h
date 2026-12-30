@@ -2,6 +2,7 @@
 // Own mappings while tag results retain pointers to their entries.
 // Taking a detached cfg_objList snapshot prevents pointers into ephemeral config data.
 #include <cstddef>
+#include <memory>
 #include <utility>
 #include <vector>
 #include <array>
@@ -131,12 +132,18 @@ bool stage_import(const std::vector<Entry>& existing, const std::vector<Entry>& 
 
 template<class Entry>
 class owned_snapshot {
-    std::vector<Entry> entries_;
+    // Every generation is immutable. A result/draft may outlive TagWriter's
+    // current snapshot, so provide an aliasing owner for the exact entry.
+    std::shared_ptr<const std::vector<Entry>> entries_ =
+        std::make_shared<const std::vector<Entry>>();
+    void publish(std::vector<Entry> replacement) {
+        auto next = std::make_shared<const std::vector<Entry>>(std::move(replacement));
+        entries_.swap(next);
+    }
 public:
     template<class Config>
     void from_config(Config& config) {
-        auto replacement = config.get();
-        entries_.swap(replacement);
+        publish(config.get());
     }
     template<class List>
     void from_list(const List& mappings) {
@@ -145,9 +152,12 @@ public:
         for (std::size_t i = 0; i < mappings.get_count(); ++i) {
             replacement.push_back(mappings.get_item_ref(i));
         }
-        entries_.swap(replacement);
+        publish(std::move(replacement));
     }
-    std::size_t size() const noexcept { return entries_.size(); }
-    const Entry& at(std::size_t index) const { return entries_.at(index); }
+    std::size_t size() const noexcept { return entries_->size(); }
+    const Entry& at(std::size_t index) const { return entries_->at(index); }
+    std::shared_ptr<const Entry> share_at(std::size_t index) const {
+        return std::shared_ptr<const Entry>(entries_, &entries_->at(index));
+    }
 };
 } // namespace discogger_mapping

@@ -131,7 +131,7 @@ inline constexpr hint hints[] = {
     {IDD_DIALOG_MATCH_TRACKS, IDC_UI_LIST_FILES, L"Put files in the order of the matching Discogs tracks."},
     {IDD_DIALOG_MATCH_TRACKS, IDC_BTN_MATCH_REVIEW, L"Check title, mix, duration and the reason for the selected match."},
     {IDD_DIALOG_PREVIEW_TAGS, IDC_CHK_BIND_TAGS_DLG, L"Keep the tag mapping panel with the preview."},
-    {IDD_DIALOG_PREVIEW_TAGS, IDC_BTN_WRITE_TAGS, L"Write the selected changes to your files. Review differences and pictures first."},
+    {IDD_DIALOG_PREVIEW_TAGS, IDC_BTN_WRITE_TAGS, L"Write tags applies reviewed changes. Reload review reads the files again without writing. Check all changes before writing again."},
     {IDD_DIALOG_PREVIEW_TAGS, IDC_BTN_TAG_MAPPINGS, L"Choose which fields may be created or updated."},
     {IDD_DIALOG_PREVIEW_TAGS, IDC_BTN_BACK, L"Return to track matching."},
     {IDD_DIALOG_PREVIEW_TAGS, IDC_PREVIEW_LIST, L"Review field values. Double-click an editable field for details."},

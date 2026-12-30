@@ -6,6 +6,7 @@
 
 #include "my_tabentry.h"
 #include "tag_writer.h"
+#include "discogger_preview_ownership.h"
 
 #include "preview_leading_tag_ILO.h"
 
@@ -80,7 +81,11 @@ public:
 	LRESULT OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/);
 	size_t GetResult(tag_result_ptr& item_result) { item_result = m_ptag_result; return m_isel; };
 	void SetTagWriter(TagWriter_ptr tag_writer) { m_tag_writer = tag_writer; }
-	void ReloadItem(HWND p_parent, size_t item, PreView parent_preview_mode);
+    bool IsForWriter(const TagWriter_ptr& writer) const { return m_tag_writer == writer; }
+    discogger_ui::preview_owner_ticket preview_owner_ticket() const noexcept {
+        return m_preview_owner.ticket();
+    }
+	void ReloadItem(HWND p_parent, size_t item, PreView parent_preview_mode, bool generation_publish = false);
 
 	LRESULT OnContextMenu(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/);
 	LRESULT OnDestroy(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/);
@@ -131,6 +136,7 @@ private:
 	fb2k::CDarkModeHooks m_dark;
 
 	TagWriter_ptr m_tag_writer;
+    discogger_ui::preview_owner_lifetime m_preview_owner;
 	service_ptr_t<titleformat_object> m_track_desc_script;
 	size_t m_isel;
 	tag_result_ptr m_ptag_result;

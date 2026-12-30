@@ -119,7 +119,8 @@ bool generate_tags_task::acquire_generation() {
     PFC_ASSERT(core_api::is_main_thread());
     if (!g_discogs || m_generation_active || m_terminal_started) return false;
     std::lock_guard<std::mutex> guard(g_discogs->locked_tag_generation_rw_mutex);
-    if (g_discogs->locked_tag_generation) return false;
+    if (g_discogs->locked_tag_generation ||
+        discogger_write_safety::physical_write_gate().busy()) return false;
     g_discogs->locked_tag_generation = true;
     m_generation_active = true;
     return true;
@@ -136,17 +137,40 @@ void generate_tags_task::release_generation() noexcept {
     m_generation_active = false;
 }
 
+bool generate_tags_task::reserve_for_preparation() {
+    PFC_ASSERT(core_api::is_main_thread());
+    return !m_launch_started && !m_terminal_started && origin_is_current() && acquire_generation();
+}
+
+void generate_tags_task::cancel_preparation() noexcept {
+    if (m_launch_started) return;
+    m_terminal_started = true;
+    release_generation();
+}
+
 void generate_tags_task::start() {
     PFC_ASSERT(core_api::is_main_thread());
+    if (m_launch_started || m_terminal_started) return;
+    if (discogger_write_safety::physical_write_gate().busy()) {
+        release_generation();
+        log_msg("Tag generation refused while physical writing is active.");
+        return;
+    }
     if (!origin_is_current()) {
         log_msg("Tag generation refused: originating dialog is not live.");
+        release_generation();
         return;
     }
     // Reserve before disabling UI: busy requests never disable a dialog.
-    if (!acquire_generation()) {
+    if (!m_generation_active && !acquire_generation()) {
         log_msg("tag generation is busy, try again later.");
         return;
     }
+    // A prior attempted write requires a fresh visible review even if the
+    // normal matching shortcut is configured to skip previews.
+    if (m_track_matching_dialog && m_tag_writer->PreviewReloadRequired())
+        m_show_preview_dialog = true;
+    m_launch_started = true;
     try {
         if (m_track_matching_dialog) m_track_matching_dialog->enable(false);
         else if (m_preview_dialog) m_preview_dialog->enable(false, true);
@@ -189,46 +213,52 @@ void generate_tags_task::on_success(HWND p_wnd) {
         if (!origin_is_current()) { on_error(p_wnd); return; }
 
 		const size_t debug = TAGS.get_count();
-		size_t new_res_count = m_tag_writer->tag_results.get_count();
+
 
 
 		// pass tag writer tag mask -----------------------------------------------------------
 
 		m_preview_dialog->cb_refresh_ui_tag_results(m_tag_writer->tag_results_mask);
         if (!origin_is_current()) { on_error(p_wnd); return; }
+        m_preview_dialog->refresh_write_action();
+        if (!origin_is_current()) { on_error(p_wnd); return; }
 
 		m_tag_writer->ResetMask();
+        const size_t new_res_count = m_tag_writer->tag_results.get_count();
 
 		// preview exist generate list tags
 		CPreviewLeadingTagDialog* preview_modal_tag_dialog = g_discogs->preview_modal_tag_dialog;
-		if (preview_modal_tag_dialog && IsWindow(preview_modal_tag_dialog->m_hWnd)) {
-
-            // Regeneration can legitimately produce zero tags (all rejected
-            // or no matching tracks). Do not access [size-1] in that case.
-            if (new_res_count == 0) {
+        if (preview_modal_tag_dialog && IsWindow(preview_modal_tag_dialog->m_hWnd) &&
+            preview_modal_tag_dialog->IsForWriter(m_tag_writer)) {
+            tag_result_ptr detailed_res;
+            preview_modal_tag_dialog->GetResult(detailed_res);
+            // The old draft owns its mapping generation. Do not dereference
+            // an unowned old pointer or choose a replacement by row number.
+            discogger_ui::preview_detail_choice next;
+            if (detailed_res && detailed_res->tag_entry_owner &&
+                detailed_res->tag_entry == detailed_res->tag_entry_owner.get() &&
+                !pfc::guid_equal(detailed_res->tag_entry_owner->guid_tag, pfc::guid_null)) {
+                const auto old_guid = detailed_res->tag_entry_owner->guid_tag;
+                next = discogger_ui::choose_unique_preview_identity(new_res_count,
+                    [&](size_t i) {
+                        const auto& row = m_tag_writer->tag_results[i];
+                        return row && row->tag_entry_owner &&
+                            row->tag_entry == row->tag_entry_owner.get() &&
+                            pfc::guid_equal(row->tag_entry_owner->guid_tag, old_guid);
+                    });
+            }
+            if (!next.valid) {
                 ::DestroyWindow(preview_modal_tag_dialog->m_hWnd);
             } else {
-                tag_result_ptr detailed_res;
-                const size_t curr_sel = preview_modal_tag_dialog->GetResult(detailed_res);
-                bool selected_enabled = false;
-                if (curr_sel < new_res_count) {
-                    const auto& current = m_tag_writer->tag_results[curr_sel];
-                    selected_enabled = current && current->tag_entry &&
-                        (current->tag_entry->enable_write || current->tag_entry->enable_update);
-                }
-                const auto next = discogger_ui::choose_preview_detail(
-                    curr_sel, new_res_count, selected_enabled);
                 const auto& next_result = m_tag_writer->tag_results[next.index];
-                if (!next_result || !next_result->tag_entry) {
+                if (!next_result->tag_entry->enable_write && !next_result->tag_entry->enable_update) {
                     ::DestroyWindow(preview_modal_tag_dialog->m_hWnd);
                 } else {
-                    preview_modal_tag_dialog->SetTagWriter(m_tag_writer);
                     preview_modal_tag_dialog->ReloadItem(
-                        core_api::get_main_window(), next.index, PreView::Undef);
+                        core_api::get_main_window(), next.index, PreView::Undef, true);
                 }
             }
-
-		}
+        }
 
 
 	}
@@ -342,6 +372,26 @@ static bool approve_new_artwork_request(HWND owner, std::filesystem::path* accep
     return false;
 }
 
+write_tags_task::write_tags_task(TagWriter_ptr tag_writer, CPreviewTagsDialog* origin) :
+    m_tag_writer(std::move(tag_writer)),
+    m_preview_origin(origin),
+    m_preview_window(origin ? origin->m_hWnd : nullptr),
+    m_preview_ticket(origin ? origin->preview_owner_ticket() : discogger_ui::preview_owner_ticket{}),
+    m_artwork_request(capture_artwork_request()),
+    m_artwork_skip_flags(CONF.album_art_skip_default_cust),
+    m_write_lease(discogger_write_safety::acquire_physical_write_lease()) {
+    if (!m_write_lease) throw locked_task_exception("Another Discogger tag/artwork write is active");
+}
+
+bool write_tags_task::preview_origin_is_current() const noexcept {
+    // The approved physical operation survives normal closing of its preview.
+    // Only the original living window owning this same writer can be repainted.
+    return m_preview_origin && !m_preview_ticket.expired() && g_discogs &&
+        g_discogs->preview_tags_dialog == m_preview_origin &&
+        ::IsWindow(m_preview_window) && m_preview_origin->m_hWnd == m_preview_window &&
+        m_preview_origin->IsForWriter(m_tag_writer);
+}
+
 void write_tags_task::start() {
 	threaded_process::g_run_modeless(
 		this,
@@ -378,6 +428,12 @@ void write_tags_task::safe_run(threaded_process_status &p_status, abort_callback
 
 void write_tags_task::on_success(HWND p_wnd) {
     // Revalidate on UI thread before destructive-change approval or artwork.
+    const auto require_reload = [this]() {
+        m_tag_writer->RequireFreshPreview();
+        m_tag_writer->ResetMask();
+        if (preview_origin_is_current())
+            m_preview_origin->refresh_write_action();
+    };
     discogger_require_physical_targets(m_tag_writer->m_finfo_manager->items);
 
     // Explicit user approval is required for any deletion, including a
@@ -403,6 +459,7 @@ void write_tags_task::on_success(HWND p_wnd) {
             });
         if (report.cuesheet_modified) {
             finfo->discard_pending_changes();
+            m_tag_writer->RequireFreshPreview();
             m_tag_writer->ResetMask();
             throw foo_discogs_exception("Writing cancelled: CUESHEET changes require a dedicated, tested cue editor. Original physical tags were not submitted.");
         }
@@ -429,7 +486,7 @@ void write_tags_task::on_success(HWND p_wnd) {
             "Discogger: confirm metadata removals",
             MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_APPLMODAL) != IDYES) {
             finfo->discard_pending_changes();
-            m_tag_writer->ResetMask();
+            require_reload();
             return;
         }
         tag_deletions_approved = true;
@@ -455,7 +512,7 @@ void write_tags_task::on_success(HWND p_wnd) {
 		if (!bskip_art && (bconf_art_save || bcustom_art_save)) {
             if (!approve_new_artwork_request(p_wnd)) {
                 finfo->discard_pending_changes();
-                m_tag_writer->ResetMask();
+                require_reload();
                 return;
             }
             const pfc::string8 release_id = m_tag_writer->GetRelease()->id;
@@ -535,25 +592,25 @@ void write_tags_task::on_success(HWND p_wnd) {
             };
 		}
 	}
+    // The SDK payload is independent, but the live file-info manager is
+    // still owned by its asynchronous completion. Never regenerate from it
+    // here: failure cleanup may restore wrappers while a worker reads them.
+    m_tag_writer->RequireFreshPreview();
+    m_tag_writer->ResetMask();
     m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved);
+    // Presentation failure after a confirmed submission cannot trigger
+    // on_error/discard while the physical SDK callback still owns the data.
+    try {
+        if (preview_origin_is_current()) {
+            auto* detail = g_discogs->preview_modal_tag_dialog;
+            if (detail && ::IsWindow(detail->m_hWnd) && detail->IsForWriter(m_tag_writer))
+                ::DestroyWindow(detail->m_hWnd);
+            if (preview_origin_is_current()) m_preview_origin->refresh_write_action();
+        }
+    } catch (...) {
+        log_msg("Tag submission recorded; reload-review presentation failed.");
+    }
 
-	if (g_discogs->preview_tags_dialog && ::IsWindow(g_discogs->preview_tags_dialog->m_hWnd)) {
-
-		//todo: rev
-		bool cfg_jump_to_original = false;
-		if (cfg_jump_to_original) {
-			HWND hwndOriginal = uGetDlgItem(g_discogs->preview_tags_dialog->m_hWnd, IDC_VIEW_ORIGINAL);
-			SendMessage(hwndOriginal, BM_CLICK, 0, 0);
-		}
-
-		if (g_discogs->preview_modal_tag_dialog && ::IsWindow(g_discogs->preview_modal_tag_dialog->m_hWnd)) {
-			DestroyWindow(g_discogs->preview_modal_tag_dialog->m_hWnd);
-		}
-		g_discogs->preview_tags_dialog->spawn_generate_tag_mappings();
-	}
-	else {
-		m_tag_writer->ResetMask();
-	}
 }
 
 void write_tags_task::on_abort(HWND p_wnd) {
@@ -565,9 +622,13 @@ void write_tags_task::on_error(HWND p_wnd) {
     // A metadata restoration may itself throw (for example on allocation).
     // Always attempt the selection reset as well; never let cleanup escape
     // the SDK's on_done/on_abort callback and crash the foobar UI thread.
+    m_tag_writer->RequireFreshPreview();
     const unsigned cleanup_failures = discogger_write_safety::cleanup_failed_preview(
         [this]() { m_tag_writer->m_finfo_manager->discard_pending_changes(); },
         [this]() { m_tag_writer->ResetMask(); });
+    if (preview_origin_is_current()) {
+        try { m_preview_origin->refresh_write_action(); } catch (...) {}
+    }
     if (cleanup_failures) {
         add_error("Tagging stopped: preview cleanup was incomplete. Reload the physical tags and regenerate the preview before retrying.", true);
         display_errors();

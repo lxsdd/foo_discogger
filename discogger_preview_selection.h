@@ -13,14 +13,16 @@ struct preview_detail_choice {
     std::size_t index = 0;
 };
 
-// A regenerated tag list may be empty, shorter than the old list, or contain
-// an ineligible currently selected entry. Never underflow size_t or select a
-// row beyond the freshly generated tag results.
-constexpr preview_detail_choice choose_preview_detail(
-    std::size_t current, std::size_t count, bool current_enabled) noexcept {
-    if (count == 0) return {false, 0};
-    if (current >= count) return {true, count - 1};
-    if (!current_enabled && current > 0) return {true, current - 1};
-    return {true, current};
+// A regenerated tag list can reorder, omit or duplicate identities. Never
+// silently select an adjacent row: find the exact unique mapping identity.
+template<class Matches>
+preview_detail_choice choose_unique_preview_identity(std::size_t count, Matches matches) {
+    preview_detail_choice choice;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!matches(i)) continue;
+        if (choice.valid) return {};
+        choice = {true, i};
+    }
+    return choice;
 }
 } // namespace discogger_ui

@@ -21,7 +21,7 @@ int main() {
     assert(new_request.owner_alive() && new_request.take() && !new_request.take());
     new_owner.close();
     assert(!new_request.owner_alive());
-    using discogger_ui::choose_preview_detail;
+    using discogger_ui::choose_unique_preview_identity;
     using discogger_ui::preview_source_matches;
     discogger_ui::preview_request_versions versions;
     const auto first = versions.next(0, false);
@@ -66,23 +66,13 @@ int main() {
     assert(!can_fetch_file_artwork_preview(false, 1));
     assert(can_fetch_file_artwork_preview(true, 1));
     assert(can_fetch_file_artwork_preview(true, 3));
-    auto empty = choose_preview_detail(0, 0, true);
-    assert(!empty.valid && empty.index == 0);
-    empty = choose_preview_detail((std::numeric_limits<std::size_t>::max)(), 0, false);
-    assert(!empty.valid && empty.index == 0);
-    auto current = choose_preview_detail(0, 1, true);
-    assert(current.valid && current.index == 0);
-    current = choose_preview_detail(0, 1, false);
-    assert(current.valid && current.index == 0); // no size_t underflow
-    current = choose_preview_detail(2, 3, true);
-    assert(current.valid && current.index == 2);
-    current = choose_preview_detail(2, 3, false);
+    const std::vector<int> moved{2, 1, 3};
+    auto current = choose_unique_preview_identity(moved.size(), [&](std::size_t i){ return moved[i] == 1; });
     assert(current.valid && current.index == 1);
-    current = choose_preview_detail(3, 3, false);
-    assert(current.valid && current.index == 2);
-    current = choose_preview_detail(3000, 2, true);
-    assert(current.valid && current.index == 1);
-    current = choose_preview_detail(
-        (std::numeric_limits<std::size_t>::max)(), 1, false);
-    assert(current.valid && current.index == 0);
+    const auto missing = choose_unique_preview_identity(moved.size(), [&](std::size_t i){ return moved[i] == 4; });
+    assert(!missing.valid);
+    const std::vector<int> duplicate{1,2,1};
+    assert(!choose_unique_preview_identity(duplicate.size(), [&](std::size_t i){ return duplicate[i] == 1; }).valid);
+    assert(!choose_unique_preview_identity(0, [](std::size_t){ return true; }).valid);
+    assert(choose_unique_preview_identity(1, [](std::size_t i){ return i == 0; }).index == 0);
 }

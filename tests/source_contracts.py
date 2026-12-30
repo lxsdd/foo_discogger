@@ -895,7 +895,8 @@ assert "foo_discogs_locked_threaded_process_callback()" not in task_header
 assert task_header.count("std::lock_guard<std::mutex> guard(g_discogs->locked_operation_rw_mutex);") == 2
 assert "throw locked_task_exception(\"Operation locked\");" in task_header
 assert "class write_tags_task : public foo_discogs_threaded_process_callback" in task_header
-assert "acquire_physical_write_lease()" in task_header
+writer_ctor = (root / "tasks.cpp").read_text(encoding="utf-8-sig").split("write_tags_task::write_tags_task(",1)[1].split("void write_tags_task::start",1)[0]
+assert "acquire_physical_write_lease()" in writer_ctor and "if (!m_write_lease)" in writer_ctor
 print("PASS: search/filter lock base and mutex-guarded counter transitions are wired.")
 
 # An advanced search already holds the operation lock while on_success
@@ -1059,7 +1060,7 @@ print("PASS: snapshot config persistence, ID migration and MSVC/portable test wi
 # Native C++20 compile-cluster regression contracts (not DLL acceptance).
 native_tasks = (root / "tasks.h").read_text(encoding="utf-8-sig")
 assert "class write_tags_task : public foo_discogs_threaded_process_callback" in native_tasks
-assert "acquire_physical_write_lease()" in native_tasks
+assert "async_write_gate::lease m_write_lease" in native_tasks and "acquire_physical_write_lease()" in writer_ctor
 assert "discogger_crc::crc32(s.begin(), s.end())" in tasks
 assert "crc32_test.cpp" in workflow
 assert "crc32_test.cpp" in (root / "scripts/run-msvc-unit-tests.ps1").read_text(encoding="utf-8-sig")
@@ -1107,8 +1108,13 @@ preview_task_source = (root / "tasks.cpp").read_text(encoding="utf-8-sig")
 preview_success = preview_task_source[preview_task_source.index("void generate_tags_task::on_success("):
     preview_task_source.index("void generate_tags_task::on_abort(")]
 assert '#include "discogger_preview_selection.h"' in preview_task_source
-assert "if (new_res_count == 0)" in preview_success
-assert "discogger_ui::choose_preview_detail(" in preview_success
+assert "discogger_ui::choose_unique_preview_identity(new_res_count" in preview_success
+assert "preview_modal_tag_dialog->IsForWriter(m_tag_writer)" in preview_success
+assert "detailed_res->tag_entry_owner" in preview_success
+assert "pfc::guid_equal(row->tag_entry_owner->guid_tag, old_guid)" in preview_success
+assert "if (!next.valid)" in preview_success
+assert preview_success.index("if (!next.valid)") < preview_success.index("tag_results[next.index]")
+assert "choose_preview_detail(" not in preview_success
 assert "::DestroyWindow(preview_modal_tag_dialog->m_hWnd)" in preview_success
 assert "m_tag_writer->tag_results[new_sel]" not in preview_success
 assert "curr_sel - 1 < 0" not in preview_success
@@ -1154,7 +1160,11 @@ writer = (root / "tag_writer.cpp").read_text(encoding="utf-8-sig")
 writer_h = (root / "tag_writer.h").read_text(encoding="utf-8-sig")
 assert "m_mapping_snapshot.from_config(TAGS)" in writer
 assert "m_mapping_snapshot.from_list(*alt_mappings)" in writer
-assert "result->tag_entry = &entry" in writer
+assert "result->tag_entry_owner = m_mapping_snapshot.share_at(wtags)" in writer
+assert "result->tag_entry = result->tag_entry_owner.get()" in writer
+assert "std::shared_ptr<const tag_mapping_entry> tag_entry_owner" in writer_h
+assert "draft->tag_entry_owner = source->tag_entry_owner" in writer
+assert "draft->tag_entry = draft->tag_entry_owner ? draft->tag_entry_owner.get()" in writer
 assert "m_mapping_snapshot.at(wtags)" in writer
 assert "owned_snapshot<tag_mapping_entry> m_mapping_snapshot" in writer_h
 assert "TAGS.get_item_ref" not in writer and "tag_mapping_list_type* ptags = &TAGS" not in writer
@@ -2184,7 +2194,8 @@ preview_code = (root / "preview_dialog.cpp").read_text(encoding="utf-8-sig")
 write_button = preview_code.split("bool CPreviewTagsDialog::check_write_tags_status()", 1)[1].split(
     "bool CPreviewTagsDialog::init_other_controls_and_results()", 1
 )[0]
-assert "if (!m_tag_writer || !m_tag_writer->ResultsReady()) return false;" in write_button
+assert "if (!m_tag_writer || !m_tag_writer->ResultsReady() ||" in write_button and "physical_write_gate().busy()) return false;" in write_button
+assert "PreviewReloadRequired()" in write_button
 print("PASS: failed tag generation never re-enables stale preview writes.")
 
 # Empty/malformed Discogs artist lists cannot be dereferenced by preview
@@ -2192,9 +2203,14 @@ print("PASS: failed tag generation never re-enables stale preview writes.")
 preview_menu = preview_code.split("bool CPreviewTagsDialog::context_menu_show(", 1)[1].split(
     "bool CPreviewTagsDialog::context_menu_switch(", 1
 )[0]
-assert "if (!m_tag_writer || !m_tag_writer->GetRelease())" in preview_menu
+assert "if (!current() || !writer || !writer->GetRelease())" in preview_menu
+assert "writer->GetRelease() != release" in preview_menu
 assert "tw_release->artists.get_count() && tw_release->artists[0]" in preview_menu
-assert "is_enabled() && m_tag_writer->ResultsReady()" in preview_menu
+assert "is_enabled() && ready" in preview_menu
+assert "writer->ResultsReady()" in preview_menu and "locked_tag_generation" in preview_menu
+assert "rows.size() != writer->tag_results.get_count()" in preview_menu
+assert "row != original.source" in preview_menu
+assert "original.approvals != flags(*row)" in preview_menu
 preview_commands = preview_code.split("bool CPreviewTagsDialog::context_menu_switch(", 1)[1].split(
     "bool CPreviewTagsDialog::check_write_tags_status()", 1
 )[0]
@@ -3926,8 +3942,8 @@ assert "REQUEST_SNAPSHOT=PASS" in (root / "scripts/host-discogger-gui.ps1").read
 print("PASS: artwork workers retain captured UI settings and non-mutating selection reads.")
 
 # Verify receipt capture at the initiating tag operation, and each true writer.
-assert "m_artwork_request(capture_artwork_request())" in art_header
-assert "m_artwork_skip_flags(CONF.album_art_skip_default_cust)" in art_header
+assert "m_artwork_request(capture_artwork_request())" in writer_ctor
+assert "m_artwork_skip_flags(CONF.album_art_skip_default_cust)" in writer_ctor
 assert "int lpskip = m_artwork_skip_flags;" in artwork_tasks
 assert "const auto artwork_request = capture_artwork_request();" not in artwork_tasks
 assert sidecar.index('artwork_mutation_started(receipt)') < sidecar.index('fs->rewrite_file(')
@@ -4971,8 +4987,11 @@ assert "m_source_result = source;" in r75_leading
 assert 'IDC_PREVIEW_LEADING_TAG_RULE' in r75_leading
 assert 'static_cast<const char*>(m_ptag_result->tag_entry->formatting_script)' in r75_leading
 assert "m_ptag_result = std::move(draft);" in r75_leading
-assert "if (push_updates()) destroy();" in r75_leading
-assert "dlg->replace_tag_result(m_isel, m_ptag_result, source)" in r75_leading
+assert "if (push_updates() && !owner.expired() && g_discogs && g_discogs->preview_modal_tag_dialog == this) destroy();" in r75_leading
+assert "dlg->replace_tag_result(item, draft, source)" in r75_leading
+assert "parent->IsForWriter(writer)" in r75_leading
+assert "dlg->IsForWriter(writer)" in r75_leading
+assert "ilo_get_committed_result() != source" in r75_leading
 assert "m_tag_writer->tag_results[item] != expected" in (root / "preview_dialog.cpp").read_text(encoding="utf-8-sig")
 assert "if (m_draft_dirty) return \"Apply edits to review\";" in r75_ilo
 assert "normal_tag_row_plan(*committed, item, visible_tracks, CONF.awt_get_alt_mode())" in r75_ilo
@@ -5020,7 +5039,7 @@ r86_view = r81_ui.split("class CMatchReviewDialog", 1)[1].split("// Reserve a se
 assert "pfc::string8 m_message;" in r86_view and "TagWriter" not in r86_view
 assert "DLGRESIZE_CONTROL(IDC_EDIT_MATCH_REVIEW, DLSZ_SIZE_X | DLSZ_SIZE_Y)" in r86_view
 assert "EM_SETSEL, 0, -1" in r86_view and "EndDialog(id)" in r86_view
-assert "CMatchReviewDialog view(message);" in r81_ui and "view.DoModal(m_hWnd)" in r81_ui
+assert "CMatchReviewDialog view(message);" in r81_ui and "view.DoModal(window)" in r81_ui
 assert "ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL | WS_TABSTOP" in resource_file
 assert "Native match review select-all command failed" in r81_ui
 assert "Native match review snapshot or read-only control mismatch" in r81_ui
@@ -5128,3 +5147,56 @@ print("PASS: conditional result help and nonmodal optional discovery")
 query_parser = (root/"querydefmap.cpp").read_bytes()
 assert b"no_apos.replace_string_ex(no_apos" not in query_parser
 assert b"trot_scaped = query_fld_val_sani;" in query_parser
+
+# R03: popup indices belong to the exact visible generation, and detail
+# discard/apply confirmations belong to original preview + writer.
+assert "owner.expired()" in preview_menu
+assert "now_selection.get(i) != original_selection.get(i)" in preview_menu
+assert "mode != get_preview_mode()" in preview_menu
+assert "detail->IsForWriter(m_tag_writer)" in preview_commands
+assert "info->iItem != isel" in preview_code
+assert "m_preview_owner.close();" in r75_leading
+assert "generation_publish && parent_preview_mode == PreView::Undef" in r75_leading
+assert "core_api::get_main_window(), next.index, PreView::Undef, true);" in tasks
+assert "physical_write_gate().busy()" in r75_leading
+assert "if (!unchanged() || !ilo_get_committed_result()" in r75_leading
+print("PASS: context popup and detail reentry are bound to their original preview, generation and writer.")
+
+# R04: Detail popup and obsolete preview callbacks cannot retarget another
+# tag/track/owner, including original values or approval state.
+r04_detail = (root / "preview_leading_tag_dialog.cpp").read_text(encoding="utf-8-sig")
+r04_show = r04_detail.split("bool CPreviewLeadingTagDialog::context_menu_show(",1)[1].split("bool CPreviewLeadingTagDialog::context_menu_switch(",1)[0]
+assert "parent->IsForWriter(writer)" in r04_show
+assert "ilo_get_committed_result() != source" in r04_show
+assert "m_ui_list.GetFirstSelected() != first" in r04_show
+assert "same_original(*source, *source_copy)" in r04_show
+assert "same_original(*draft, *draft_copy)" in r04_show
+assert "approvals != flags(*source)" in r04_show
+assert "tab != 2" in r04_detail
+assert "if (!valid_selection) return false;" in r04_detail
+r04_dtor = preview_code.split("CPreviewTagsDialog::~CPreviewTagsDialog()",1)[1].split("LRESULT CPreviewTagsDialog::OnInitDialog",1)[0]
+assert r04_dtor.count("g_discogs->preview_tags_dialog == this") >= 3
+assert "dlg->IsForWriter(m_tag_writer)" in r04_dtor
+assert "m_uilist.TableEdit_Abort(g_discogs && g_discogs->preview_tags_dialog == this)" in r04_dtor
+r04_enable = preview_code.split("void CPreviewTagsDialog::enable(bool is_enabled, bool change_focus)",1)[1].split("bool CPreviewTagsDialog::is_enabled()",1)[0]
+assert "dlg->IsForWriter(writer)" in r04_enable
+assert r04_enable.count("if (!live()) return;") >= 3
+assert "g_discogs->tag_mappings_dialog == attached" in preview_code
+r04_ilo = (root / "preview_leading_tag_ILO.cpp").read_text(encoding="utf-8-sig")
+assert "listItemAction(list, item);" in r04_ilo
+assert "item >= list->GetItemCount()" in r04_ilo
+print("PASS: stale detail popup, config and destruction callbacks retain the original review identity.")
+
+# R05: view-mode changes are observational; never convert selection focus
+# mark (including -1) into a bulk selection or touch a replacement owner.
+r05_mode = preview_code.split("LRESULT CPreviewTagsDialog::OnChangePreviewMode(",1)[1].split("LRESULT CPreviewTagsDialog::OnButtonWriteTags(",1)[0]
+assert "ListView_GetSelectionMark(" not in r05_mode
+assert "ListView_SetItemState(list" not in r05_mode
+assert "ListView_SetItemState(m_results_list" not in r05_mode
+assert "m_uilist.SetSelection(" not in r05_mode
+assert "count > 0 && top >= 0" in r05_mode
+assert "g_discogs->preview_tags_dialog == this" in r05_mode
+assert "m_uilist.m_hWnd == list" in r05_mode
+assert "owner.expired()" in r05_mode and "m_tag_writer == writer" in r05_mode
+assert "catch (...)" in r05_mode and "redraw();" in r05_mode
+print("PASS: view-mode refresh neither issues selection commands nor mutates replacement owner.")

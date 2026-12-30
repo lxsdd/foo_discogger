@@ -25,6 +25,7 @@
 
 #include "track_matching_utils.h"
 #include "discogger_track_mapping_row.h"
+#include "discogger_match_review_overview.h"
 #include "discogger_preview_completion.h"
 #include "discogger_artist_artwork_count.h"
 #include "ol_cache.h"
@@ -2524,6 +2525,13 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 review.find("Second synthetic track") == std::string::npos ||
                 !dialog.review_pair_message(1).equals("Select one row with both a Discogs track and a local file."))
                 throw std::runtime_error("Native visible match review lost manual or unavailable pair identity");
+            const auto overview = std::string(dialog.review_all_message(false).c_str());
+            if (overview.find("Paired visible rows: 1") == std::string::npos ||
+                overview.find("No local file: 2") == std::string::npos ||
+                overview.find("Disc 1, track 2") == std::string::npos ||
+                overview.find("No recorded automatic evidence") == std::string::npos ||
+                writer->m_track_mappings[0] != manual)
+                throw std::runtime_error("Native whole-list matching overview lost visible pair or mutated mapping");
             // Instantiate the exact production dialog class with real HWNDs.
             const pfc::string8 snapshot = dialog.review_pair_message(0);
             for (int attempt = 0; attempt < 2; ++attempt) {
@@ -3138,9 +3146,10 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
             new service_impl_t<generate_tags_task>(&dialog, writer, false);
         service_ptr_t<generate_tags_task> busy_generation =
             new service_impl_t<generate_tags_task>(&dialog, writer, false);
-        if (!old_generation->origin_is_current() || !old_generation->acquire_generation() ||
-            busy_generation->acquire_generation())
-            throw std::runtime_error("Native generation admission did not preserve exclusive ownership.");
+        if (!old_generation->origin_is_current() || !old_generation->reserve_for_preparation() ||
+            busy_generation->reserve_for_preparation())
+            throw std::runtime_error("Native generation preparation admission did not preserve exclusive ownership.");
+        busy_generation->cancel_preparation();
         busy_generation->on_error(nullptr);
         if (!g_discogs->locked_tag_generation)
             throw std::runtime_error("Unadmitted generation released the active generation gate.");
@@ -3160,7 +3169,7 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
                 throw std::runtime_error("Stale native generation did not release its own gate.");
             service_ptr_t<generate_tags_task> new_generation =
                 new service_impl_t<generate_tags_task>(&reopened, writer, false);
-            if (!new_generation->origin_is_current() || !new_generation->acquire_generation())
+            if (!new_generation->origin_is_current() || !new_generation->reserve_for_preparation())
                 throw std::runtime_error("Replacement native generation admission failed.");
             old_generation->on_error(nullptr);
             old_generation->on_abort(nullptr);
@@ -3168,7 +3177,9 @@ void CTrackMatchingDialog::test_selection_recovery(HWND owner, metadb_handle_lis
             if (!g_discogs->locked_tag_generation || !new_generation->m_generation_active ||
                 reopened.m_pending_previews != 7)
                 throw std::runtime_error("Stale duplicate generation completion touched the replacement owner.");
-            new_generation->release_generation();
+            new_generation->cancel_preparation();
+            if (g_discogs->locked_tag_generation)
+                throw std::runtime_error("Unused preparation reservation retained generation gate.");
             log_msg("DISCOGGER_NATIVE_TAG_GENERATION_OWNER_QA=PASS");
             remote[0]->on_success(nullptr); remote[1]->on_error(nullptr); remote[2]->on_abort(nullptr);
             for (size_t i = 0; i < local.size(); ++i) {
@@ -3372,21 +3383,23 @@ LRESULT CTrackMatchingDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPA
 		}
 		if (m_tag_writer->m_match_status == MATCH_SUCCESS &&
 			(m_conf.skip_mng_flag & SkipMng::RELEASE_DLG_MATCHED)) {
-			if (generate_track_mappings(m_tag_writer->m_track_mappings)) {
-				bool show_preview = !(m_conf.skip_mng_flag & SkipMng::PREVIEW_DLG) ||
-                    CONF.remove_other_tags || CONF.album_art_overwrite || CONF.artist_art_overwrite;
-				try {
-					service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, show_preview/*false*/);
-					task->start();
-				}
-				catch (locked_task_exception e)
-				{
-					log_msg(e.what());
-				}
-				return FALSE;
-			}
-			// Failed mapping must not bypass the normal dialog.
-			uMessageBox(m_hWnd, "A track row is no longer available. Review or reopen the track lists before continuing.", "Track matching", MB_OK | MB_ICONWARNING);
+            const bool show_preview = !(m_conf.skip_mng_flag & SkipMng::PREVIEW_DLG) ||
+                CONF.remove_other_tags || CONF.album_art_overwrite || CONF.artist_art_overwrite;
+            try {
+                service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, show_preview);
+                if (!task->reserve_for_preparation()) {
+                    log_msg("Tag generation is busy or this matching window is no longer current. Review and retry.");
+                } else if (generate_track_mappings(m_tag_writer->m_track_mappings)) {
+                    task->start();
+                    return FALSE;
+                } else {
+                    // Release an unused reservation before showing a modal warning.
+                    task->cancel_preparation();
+                    uMessageBox(m_hWnd, "A track row is no longer available. Review or reopen the track lists before continuing.", "Track matching", MB_OK | MB_ICONWARNING);
+                }
+            } catch (locked_task_exception e) {
+                log_msg(e.what());
+            }
 		}
 
 		HWND hwndControl = GetDlgItem(IDC_BTN_PREVIEW_TAGS);
@@ -3738,20 +3751,84 @@ pfc::string8 CTrackMatchingDialog::review_pair_message(size_t row) {
     return m_tag_writer->describe_match_review(file_index, remote->second.disc, remote->second.track);
 }
 
+pfc::string8 CTrackMatchingDialog::review_all_message(bool ambiguous) {
+    using namespace discogger_match_review;
+    const auto owner = preview_owner_ticket();
+    const auto writer = m_tag_writer;
+    const auto live = [&]() noexcept {
+        return !owner.expired() && g_discogs && g_discogs->track_matching_dialog == this &&
+            ::IsWindow(m_hWnd) && m_tag_writer == writer;
+    };
+    if (!live() || !writer || !writer->m_finfo_manager)
+        return "Track matching overview unavailable. Review the current track lists.";
+    const auto release = writer->GetRelease();
+    if (!release) return "Track matching overview unavailable. Review the current release.";
+    const size_t remote = m_coord.GetDiscogsTrackUiLvSize();
+    const size_t local = m_coord.GetFileTrackUiLvSize();
+    if (std::max(remote, local) > row_limit) return too_large(remote, local).c_str();
+    std::vector<Row> visible;
+    visible.reserve(std::max(remote, local));
+    for (size_t i = 0; i < std::max(remote, local); ++i) {
+        if (!live()) return "Track matching overview unavailable. The displayed rows changed.";
+        Row row;
+        bool remote_valid = i >= remote, local_valid = i >= local;
+        if (i < remote) {
+            track_it found;
+            const size_t r = m_coord.GetDiscogsTrackUiAtLvPos(i, found);
+            if (!live()) return "Track matching overview unavailable. The displayed rows changed.";
+            if (discogger_matching::valid_presenter_row(r)) {
+                const int disc = found->second.disc, track = found->second.track;
+                if (disc >= 0 && track >= 0 && static_cast<size_t>(disc) < release->discs.get_count() &&
+                    release->discs[disc] && static_cast<size_t>(track) < release->discs[disc]->tracks.get_count() &&
+                    release->discs[disc]->tracks[track]) {
+                    row.disc = disc;row.track = track;remote_valid = true;
+                }
+            }
+        }
+        if (i < local) {
+            file_it found;
+            const size_t f = m_coord.GetFileTrackUiAtLvPos(i, found);
+            if (!live()) return "Track matching overview unavailable. The displayed rows changed.";
+            if (discogger_matching::valid_presenter_row(f) &&
+                f < writer->m_finfo_manager->items.get_count() && writer->m_finfo_manager->items[f]) {
+                row.file = f;local_valid = true;
+            }
+        }
+        if (remote_valid && local_valid) {
+            if (i >= remote) row.kind = Kind::missing_remote;
+            else if (i >= local) row.kind = Kind::missing_local;
+            else {
+                row.kind = Kind::paired;
+                row.basis = writer->review_basis_for_pair(row.file, static_cast<int>(row.disc), static_cast<int>(row.track));
+            }
+        }
+        visible.push_back(row);
+    }
+    if (!live() || m_coord.GetDiscogsTrackUiLvSize() != remote || m_coord.GetFileTrackUiLvSize() != local)
+        return "Track matching overview unavailable. The displayed rows changed.";
+    return overview(remote, local, visible, ambiguous).c_str();
+}
+
 LRESULT CTrackMatchingDialog::OnButtonMatchReview(WORD, WORD, HWND, BOOL&) {
-    if (get_mode() != lsmode::tracks_ui || !is_enabled()) return TRUE;
+    const auto owner = preview_owner_ticket();
+    const auto writer = m_tag_writer;
+    const HWND window = m_hWnd;
+    const auto live = [&]() noexcept {
+        return !owner.expired() && g_discogs && g_discogs->track_matching_dialog == this &&
+            ::IsWindow(window) && m_hWnd == window && m_tag_writer == writer;
+    };
+    if (!live() || get_mode() != lsmode::tracks_ui || !is_enabled()) return TRUE;
     const size_t remote = m_idc_list.GetSingleSel();
     const size_t local = m_ifile_list.GetSingleSel();
-    pfc::string8 message;
-    if (m_idc_list.GetSelectedCount() > 1 || m_ifile_list.GetSelectedCount() > 1 ||
-        (remote != pfc_infinite && local != pfc_infinite && remote != local))
-        message = "Select one row in either track list (or the same row in both lists).";
-    else
-        message = review_pair_message(local != pfc_infinite ? local : remote);
+    const auto scope = discogger_match_review::review_scope(m_idc_list.GetSelectedCount(),
+        m_ifile_list.GetSelectedCount(), remote, local, pfc_infinite);
+    if (!live()) return TRUE;
+    const auto message = scope.pair ? review_pair_message(scope.row) : review_all_message(scope.ambiguous_selection);
+    if (!live()) return TRUE;
     CMatchReviewDialog view(message);
-    // Fallback preserves readable evidence if the resource cannot be created.
-    if (view.DoModal(m_hWnd) == -1)
-        uMessageBox(m_hWnd, message.c_str(), "Review track match", MB_OK | MB_ICONINFORMATION);
+    // Fallback preserves readable evidence only for the original live owner.
+    if (view.DoModal(window) == -1 && live())
+        uMessageBox(window, message.c_str(), "Review track match", MB_OK | MB_ICONINFORMATION);
     return TRUE;
 }
 
@@ -3967,6 +4044,12 @@ LRESULT CTrackMatchingDialog::OnButtonPreviewTags(WORD /*wNotifyCode*/, WORD wID
 		return TRUE;
 	}
 #endif
+    if (!is_enabled() || !m_tag_writer || !m_tag_writer->GetRelease()) return TRUE;
+    service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, true);
+    if (!task->reserve_for_preparation()) {
+        log_msg("Tag generation is busy or this matching window is no longer current. Review and retry.");
+        return TRUE;
+    }
 	auto user_wants_skip = HIWORD(m_conf.album_art_skip_default_cust);
 
 	bool b_user_skip_artwork = IsDlgButtonChecked(IDC_CHK_SKIP_ARTWORK);
@@ -3983,13 +4066,13 @@ LRESULT CTrackMatchingDialog::OnButtonPreviewTags(WORD /*wNotifyCode*/, WORD wID
 		}
 	}
 	if (!generate_track_mappings(m_tag_writer->m_track_mappings)) {
+        task->cancel_preparation();
 		uMessageBox(m_hWnd, "A track row is no longer available. Review or reopen the track lists before continuing.", "Track matching", MB_OK | MB_ICONWARNING);
 		return TRUE;
 	}
 	pushcfg();
 
 	try {
-		service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, true);
 		task->start();
 	}
 	catch (locked_task_exception e)
@@ -4011,6 +4094,12 @@ LRESULT CTrackMatchingDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, 
 		return TRUE;
 	}
 #endif
+    if (!is_enabled() || !m_tag_writer || !m_tag_writer->GetRelease()) return TRUE;
+    service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, false);
+    if (!task->reserve_for_preparation()) {
+        log_msg("Tag generation is busy or this matching window is no longer current. Review and retry.");
+        return TRUE;
+    }
 	bool save_artwork = m_conf.save_album_art || m_conf.save_artist_art || m_conf.embed_album_art || m_conf.embed_artist_art;
 
 	auto user_wants_skip = HIWORD(m_conf.album_art_skip_default_cust);
@@ -4029,12 +4118,12 @@ LRESULT CTrackMatchingDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, 
 	}
 
 	if (!generate_track_mappings(m_tag_writer->m_track_mappings)) {
+        task->cancel_preparation();
 		uMessageBox(m_hWnd, "A track row is no longer available. Review or reopen the track lists before continuing.", "Track matching", MB_OK | MB_ICONWARNING);
 		return TRUE;
 	}
 
 	try {
-		service_ptr_t<generate_tags_task> task = new service_impl_t<generate_tags_task>(this, m_tag_writer, false);
 		task->start();
 	}
 	catch (locked_task_exception e)

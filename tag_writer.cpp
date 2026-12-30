@@ -865,6 +865,18 @@ void TagWriter::generate_tags(tag_mapping_list_type* alt_mappings, threaded_proc
 	atm_tag_results_ready = false;
     if (!m_finfo_manager || !release)
         throw foo_discogs_exception("Tag generation stopped: missing release or file context.");
+    // A previous attempted commit revoked the physical source snapshot.
+    // The generation task holds its own lease and is admitted only after
+    // all asynchronous physical writer/artwork owners have released theirs.
+    const bool reload = PreviewReloadRequired();
+    if (reload) {
+        if (discogger_write_safety::physical_write_gate().busy())
+            throw foo_discogs_exception("Reload stopped: physical writing is still active.");
+        p_abort.check();
+        if (!m_finfo_manager->read_infos())
+            throw foo_discogs_exception("Reload stopped: complete physical tags could not be read. No new approval.");
+        p_abort.check();
+    }
     // Check every enabled mapping before evaluating a formatting script.
     // A partial preview must never silently shift approvals to other tracks.
     for (size_t i = 0; i < m_track_mappings.get_count(); ++i) {
@@ -1086,7 +1098,8 @@ void TagWriter::generate_tags(tag_mapping_list_type* alt_mappings, threaded_proc
 				result->old_value.set_size_discard(1);
 			}
 
-			result->tag_entry = &entry;
+			result->tag_entry_owner = m_mapping_snapshot.share_at(wtags);
+            result->tag_entry = result->tag_entry_owner.get();
 
 			if (masksize) {
 				tag_results[mask_count_enabled] = std::move(result);
@@ -1097,6 +1110,8 @@ void TagWriter::generate_tags(tag_mapping_list_type* alt_mappings, threaded_proc
 		} //write or update enabled
 	} //walk tracks
 
+    p_abort.check();
+    if (reload) m_preview_reload_required.store(false);
 	atm_tag_results_ready = true;
 }
 
@@ -1168,7 +1183,8 @@ const char* normal_tag_row_plan(const tag_result& result, size_t row,
 tag_result_ptr make_tag_value_draft(const tag_result_ptr& source) {
     if (!source || !source->tag_entry) return {};
     auto draft = std::make_shared<tag_result>();
-    draft->tag_entry = source->tag_entry;
+    draft->tag_entry_owner = source->tag_entry_owner;
+    draft->tag_entry = draft->tag_entry_owner ? draft->tag_entry_owner.get() : source->tag_entry;
     draft->value = source->value;
     draft->old_value = source->old_value;
     // Approval belongs exclusively to the committed result. The editor
