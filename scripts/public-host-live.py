@@ -1569,7 +1569,30 @@ def run(record, guards):
         answer("Discogger: confirm metadata removals",False)
         status(match,label,"Cancelled")
         assert guard(direct_file)==before_direct
+        press(match,1170)
+        reloaded=wait("decline reload",lambda:dialog(1175),50)
+        wait("decline fresh review",lambda:by_id(reloaded,1188).is_enabled())
+        assert guard(direct_file)==before_direct
         dismiss()
+        conflict=folder/"direct-conflict.flac"
+        conflict.write_bytes(pristine)
+        match,label=direct(conflict)
+        question="Discogger: confirm metadata removals"
+        wait("pending direct removal",lambda:any(x.window_text()==question for x in windows()))
+        alternate=folder/"replacement-direct.flac"
+        alternate.write_bytes(pristine)
+        swap_meta=FLAC(alternate)
+        swap_meta["discogger_probe"]="changed outside Discogger"
+        swap_meta.save()
+        os.replace(alternate,conflict)
+        protected=guard(conflict)
+        answer(question,True)
+        err=wait("direct conflict",lambda:next((w for w in windows() if "exception" in w.window_text().lower()),None),45)
+        err.post_message(16)
+        status(match,label,"Write stopped")
+        assert guard(conflict)==protected
+        dismiss()
+        print(arch,"R140_DIRECT_CONFLICT_DECLINE_RELOAD",flush=True)
         match,label=direct(direct_file)
         answer("Discogger: confirm metadata removals",True)
         status(match,label,"Tags verified")
