@@ -186,7 +186,7 @@ void joint_assignment_cases() {
 
 int main() {
     using discogger_ui::review_display_text;
-    assert(review_display_text("a\nb")=="a\\x0Ab");
+    assert(review_display_text("a\nb")=="a\\nb");
     assert(review_display_text("\xE2\x80\xAE")=="\\u202E");
     assert(review_display_text("\xFF")=="\\xFF");
     const auto mix=review_display_text((std::string(109,'x')+"\xC3\xA9"+std::string(200,'y')+" (Dub)").c_str());
