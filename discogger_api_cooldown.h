@@ -41,13 +41,13 @@ public:
             }
         }
         const auto duration = std::chrono::duration_cast<clock::duration>(delay);
-        const auto proposed = indefinite || now > time_point::max() - duration ?
-            time_point::max() : now + duration;
+        const auto proposed = indefinite || now > (time_point::max)() - duration ?
+            (time_point::max)() : now + duration;
         std::lock_guard<std::mutex> lock(mutex_);
         if (proposed > until_) until_ = proposed; // never shorten on late/out-of-order responses
     }
 private:
     mutable std::mutex mutex_;
-    time_point until_ = time_point::min();
+    time_point until_ = (time_point::min)();
 };
 }
