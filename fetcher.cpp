@@ -301,7 +301,12 @@ void Fetcher::fetch_url_impl(const pfc::string8 &url, const pfc::string8 &params
 		int tries = 1; //3x on error loading resource
 
 		while (1) {
+            // Reject before creating a request; a refusal by this local gate
+            // is not a new server response and must not extend its deadline.
+            p_abort.check();
+            if (use_api && m_api_cooldown.blocked()) throw http_429_exception();
             pfc::string8 retry_after_header;
+            bool api_cooldown_refused = false;
 			try {
                 p_abort.check();
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
@@ -330,6 +335,11 @@ void Fetcher::fetch_url_impl(const pfc::string8 &url, const pfc::string8 &params
 
 
 				file::ptr f;
+                p_abort.check();
+                if (use_api && m_api_cooldown.blocked()) {
+                    api_cooldown_refused = true;
+                    throw http_429_exception();
+                }
 				f = request->run_ex(clean_url.get_ptr(), p_abort);
 
 				http_reply::ptr r;
@@ -463,6 +473,8 @@ void Fetcher::fetch_url_impl(const pfc::string8 &url, const pfc::string8 &params
                 const unsigned delay = discogger_net::discogs_429_retry_delay_ms(
                     static_cast<unsigned>(tries), retry_after_header.c_str());
                 out.set_size(0);
+                if (api_cooldown_refused) throw; // no response observed
+                if (use_api) m_api_cooldown.observe_429(retry_after_header.c_str(), delay);
                 if (!delay) throw;
                 log_msg("Discogs HTTP 429; bounded retry (URL redacted).");
                 discogger_net::interruptible_wait(delay, p_abort);

@@ -11,6 +11,13 @@
 #include "tristate_skip_artwork.h"
 #include "discogger_preview_ownership.h"
 
+class CTrackMatchingDialog;
+struct discogger_matching_workflow_origin {
+    CTrackMatchingDialog* dialog = nullptr;
+    HWND window = nullptr;
+    discogger_ui::preview_owner_ticket ticket;
+};
+
 class CPreviewTagsDialog : public MyCDialogImpl<CPreviewTagsDialog>,
 	public CDialogResize<CPreviewTagsDialog>, public CMessageFilter,
 	public ILOD_preview {
@@ -21,8 +28,9 @@ public:
 		return dynamic_cast<CListControlOwnerData*>(&m_uilist);
 	}
 
-	CPreviewTagsDialog(HWND p_parent, TagWriter_ptr tag_writer)
-		: m_tag_writer(tag_writer), m_results_list(NULL), m_uilist(this), m_tristate(this), conf(CONF), m_preview_bitmap(NULL) {
+	CPreviewTagsDialog(HWND p_parent, TagWriter_ptr tag_writer, discogger_matching_workflow_origin origin = {})
+		: m_tag_writer(tag_writer), m_results_list(NULL), m_uilist(this), m_tristate(this), conf(CONF), m_preview_bitmap(NULL),
+          m_matching_origin(std::move(origin)) {
 
 		g_discogs->preview_tags_dialog = this;
 	}
@@ -33,6 +41,12 @@ public:
     }
     bool IsForWriter(const TagWriter_ptr& writer) const noexcept {
         return m_tag_writer == writer;
+    }
+    bool IsForMatchingOrigin(CTrackMatchingDialog* dialog, HWND window,
+        const discogger_ui::preview_owner_ticket& ticket) const noexcept {
+        return !m_preview_owner.ticket().expired() && !ticket.expired() && !m_matching_origin.ticket.expired() &&
+            m_matching_origin.dialog == dialog && m_matching_origin.window == window &&
+            !ticket.owner_before(m_matching_origin.ticket) && !m_matching_origin.ticket.owner_before(ticket);
     }
 
 	enum {
@@ -203,6 +217,7 @@ private:
 
 	TagWriter_ptr m_tag_writer;
     discogger_ui::preview_owner_lifetime m_preview_owner;
+    const discogger_matching_workflow_origin m_matching_origin;
 	size_t m_tw_index = 0;
 	size_t m_tw_skip = 0;
 

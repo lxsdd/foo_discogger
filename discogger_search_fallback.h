@@ -634,12 +634,49 @@ inline int discovery_priority(std::string_view artist, std::string_view title,
     if (wanted.empty() || result.empty()) return 0;
     const auto display = split_release_display_credit(result);
     const bool whole = wanted == fold_title_words(result);
-    const auto candidate = whole || display.artist.empty() ? result : display.title;
     const auto expected_credit = fold_title_words(artist);
-    const auto actual_credit = whole ? std::string{} : fold_title_words(display.artist);
+    auto prefix = whole ? std::string{} : fold_title_words(display.artist);
+    std::string indexed_credit;
+    if (!prefix.empty() && !expected_credit.empty() && prefix != expected_credit)
+        indexed_credit = fold_title_words(release_discovery_artist(artist));
+    // The same first-dash ambiguity handled by original_release_title_match
+    // also matters to ordering. A real hyphenated title with a missing or
+    // different terminal version must not be interpreted as a foreign
+    // artist merely because the unstripped titles differ. A plausible
+    // title tail, or a known requested/primary credit prefix, retains
+    // the existing credit interpretation. The extra path is intentionally
+    // limited to an actual delimiter inside the requested BASE title
+    // (not a punctuation-folded title or the terminal version delimiter).
+    // This is REVIEW ranking only.
+    if (!whole && !display.artist.empty() && !prefix.empty() &&
+        prefix != expected_credit && prefix != indexed_credit &&
+        (title.find(" - ")!=std::string_view::npos ||
+         title.find(" – ")!=std::string_view::npos ||
+         title.find(" — ")!=std::string_view::npos)) {
+        const auto unversioned = without_terminal_mix_suffix(title);
+        if (release_dash_boundary(unversioned,false).at!=std::string_view::npos) {
+            const auto base=fold_title_words(unversioned);
+            if (base.size()>=3 &&
+                base==fold_title_words(without_terminal_mix_suffix(result)) &&
+                base!=fold_title_words(without_terminal_mix_suffix(display.title))) {
+                // In this branch the full normalized title is not exact,
+                // the base is exact and there is no credited-prefix bonus.
+                // Reuse the already computed base rather than folding it
+                // again through release_title_fields_match.
+                if (explicit_track_version_conflict(title,result)) return -1;
+                const auto requested=explicit_release_version(title);
+                const auto observed=explicit_release_version(result);
+                if (requested.empty() || observed.empty() || requested==observed)
+                    return 8;
+            }
+        }
+    }
+    const auto candidate = whole || display.artist.empty() ? result : display.title;
+    if (whole) prefix.clear();
+    const auto& actual_credit = prefix;
     const bool same_credit = !expected_credit.empty() && actual_credit == expected_credit;
     if (!actual_credit.empty() && !expected_credit.empty() && !same_credit &&
-        actual_credit != fold_title_words(release_discovery_artist(artist))) return 0;
+        actual_credit != indexed_credit) return 0;
     if (explicit_track_version_conflict(title, candidate)) return -1;
     const int credit = same_credit ? 2 : 0;
     if (wanted == fold_title_words(candidate)) return 12 + credit;

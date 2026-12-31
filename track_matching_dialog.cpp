@@ -3877,16 +3877,24 @@ bool CTrackMatchingDialog::generate_track_mappings(track_mappings_list_type &tra
 	return true;
 }
 LRESULT CTrackMatchingDialog::OnButtonBack(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
-
-	m_idc_list.TooltipRemove();
-	m_ifile_list.TooltipRemove();
-	m_ida_list.TooltipRemove();
-	m_ifa_list.TooltipRemove();
-	cfg_dialog_position_track_matching_dlg.RemoveWindow(m_hWnd);
-
-	go_back();
-
-	return TRUE;
+    const auto owner = preview_owner_ticket();
+    const auto window = m_hWnd;
+    const auto live = [&]() noexcept {
+        return !owner.expired() && g_discogs && g_discogs->track_matching_dialog == this &&
+            ::IsWindow(window) && m_hWnd == window;
+    };
+    if (!live()) return TRUE;
+    m_idc_list.TooltipRemove();
+    if (!live()) return TRUE;
+    m_ifile_list.TooltipRemove();
+    if (!live()) return TRUE;
+    m_ida_list.TooltipRemove();
+    if (!live()) return TRUE;
+    m_ifa_list.TooltipRemove();
+    if (!live()) return TRUE;
+    cfg_dialog_position_track_matching_dlg.RemoveWindow(window);
+    if (live()) go_back();
+    return TRUE;
 }
 
 bool CTrackMatchingDialog::generate_artwork_guids(pfc::array_t<GUID> &my_album_art_ids, bool want_file_match) {
@@ -4060,7 +4068,7 @@ LRESULT CTrackMatchingDialog::OnButtonPreviewTags(WORD /*wNotifyCode*/, WORD wID
     }
 	auto user_wants_skip = HIWORD(m_conf.album_art_skip_default_cust);
 
-	bool b_user_skip_artwork = IsDlgButtonChecked(IDC_CHK_SKIP_ARTWORK);
+	bool b_user_skip_artwork = IsDlgButtonChecked(IDC_CHK_SKIP_ARTWORK) == BST_CHECKED;
 	if (b_user_skip_artwork)  user_wants_skip |= ARTSAVE_SKIP_USER_FLAG;
 	else user_wants_skip &= ~(ARTSAVE_SKIP_USER_FLAG);
 
@@ -4114,7 +4122,7 @@ LRESULT CTrackMatchingDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, 
 
 	auto user_wants_skip = HIWORD(m_conf.album_art_skip_default_cust);
 
-	bool b_user_skip_artwork = IsDlgButtonChecked(IDC_CHK_SKIP_ARTWORK);
+	bool b_user_skip_artwork = IsDlgButtonChecked(IDC_CHK_SKIP_ARTWORK) == BST_CHECKED;
 	if (b_user_skip_artwork)  user_wants_skip |= ARTSAVE_SKIP_USER_FLAG;
 	else user_wants_skip &= ~(ARTSAVE_SKIP_USER_FLAG);
 
@@ -4163,10 +4171,14 @@ LRESULT CTrackMatchingDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, 
         return values;
     };
     const auto saved = rules();
+    const auto saved_artwork = capture_artwork_request();
+    const auto saved_release = writer->GetRelease();
     const auto skip = IsDlgButtonChecked(IDC_CHK_SKIP_ARTWORK);
-    task->direct_current = [this, live, writer, rules, saved, skip]() {
-        if (!live() || writer->m_match_status != MATCH_SUCCESS || !writer->GetRelease() ||
+    task->direct_current = [this, live, writer, rules, saved, saved_artwork, saved_release, skip]() {
+        if (!live() || writer->m_match_status != MATCH_SUCCESS || !saved_release ||
+            writer->GetRelease() != saved_release ||
             !writer->m_finfo_manager || rules() != saved ||
+            !same_artwork_request(*saved_artwork, *capture_artwork_request()) ||
             IsDlgButtonChecked(IDC_CHK_SKIP_ARTWORK) != skip) return false;
         const auto count = writer->m_finfo_manager->get_item_count();
         if (!count || count != m_coord.GetFileTrackUiLvSize() ||
@@ -5219,56 +5231,47 @@ void CTrackMatchingDialog::hide() {
 }
 
 void CTrackMatchingDialog::go_back() {
-	pfc::string8 dlg_release_id, dlg_artist_id;
-
-	metadb_handle_list items = m_tag_writer->m_finfo_manager->items;
-
-	//item release & artist
-	if (m_tag_writer->m_finfo_manager->items.get_size()) {
-		file_info_impl finfo;
-		metadb_handle_ptr item = items[0];
-		item->get_info(finfo);
-	}
-
-	// prepare find release dlg controls
-	auto tw_release = m_tag_writer->GetRelease();
-
-	if (tw_release && tw_release->artists.get_count()) {
-		dlg_artist_id = tw_release->artists[0]->full_artist->id;
-		dlg_release_id = tw_release->id;
-	}
-
-	CFindReleaseDialog* find_release_dlg = g_discogs->find_release_dialog;
-
-	if (!find_release_dlg) {
-		//unexpected exit...
-		DestroyWindow();
-		return;
-	}
-
-	HWND hwndReleases = g_discogs->find_release_dialog->m_hWnd;
-
-	UINT next_default = IDC_BTN_PROCESS_RELEASE;
-
-	if (dlg_release_id.get_length()) {
-
-		find_release_dlg->SetItems(items);
-		HWND release_url_edit = ::GetDlgItem(hwndReleases, IDC_RELEASE_URL_TEXT);
-		uSetWindowText(release_url_edit, dlg_release_id.get_ptr());
-
-		if (!dlg_artist_id.get_length()) {
-			next_default = IDC_BTN_SEARCH;
-		}
-	}
-
-	// set default button
-
-	HWND hwnd_next_default = ::GetDlgItem(hwndReleases, next_default);
-	uSendMessage(hwndReleases, WM_NEXTDLGCTL, (WPARAM)hwnd_next_default, TRUE);
-
-	find_release_dlg->show();
-	find_release_dlg = nullptr;
-	DestroyWindow();
+    const auto owner = preview_owner_ticket();
+    const auto window = m_hWnd;
+    const auto writer = m_tag_writer;
+    const auto origin = m_release_origin;
+    const auto live = [&]() noexcept {
+        return !owner.expired() && g_discogs && g_discogs->track_matching_dialog == this &&
+            ::IsWindow(window) && m_hWnd == window && m_tag_writer == writer;
+    };
+    const auto original = [&]() noexcept {
+        return live() && !origin.ticket.expired() && origin.dialog &&
+            g_discogs->find_release_dialog == origin.dialog && ::IsWindow(origin.window) &&
+            origin.dialog->m_hWnd == origin.window &&
+            origin.dialog->is_current_search_request(origin.search_request);
+    };
+    const auto close_current = [&]() {
+        if (live()) DestroyWindow();
+    };
+    if (!live()) return;
+    if (!original() || !writer || !writer->m_finfo_manager) { close_current(); return; }
+    auto items = writer->m_finfo_manager->items;
+    auto tw_release = writer->GetRelease();
+    pfc::string8 dlg_release_id, dlg_artist_id;
+    if (tw_release && tw_release->artists.get_count()) {
+        dlg_artist_id = tw_release->artists[0]->full_artist->id;
+        dlg_release_id = tw_release->id;
+    }
+    if (!original()) { close_current(); return; }
+    UINT next_default = IDC_BTN_PROCESS_RELEASE;
+    if (dlg_release_id.get_length()) {
+        origin.dialog->SetItems(items);
+        if (!original()) { close_current(); return; }
+        HWND release_url_edit = ::GetDlgItem(origin.window, IDC_RELEASE_URL_TEXT);
+        uSetWindowText(release_url_edit, dlg_release_id.get_ptr());
+        if (!original()) { close_current(); return; }
+        if (!dlg_artist_id.get_length()) next_default = IDC_BTN_SEARCH;
+    }
+    HWND hwnd_next_default = ::GetDlgItem(origin.window, next_default);
+    uSendMessage(origin.window, WM_NEXTDLGCTL, (WPARAM)hwnd_next_default, TRUE);
+    if (!original()) { close_current(); return; }
+    origin.dialog->show();
+    close_current();
 }
 
 
@@ -5288,23 +5291,26 @@ LRESULT CTrackMatchingDialog::OnUpdateSkipButton(UINT uMsg, WPARAM wParam, LPARA
 }
 
 void CTrackMatchingDialog::destroy_all() {
-
-	if (g_discogs) {
-		CFindReleaseDialog* dlg = g_discogs->find_release_dialog;
-		if (dlg) {
-			dlg->destroy();
-		}
-		else {
-			log_msg("Tracing exit sequence... find release dialog gone.");
-		}
-	}
-	else {
-		log_msg("Tracing exit sequence... g_discogs gone.");
-	}
+    const auto owner = preview_owner_ticket();
+    const auto window = m_hWnd;
+    const auto origin = m_release_origin;
+    const auto live = [&]() noexcept {
+        return !owner.expired() && g_discogs && g_discogs->track_matching_dialog == this &&
+            ::IsWindow(window) && m_hWnd == window;
+    };
+    if (!live()) return;
+    if (!origin.ticket.expired() && origin.dialog &&
+        g_discogs->find_release_dialog == origin.dialog && ::IsWindow(origin.window) &&
+        origin.dialog->m_hWnd == origin.window && origin.dialog->is_current_search_request(origin.search_request)) {
+        origin.dialog->destroy();
+    }
+    // Parent destruction can reenter and dispose/replace this matching page.
+    if (!live()) return;
 #ifdef SIM_VA_MA_BETA
-	GlobalReset_VA_AS_MA();
+    GlobalReset_VA_AS_MA();
+    if (!live()) return;
 #endif
-	DestroyWindow();
+    DestroyWindow();
 }
 
 LRESULT CTrackMatchingDialog::OnDestroy(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {

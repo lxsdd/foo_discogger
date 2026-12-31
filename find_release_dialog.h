@@ -13,6 +13,7 @@
 #include "find_artist_list.h"
 #include "find_artist_list_ILO.h"
 #include "discogger_search_request.h"
+#include "discogger_preview_ownership.h"
 #include "discogger_search_transaction.h"
 #include "discogger_version_requests.h"
 
@@ -37,6 +38,7 @@ public:
 	CFindReleaseDialog(HWND p_parent, metadb_handle_list items, foo_conf cfg, bool manual_search = false);
 
 	~CFindReleaseDialog();
+    discogger_ui::preview_owner_ticket workflow_owner_ticket() const noexcept { return m_workflow_owner.ticket(); }
 
 	virtual BOOL PreTranslateMessage(MSG* pMsg) override {
         if (pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_ESCAPE &&
@@ -698,6 +700,7 @@ private:
 	pfc::string8 m_search_artist;
 	pfc::string8 m_search_expression;
 
+    discogger_ui::preview_owner_lifetime m_workflow_owner;
     discogger_async::search_request_epoch m_profile_request_epoch;
     discogger_async::search_request_epoch m_search_request_epoch;
     pfc::string8 m_dispatched_query;

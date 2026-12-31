@@ -48,6 +48,14 @@ struct preview_job {
 	inline static size_t inc;
 };
 
+class CFindReleaseDialog;
+struct discogger_release_workflow_origin {
+    CFindReleaseDialog* dialog = nullptr;
+    HWND window = nullptr;
+    discogger_ui::preview_owner_ticket ticket;
+    std::uint64_t search_request = 0;
+};
+
 class CTrackMatchingDialog : public MyCDialogImpl<CTrackMatchingDialog>,
 	public CDialogResize<CTrackMatchingDialog>, public CMessageFilter,
 	private ILOD_track_matching {
@@ -63,8 +71,10 @@ public:
 #endif
 	// constructor
 
-	CTrackMatchingDialog(HWND p_parent, TagWriter_ptr tag_writer, bool use_update_tags = false) : ILOD_track_matching(tag_writer->GetRelease()),
+	CTrackMatchingDialog(HWND p_parent, TagWriter_ptr tag_writer, bool use_update_tags = false,
+        discogger_release_workflow_origin origin = {}) : ILOD_track_matching(tag_writer->GetRelease()),
 		m_tag_writer(tag_writer),	m_conf(CONF), m_coord(p_parent, CONF),
+        m_release_origin(std::move(origin)),
 		m_idc_list(this), m_ifile_list(this), m_ida_list(this), m_ifa_list(this), m_tristate(this)
 	{
 
@@ -79,6 +89,7 @@ public:
     discogger_ui::preview_owner_ticket preview_owner_ticket() const noexcept {
         return m_preview_owner.ticket();
     }
+    bool IsForWriter(const TagWriter_ptr& writer) const noexcept { return m_tag_writer == writer; }
 	virtual BOOL PreTranslateMessage(MSG* pMsg) override {
 		return ::IsDialogMessage(m_hWnd, pMsg);
 	}
@@ -266,6 +277,7 @@ private:
 	foo_conf m_conf;
 
 	discogger_ui::preview_owner_lifetime m_preview_owner;
+    const discogger_release_workflow_origin m_release_origin;
 	discogger_ui::preview_request_versions m_file_preview_versions;
 	discogger_ui::preview_request_versions m_remote_preview_versions;
 	size_t m_pending_previews = 0;

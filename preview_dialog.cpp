@@ -1065,9 +1065,17 @@ LRESULT CPreviewTagsDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, HW
                 writer->tag_results_mask_force_wu, writer->tag_results_mask_mode);
         };
         const auto reviewed_options = options();
+        const auto reviewed_release = writer->GetRelease();
+        if (!reviewed_release) return TRUE;
+        const auto reviewed_artwork = capture_artwork_request();
+        const auto reviewed_artwork_skip = CONF.album_art_skip_default_cust;
+        const bool skip_art = ((LOWORD(reviewed_artwork_skip) | HIWORD(reviewed_artwork_skip)) &
+            ARTSAVE_SKIP_USER_FLAG) != 0;
         const bool ask_removal = CONF.remove_other_tags && !(CONF.tag_save_flags & TAGSAVE_NO_REMOVE_PROMPT);
-        const bool replacing_images = !(CONF.tag_save_flags & TAGSAVE_NO_ART_PROMPT) && m_tristate.GetState() != BST_CHECKED &&
-            ((CONF.save_album_art && CONF.album_art_overwrite) || (CONF.save_artist_art && CONF.artist_art_overwrite));
+        const bool replacing_images = artwork_replacement_confirmation_required(*reviewed_artwork,
+            writer->GetRelease(), skip_art, writer->tag_results_mask.size() != 0,
+            (CONF.tag_save_flags & TAGSAVE_NO_ART_PROMPT) != 0);
+        bool artwork_confirmed = false;
         if (ask_removal || replacing_images) {
             struct reviewed_row {
                 tag_result_ptr source, draft;
@@ -1097,7 +1105,7 @@ LRESULT CPreviewTagsDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, HW
             }
             std::wstring warning;
             if (ask_removal) warning += L"Unmapped tags such as BPM, KEY or custom fields may be deleted.\n";
-            if (replacing_images) warning += L"Existing image files may be overwritten.\n";
+            if (replacing_images) warning += L"Existing embedded artwork or image files may be replaced.\n";
             warning += L"Continue with these settings?";
             if (::MessageBoxW(m_hWnd, warning.c_str(), L"Discogger - Review changes",
                 MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES) return TRUE;
@@ -1109,15 +1117,25 @@ LRESULT CPreviewTagsDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, HW
                 unchanged = row && reviewed[i].source == row && row->tag_entry == reviewed[i].draft->tag_entry &&
                     tag_preview_values_equal(*row, *reviewed[i].draft) && reviewed[i].flags == flags(*row);
             }
-            if (!unchanged) {
+            if (!unchanged || reviewed_artwork_skip != CONF.album_art_skip_default_cust ||
+                !same_artwork_request(*reviewed_artwork, *capture_artwork_request())) {
                 uMessageBox(m_hWnd, "The preview or write options changed. Review the current results before writing.",
                     "Discogger - Review changes", MB_OK | MB_ICONWARNING);
                 return TRUE;
             }
+            artwork_confirmed = replacing_images;
         }
         if (!ready()) return TRUE;
+        if (reviewed_release != writer->GetRelease() || reviewed_options != options() ||
+            reviewed_artwork_skip != CONF.album_art_skip_default_cust ||
+            !same_artwork_request(*reviewed_artwork, *capture_artwork_request())) {
+            uMessageBox(m_hWnd, "The preview or write options changed. Review the current results before writing.",
+                "Discogger - Review changes", MB_OK | MB_ICONWARNING);
+            return TRUE;
+        }
 
-        service_ptr_t<write_tags_task> task = new service_impl_t<write_tags_task>(writer, this);
+        service_ptr_t<write_tags_task> task = new service_impl_t<write_tags_task>(
+            writer, this, reviewed_artwork, artwork_confirmed);
         task->start();
     } catch (...) {
         log_msg("exception executing write tags task");
@@ -1540,40 +1558,58 @@ bool CPreviewTagsDialog::is_enabled() {
 }
 
 void CPreviewTagsDialog::destroy_all() {
-
-	if (g_discogs->track_matching_dialog) {
-		CTrackMatchingDialog* dlg = g_discogs->track_matching_dialog;
-
-		HWND hwndTri = ::GetDlgItem(dlg->m_hWnd, IDC_CHK_SKIP_ARTWORK);
-		bool btri = m_tristate.IsTri();
-		bool benabled = ::IsWindowEnabled(hwndTri);
-		auto state = m_tristate.GetState();
-		dlg->set_tristate(btri, state, benabled);
-
-		dlg->destroy_all();
-	}
-	destroy();
+    const auto owner = preview_owner_ticket();
+    const auto window = m_hWnd;
+    const auto writer = m_tag_writer;
+    const auto origin = m_matching_origin;
+    const auto live = [&]() noexcept {
+        return !owner.expired() && g_discogs && g_discogs->preview_tags_dialog == this &&
+            ::IsWindow(window) && m_hWnd == window && m_tag_writer == writer;
+    };
+    const auto original = [&]() noexcept {
+        return live() && !origin.ticket.expired() && origin.dialog &&
+            g_discogs->track_matching_dialog == origin.dialog && ::IsWindow(origin.window) &&
+            origin.dialog->m_hWnd == origin.window && origin.dialog->IsForWriter(writer);
+    };
+    if (!live()) return;
+    if (original()) {
+        HWND hwndTri = ::GetDlgItem(origin.window, IDC_CHK_SKIP_ARTWORK);
+        const bool btri = m_tristate.IsTri();
+        const bool benabled = ::IsWindowEnabled(hwndTri);
+        const auto state = m_tristate.GetState();
+        if (original()) origin.dialog->set_tristate(btri, state, benabled);
+        if (original()) origin.dialog->destroy_all();
+    }
+    if (live()) destroy();
 }
 
 void CPreviewTagsDialog::go_back() {
     const auto owner = preview_owner_ticket();
-    auto* matching = g_discogs ? g_discogs->track_matching_dialog : nullptr;
-    const auto matching_ticket = matching ? matching->preview_owner_ticket() : discogger_ui::preview_owner_ticket{};
-    const HWND matching_window = matching ? matching->m_hWnd : nullptr;
+    const auto window = m_hWnd;
+    const auto writer = m_tag_writer;
+    const auto origin = m_matching_origin;
+    const auto live = [&]() noexcept {
+        return !owner.expired() && g_discogs && g_discogs->preview_tags_dialog == this &&
+            ::IsWindow(window) && m_hWnd == window && m_tag_writer == writer;
+    };
+    const auto original = [&]() noexcept {
+        return !origin.ticket.expired() && origin.dialog && g_discogs &&
+            g_discogs->track_matching_dialog == origin.dialog && ::IsWindow(origin.window) &&
+            origin.dialog->m_hWnd == origin.window && origin.dialog->IsForWriter(writer);
+    };
+    if (!live()) return;
     if (m_uilist.TableEdit_IsActive()) {
         m_uilist.TableEdit_Abort(true);
-        if (owner.expired()) return;
+        if (!live()) return;
     }
+    const bool may_restore = original();
     destroy();
-
-    // Destroy may reenter through attached windows. Only the matching
-    // dialog that belonged to this review may receive focus.
-    if (matching && !matching_ticket.expired() && g_discogs &&
-        g_discogs->track_matching_dialog == matching && ::IsWindow(matching_window) &&
-        matching->m_hWnd == matching_window) {
-        HWND hwndButton = ::GetDlgItem(matching_window, IDC_BTN_PREVIEW_TAGS);
-        ::PostMessage(matching_window, WM_NEXTDLGCTL, (WPARAM)hwndButton, TRUE);
-        matching->show();
+    // Destruction may open another preview or replace the matching page.
+    // Never reveal a page belonging to another workflow or hide its preview.
+    if (may_restore && original() && !g_discogs->preview_tags_dialog) {
+        HWND hwndButton = ::GetDlgItem(origin.window, IDC_BTN_PREVIEW_TAGS);
+        ::PostMessage(origin.window, WM_NEXTDLGCTL, (WPARAM)hwndButton, TRUE);
+        if (original() && !g_discogs->preview_tags_dialog) origin.dialog->show();
     }
 }
 

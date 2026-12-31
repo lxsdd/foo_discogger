@@ -129,7 +129,8 @@ public:
     std::function<void(const std::string&)> direct_status;
     bool direct_skip_art = false;
     int prompt_flags = CONF.tag_save_flags;
-    write_tags_task(TagWriter_ptr tag_writer, CPreviewTagsDialog* origin = nullptr);
+    write_tags_task(TagWriter_ptr tag_writer, CPreviewTagsDialog* origin = nullptr,
+        artwork_request_ptr reviewed_artwork = {}, bool preview_artwork_confirmed = false);
 	void start();
 
 private:
@@ -139,6 +140,7 @@ private:
     discogger_ui::preview_owner_ticket m_preview_ticket;
     bool preview_origin_is_current() const noexcept; // UI-only publication, never physical authorization.
     const artwork_request_ptr m_artwork_request;
+    const bool m_preview_artwork_confirmed;
     const int m_artwork_skip_flags;
     discogger_write_safety::async_write_gate::lease m_write_lease;
 
@@ -464,6 +466,7 @@ private:
 
 	CFindReleaseDialog *m_dialog;
     HWND m_owner_window = nullptr; // Captured on UI thread; never dereference stale m_dialog.
+    discogger_ui::preview_owner_ticket m_release_workflow_owner;
     std::uint64_t m_search_ticket = 0; // Release selection supersedes older async searches.
     bool owner_is_current() const; // UI thread only, before any dialog access.
 	pfc::string8 m_release_id;

@@ -6,6 +6,11 @@ def check(ok, label):
     if not ok:
         raise RuntimeError(label)
 
+def preselection_probe_summary(status):
+    # Numeric QA marker only, never raw UI strings or an inferred reason.
+    matches=re.findall(r"\[preselect sole=[01] complete=[01] exact=\d+ other=\d+ masters=\d+ releases=\d+ credits=\d+ simple=[01] id=[01] credit=[01] title=[01]\]",status.casefold())
+    return matches[0] if len(matches)==1 else "UNOBSERVED"
+
 env = os.environ
 token = env.pop("QA_DISC_TOKEN", "")
 check(__debug__ and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
@@ -259,6 +264,9 @@ def run(record, guards):
                 chosen=by_id(v,1092).window_text().strip()
                 roots=[n.text() for n in t.roots()]
                 print(arch,"R134_COHORT",source_id,len(ids),len(roots),chosen or "manual",flush=True)
+                if not chosen:
+                    print(arch,"R147_COHORT_PRESELECT_DATA",source_id,
+                          preselection_probe_summary(by_id(v,1011).window_text()),flush=True)
                 if chosen:
                     assert ids=={chosen} and len(roots)==1 and "[r"+chosen+"]" in roots[0]
                     assert "incomplete" not in by_id(v,1011).window_text().lower()
@@ -602,6 +610,9 @@ def run(record, guards):
                     initial=by_id(view,1092).window_text().strip()
                     assert initial in ("",rid)
                     print(arch,"R134_UNTAGGED",rid,initial or "manual",bool(by_id(view,1099).window_text()), "roots",len(results.roots()),"incomplete","incomplete" in (by_id(view,1011).window_text().lower() if by_id(view,1011) else ""),"broader","broader" in (by_id(view,1011).window_text().lower() if by_id(view,1011) else ""),flush=True)
+                    if not initial:
+                        print(arch,"R147_UNTAGGED_PRESELECT_DATA",rid,
+                              preselection_probe_summary(by_id(view,1011).window_text() if by_id(view,1011) else ""),flush=True)
                     close(view)
                     assert empty_digest==pkg.digest(empty.read_bytes())
                 # Incomplete artist listings must never publish a disk marker.
@@ -736,6 +747,12 @@ def run(record, guards):
                 assert len(set(releases))==len(releases)
                 print(arch,"R126_OBSERVED",len(roots),len(releases),"selected" if initial else "abstain",
                       "broader" if "broader" in status else "standard","incomplete" in status,flush=True)
+                # The QA component may publish the static admission evidence;
+                # capture only the bounded numeric marker, before any manual
+                # selection. An auto-selection can replace the prior status.
+                # Missing or ambiguous marker is NOT evidence of a reason.
+                if not initial:
+                    print(arch,"R147_PRESELECT_DATA",preselection_probe_summary(status),flush=True)
                 return roots,initial
             def exact_review(contents,expected,artist,title):
                 import http.client

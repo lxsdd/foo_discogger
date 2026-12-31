@@ -15,6 +15,7 @@
 #include "find_release_dialog.h"
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
 #include "tests/runner-live-search-telemetry.h"
+#include "discogger_preselection_probe.h"
 #endif
 #include "discogger_release_id.h"
 #include "discogger_artist_activation.h"
@@ -201,6 +202,7 @@ CFindReleaseDialog::CFindReleaseDialog(HWND p_parent, metadb_handle_list items, 
 }
 
 CFindReleaseDialog::~CFindReleaseDialog() {
+    m_workflow_owner.close();
 	if (g_discogs) {
 		awt_update_mod_flag(/*fromFlag*/false);
 
@@ -1097,6 +1099,7 @@ LRESULT CFindReleaseDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 }
 
 LRESULT CFindReleaseDialog::OnDestroy(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
+    m_workflow_owner.close(); // Invalidate before any reentrant teardown.
 
     if (g_discogs && g_discogs->find_release_dialog == this) g_discogs->find_release_dialog = nullptr;
     pushcfg();
@@ -1623,6 +1626,44 @@ void CFindReleaseDialog::on_search_artist_done(const pfc::array_t<Artist_ptr>& p
         msg << "  [Search reads: memory " << optional_limit.memory_reads
             << ", disk " << optional_limit.disk_reads << ", network " << optional_limit.network_reads << "]";
     }
+#if defined(DISCOGGER_RUNNER_MEDIA_QA)
+    // Only the existing native qualification harness sees this marker.
+    // The complete production auto-selection conditions below remain
+    // authoritative; this static input observation cannot select a row.
+    // Never log artist/title/URL/IDs or misrepresent the visible tree count
+    // as the original response's cardinality.
+    if (!append && (m_query_mode & SearchMode::AT) && !(m_query_mode & SearchMode::VA)) {
+        discogger_search::preselection_probe probe;
+        probe.sole_original = optional_limit.sole_original_release;
+        probe.complete = !optional_limit.reported_total &&
+            !optional_limit.discovery_failed && !optional_limit.http_status;
+        probe.exact = p_artist_exact_matches.get_count();
+        probe.other = p_artist_other_matches.get_count();
+        probe.simple = true;
+        for (const auto& field : m_qdm_search_query)
+            if (field.first != "artist=" && field.first != "title=" &&
+                !(field.first == "type=" && field.second.first == "all") &&
+                !field.second.first.empty()) probe.simple = false;
+        if (probe.exact==1 && p_artist_exact_matches[0]) {
+            const auto group=p_artist_exact_matches[0];
+            probe.masters=group->master_releases.get_count();
+            probe.releases=group->releases.get_count();
+            if (probe.releases==1 && group->releases[0]) {
+                const auto release=group->releases[0];
+                probe.credits=release->artists.get_count();
+                probe.valid_id=discogger_search::valid_release_id(release->id.c_str());
+                const auto artist=m_qdm_search_query.find("artist=");
+                const auto title=m_qdm_search_query.find("title=");
+                probe.credit_equal=probe.credits==1 && release->artists[0] &&
+                    artist!=m_qdm_search_query.end() && !artist->second.first.empty() &&
+                    stricmp_utf8(artist->second.first.c_str(),release->artists[0]->name.c_str())==0;
+                probe.title_equal=title!=m_qdm_search_query.end() && !title->second.first.empty() &&
+                    stricmp_utf8(title->second.first.c_str(),release->title.c_str())==0;
+            }
+        }
+        msg << discogger_search::preselection_probe_text(probe).c_str();
+    }
+#endif
     SetSearchModeText(msg);
 
 	{

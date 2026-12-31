@@ -3942,7 +3942,7 @@ assert "REQUEST_SNAPSHOT=PASS" in (root / "scripts/host-discogger-gui.ps1").read
 print("PASS: artwork workers retain captured UI settings and non-mutating selection reads.")
 
 # Verify receipt capture at the initiating tag operation, and each true writer.
-assert "m_artwork_request(capture_artwork_request())" in writer_ctor
+assert "m_artwork_request(reviewed_artwork ? reviewed_artwork : capture_artwork_request())" in writer_ctor
 assert "m_artwork_skip_flags(CONF.album_art_skip_default_cust)" in writer_ctor
 assert "int lpskip = m_artwork_skip_flags;" in artwork_tasks
 assert "const auto artwork_request = capture_artwork_request();" not in artwork_tasks

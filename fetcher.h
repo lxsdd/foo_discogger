@@ -2,6 +2,7 @@
 
 #include "exception.h"
 #include "discogger_search_responses.h"
+#include "discogger_api_cooldown.h"
 #include "liboauthcpp\liboauthcpp.h"
 #include <chrono>
 #include <mutex>
@@ -93,6 +94,7 @@ private:
 
 	// Guards all rate state after construction; never held over HTTP or sleeps.
 	std::mutex m_rate_mutex;
+    discogger_net::api_cooldown m_api_cooldown;
 	chrono::steady_clock::time_point m_last_fetch;
 	double m_fetch_wait_rolling_avg;
 	size_t m_ratelimit_max;

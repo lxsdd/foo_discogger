@@ -268,11 +268,16 @@ void generate_tags_task::on_success(HWND p_wnd) {
 		// create/show preview and hide track matching dialog
 		if (m_track_matching_dialog && m_track_matching_dialog->IsWindow()) {
 			m_track_matching_dialog->enable(true);
-            if (!origin_is_current()) { on_error(p_wnd); return; }
+            if (!origin_is_current() || g_discogs->preview_tags_dialog) { on_error(p_wnd); return; }
 
-			fb2k::newDialog <CPreviewTagsDialog>(core_api::get_main_window(), m_tag_writer);
+			fb2k::newDialog <CPreviewTagsDialog>(core_api::get_main_window(), m_tag_writer,
+                discogger_matching_workflow_origin{m_track_matching_dialog, m_owner_window, m_owner_ticket});
 
-			if (origin_is_current()) m_track_matching_dialog->hide();
+            if (origin_is_current() && g_discogs->preview_tags_dialog &&
+                ::IsWindow(g_discogs->preview_tags_dialog->m_hWnd) &&
+                g_discogs->preview_tags_dialog->IsForWriter(m_tag_writer) &&
+                g_discogs->preview_tags_dialog->IsForMatchingOrigin(m_track_matching_dialog, m_owner_window, m_owner_ticket))
+                m_track_matching_dialog->hide();
 
 		}
 
@@ -291,7 +296,7 @@ void generate_tags_task::on_success(HWND p_wnd) {
             service_ptr_t<write_tags_task> task = new service_impl_t<write_tags_task>(m_tag_writer);
             task->direct_current = direct_current;
             task->direct_status = direct_status;
-            task->direct_skip_art = ::IsDlgButtonChecked(m_owner_window, IDC_CHK_SKIP_ARTWORK) != BST_UNCHECKED;
+            task->direct_skip_art = ::IsDlgButtonChecked(m_owner_window, IDC_CHK_SKIP_ARTWORK) == BST_CHECKED;
             task->start();
         } catch (...) {
             on_error(p_wnd);
@@ -370,12 +375,14 @@ static bool approve_new_artwork_request(HWND owner, std::filesystem::path* accep
     return false;
 }
 
-write_tags_task::write_tags_task(TagWriter_ptr tag_writer, CPreviewTagsDialog* origin) :
+write_tags_task::write_tags_task(TagWriter_ptr tag_writer, CPreviewTagsDialog* origin,
+    artwork_request_ptr reviewed_artwork, bool preview_artwork_confirmed) :
     m_tag_writer(std::move(tag_writer)),
     m_preview_origin(origin),
     m_preview_window(origin ? origin->m_hWnd : nullptr),
     m_preview_ticket(origin ? origin->preview_owner_ticket() : discogger_ui::preview_owner_ticket{}),
-    m_artwork_request(capture_artwork_request()),
+    m_artwork_request(reviewed_artwork ? reviewed_artwork : capture_artwork_request()),
+    m_preview_artwork_confirmed(origin && reviewed_artwork && preview_artwork_confirmed),
     m_artwork_skip_flags(CONF.album_art_skip_default_cust),
     m_write_lease(discogger_write_safety::acquire_physical_write_lease()) {
     if (!m_write_lease) throw locked_task_exception("Another Discogger tag/artwork write is active");
@@ -516,10 +523,17 @@ void write_tags_task::on_success(HWND p_wnd) {
         bool bfile_match = selection.file_match;
 
 		if (!bskip_art && (bconf_art_save || bcustom_art_save)) {
-            if (direct_current && !(prompt_flags & TAGSAVE_NO_ART_PROMPT) &&
-                ((config.save_album_art && config.album_art_overwrite) ||
-                 (config.save_artist_art && config.artist_art_overwrite) ||
-                 config.embed_album_art || config.embed_artist_art || bcustom_art_save)) {
+            const bool ask_art = artwork_replacement_confirmation_required(*m_artwork_request,
+                m_tag_writer->GetRelease(), bskip_art, false, (prompt_flags & TAGSAVE_NO_ART_PROMPT) != 0);
+            // Preview approval is only valid for the exact captured request.
+            // If late state makes a previously unreviewed risk applicable,
+            // do not silently submit tags or artwork.
+            if (ask_art && !direct_current && !m_preview_artwork_confirmed) {
+                finfo->discard_pending_changes();
+                require_reload();
+                throw foo_discogs_exception("Artwork replacement was not confirmed. Reload and review before writing.");
+            }
+            if (direct_current && ask_art) {
                 if (uMessageBox(p_wnd ? p_wnd : core_api::get_main_window(),
                     "The selected rules may replace existing artwork. Continue with tags and artwork?",
                     "Discogger: confirm artwork replacement", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
@@ -1999,6 +2013,8 @@ process_release_callback::process_release_callback(CFindReleaseDialog *dialog, c
 		m_dialog(dialog), m_release_id(release_id),
 		m_offline_artist_id(offline_artist_id), m_inno(inno), m_items(items)
 {
+    if (g_discogs && m_dialog && g_discogs->find_release_dialog == m_dialog)
+        m_release_workflow_owner = m_dialog->workflow_owner_ticket();
 	m_finfo_manager = std::make_shared<file_info_manager>(items);
 	m_finfo_manager->read_infos();
 }
@@ -2007,7 +2023,7 @@ void process_release_callback::start(HWND parent) {
     m_owner_window = parent;
     // Only capture the UI request ticket on the UI thread. The worker must
     // never touch CFindReleaseDialog or its HWND.
-    if (g_discogs && g_discogs->find_release_dialog == m_dialog &&
+    if (!m_release_workflow_owner.expired() && g_discogs && g_discogs->find_release_dialog == m_dialog &&
         m_dialog && m_dialog->m_hWnd == parent)
         m_search_ticket = m_dialog->current_search_request();
 	threaded_process::g_run_modeless(this,
@@ -2020,7 +2036,7 @@ void process_release_callback::start(HWND parent) {
 
 bool process_release_callback::owner_is_current() const {
     PFC_ASSERT(core_api::is_main_thread());
-    return m_owner_window && ::IsWindow(m_owner_window) &&
+    return !m_release_workflow_owner.expired() && m_owner_window && ::IsWindow(m_owner_window) &&
         g_discogs && g_discogs->find_release_dialog == m_dialog &&
         m_dialog && m_dialog->m_hWnd == m_owner_window &&
         m_dialog->is_current_search_request(m_search_ticket);
@@ -2236,7 +2252,8 @@ void process_release_callback::on_success(HWND p_wnd) {
             // ShowWindow(SW_HIDE) can dispatch a newer selection or destroy HWND.
             std::lock_guard<std::mutex> ul(g_discogs->create_match_tracking_mutex);
             if (!owner_is_current() || g_discogs->track_matching_dialog) return false;
-            fb2k::newDialog<CTrackMatchingDialog>(core_api::get_main_window(), m_tag_writer, false);
+            fb2k::newDialog<CTrackMatchingDialog>(core_api::get_main_window(), m_tag_writer, false,
+                discogger_release_workflow_origin{m_dialog, m_owner_window, m_release_workflow_owner, m_search_ticket});
             // The native dialog constructor publishes the global pointer.
             // Require its HWND to be created before accepting the selection.
             return owner_is_current() && g_discogs->track_matching_dialog != nullptr &&

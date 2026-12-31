@@ -2,6 +2,7 @@
 #include "discogs.h"
 #include "conf.h"
 #include <memory>
+#include <cstring>
 #include "discogger_artwork_noop.h"
 #include "utils.h"
 #include "libPPUI/CListControlOwnerData.h"
@@ -440,6 +441,42 @@ struct artwork_request_settings {
 using artwork_request_ptr = std::shared_ptr<const artwork_request_settings>;
 inline artwork_request_ptr capture_artwork_request() {
     return std::make_shared<const artwork_request_settings>(CONF, CONF_MULTI_ARTWORK, CONF_ARTWORK_GUIDS);
+}
+
+// Both Write commands must apply the same conservative replacement policy.
+// Custom per-image selection can replace embedded or external images even
+// when the global overwrite option is off.
+inline bool artwork_replacement_confirmation_required(
+    const artwork_request_settings& request, Discogs::Release_ptr release,
+    bool skip, bool tag_mask_active, bool prompt_disabled) {
+    if (skip || tag_mask_active || prompt_disabled) return false;
+    const auto& c = request.config;
+    const bool custom = !(request.selection == multi_uartwork(c, release));
+    return (c.save_album_art && c.album_art_overwrite) ||
+        (c.save_artist_art && c.artist_art_overwrite) ||
+        c.embed_album_art || c.embed_artist_art || custom;
+}
+
+// Compare the entire immutable request used by the task, including outputs,
+// per-image flags and GUID order; checking global boolean options is not
+// sufficient after a modal message has pumped the UI queue.
+inline bool same_artwork_request(const artwork_request_settings& left,
+                                 const artwork_request_settings& right) {
+    const auto& a = left.config;
+    const auto& b = right.config;
+    if (a.save_album_art != b.save_album_art || a.save_artist_art != b.save_artist_art ||
+        a.embed_album_art != b.embed_album_art || a.embed_artist_art != b.embed_artist_art ||
+        a.album_art_overwrite != b.album_art_overwrite || a.artist_art_overwrite != b.artist_art_overwrite ||
+        a.album_art_fetch_all != b.album_art_fetch_all || a.artist_art_fetch_all != b.artist_art_fetch_all ||
+        std::strcmp(static_cast<const char*>(a.album_art_directory_string), static_cast<const char*>(b.album_art_directory_string)) ||
+        std::strcmp(static_cast<const char*>(a.album_art_filename_string), static_cast<const char*>(b.album_art_filename_string)) ||
+        std::strcmp(static_cast<const char*>(a.artist_art_directory_string), static_cast<const char*>(b.artist_art_directory_string)) ||
+        std::strcmp(static_cast<const char*>(a.artist_art_filename_string), static_cast<const char*>(b.artist_art_filename_string)) ||
+        left.selection.init != right.selection.init || !(left.selection == right.selection) ||
+        left.guids.get_count() != right.guids.get_count()) return false;
+    for (size_t i = 0; i < left.guids.get_count(); ++i)
+        if (!pfc::guid_equal(left.guids[i], right.guids[i])) return false;
+    return true;
 }
 
 const pfc::string8 THUMB_EXTENSION = ".png";
