@@ -1071,7 +1071,7 @@ def run(record, guards):
                     press(match,2534)
                     review=wait("edition comparison",lambda:dialog(2536))
                     values=by_id(review,2536).window_text().casefold()
-                    assert "no verified pair recorded" in values and "original assignment for this file:" not in values
+                    assert "original assignment for this file: no verified pair recorded." in values
                     close(review)
                     wait("edition review closed",match.is_enabled)
                     by_id(match,1188).post_message(245)
