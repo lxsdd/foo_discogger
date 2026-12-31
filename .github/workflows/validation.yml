@@ -26,7 +26,7 @@ on:
     inputs:
       recheck_r112:
         type: boolean
-        description: Recheck the approved R140 package without rebuilding it
+        description: Recheck the approved R150 package without rebuilding it
         default: false
       scope:
         description: Explicit sealed-package qualification scope
@@ -410,7 +410,7 @@ jobs:
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
         run: python -u scripts/public-host-live.py
 
-  r140-recheck:
+  r150-recheck:
     if: inputs.recheck_r112 && github.event_name == 'workflow_dispatch' && github.repository == 'lxsdd/foo_discogger' && github.event.repository.private == false && github.ref == 'refs/heads/chat/discogger-product-development' && github.actor == 'lxsdd' && github.sha == inputs.reviewed_sha
     runs-on: windows-latest
     permissions:
@@ -439,18 +439,20 @@ jobs:
         if: inputs.scope != 'selection' && inputs.scope != 'safety' && inputs.scope != 'matching' && inputs.scope != 'regular' && inputs.scope != 'guards'
         shell: pwsh
         env:
-          STUDIO_URL: ${{ secrets.R140_STUDIO_LINK }}
-          BASELINE_URL: ${{ inputs.scope == 'baseline' && secrets.R140_BASELINE_LINK || '' }}
+          PREVIOUS_URL: ${{ inputs.scope == 'complete' && secrets.R150_PREVIOUS_LINK || '' }}
+          STUDIO_URL: ${{ secrets.R150_STUDIO_LINK }}
+          BASELINE_URL: ${{ inputs.scope == 'baseline' && secrets.R150_BASELINE_LINK || '' }}
         run: |
           $ErrorActionPreference='Stop'
           $names = @('STUDIO')
+          if ($env:PREVIOUS_URL) { $names += 'PREVIOUS' }
           if ($env:BASELINE_URL) { $names += 'BASELINE' }
           foreach($name in $names){
             $uri=[Uri][Environment]::GetEnvironmentVariable($name+'_URL')
             if($uri.Scheme -ne 'https' -or $uri.Host -ne 'release-assets.githubusercontent.com'){throw 'Invalid delivery origin'}
             $path=Join-Path $env:RUNNER_TEMP "$name.zip"
             try { Invoke-WebRequest -Uri $uri -OutFile $path -MaximumRedirection 0 } catch { throw 'Companion download unavailable' }
-            $expected=if($name -eq 'STUDIO'){'33327e5ed6874c72c05a0c029a46b721562a9f414876e2ad0ecff47679d0e282'}else{'792fd0697f9db4ce8cc4d427423d946f3d76566d87d37d1e87b5d77a4779b3fb'}
+            $expected=if($name -eq 'PREVIOUS'){'02cd6046a80e18a79ba9646da8f82397d63a242ac0d91cf4eb857d1c9485fced'}elseif($name -eq 'STUDIO'){'33327e5ed6874c72c05a0c029a46b721562a9f414876e2ad0ecff47679d0e282'}else{'792fd0697f9db4ce8cc4d427423d946f3d76566d87d37d1e87b5d77a4779b3fb'}
             if((Get-FileHash $path).Hash -ne $expected){throw 'Companion mismatch'}
           }
       - uses: microsoft/setup-msbuild@v2
@@ -469,18 +471,18 @@ jobs:
           }
           ./validate_release_binaries.ps1
           if($LASTEXITCODE){throw 'R4 binary check'}
-      - name: Recover only the approved R140 archive from the public run
+      - name: Recover only the approved R150 archive from the public run
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          PACKAGE_KEY: ${{ secrets.R140_RECHECK_ONCE }}
+          PACKAGE_KEY: ${{ secrets.R150_RECHECK_ONCE }}
         run: |
           $ErrorActionPreference = 'Stop'
           $key = [Convert]::FromBase64String($env:PACKAGE_KEY)
           Remove-Item Env:PACKAGE_KEY
           if ($key.Length -ne 32) { throw 'No session key' }
           $buf = [Text.StringBuilder]::new()
-          gh run view 52825783255 -R lxsdd/foo_discogger --log | ForEach-Object {
+          gh run view 52933826811 -R lxsdd/foo_discogger --log | ForEach-Object {
             if ($_ -match 'SEALED_DATA (\d+) ([a-zA-Z0-9+/=]+)\s*$') {
               if ($buf.Length -ne [int]$Matches[1]) { throw 'Invalid offset' }
               [void]$buf.Append($Matches[2])
@@ -492,21 +494,24 @@ jobs:
           $cipher = [byte[]]::new($plain.Length)
           [Array]::Copy($payload,412,$cipher,0,$plain.Length)
           $aes = [Security.Cryptography.AesGcm]::new($key,16)
-          $aes.Decrypt([byte[]]$payload[384..395],$cipher,[byte[]]$payload[396..411],$plain,[Text.Encoding]::ASCII.GetBytes('fdcd74b75659651edd7f9b6f372aa68606495632'))
+          $aes.Decrypt([byte[]]$payload[384..395],$cipher,[byte[]]$payload[396..411],$plain,[Text.Encoding]::ASCII.GetBytes('d93c152eda3d2b11499b2a24d72a45423e93fa32'))
           $aes.Dispose()
           $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($plain))
-          if ($hash -ne '02CD6046A80E18A79BA9646DA8F82397D63A242AC0D91CF4EB857D1C9485FCED') { throw 'Archive mismatch' }
+          if ($hash -ne 'ACB3F40A8A8C2E5DB1F053C0B9069B05092CF3F61FFCEF5AF94235EE31F99277') { throw 'Archive mismatch' }
           $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/discogger-download"
-          [IO.File]::WriteAllBytes("$dir/foo_discogger_lxsdd_R140.fb2k-component",$plain)
-          Write-Output "R140_VERIFIED $hash"
+          [IO.File]::WriteAllBytes("$dir/foo_discogger_lxsdd_R150.fb2k-component",$plain)
+          Write-Output "R150_VERIFIED $hash"
       - name: Prepare disposable fixtures and pinned hosts
         id: ready
         run: |
           python -m pip install --quiet pywinauto==0.6.9 mutagen==1.47.0 soundfile==0.13.1 Pillow==12.2.0 psutil==7.0.0
           python candidate/scripts/r112_recheck.py
+      - name: Upgrade verified R140 profiles to sealed R150 and restart both hosts
+        if: inputs.scope == 'complete'
+        run: python -u candidate/scripts/verify_r150_upgrade.py
       - name: Run explicit qualification scope
         env:
-          R140_SCOPE: ${{ inputs.scope }}
+          R150_SCOPE: ${{ inputs.scope }}
           QA_DISC_TOKEN: ${{ secrets.FB2K_DISCOGS_QA_TOKEN }}
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
         run: python -u candidate/scripts/public-host-live.py

@@ -64,7 +64,7 @@ def run(record, guards):
     components, dbs, mirrors = pkg.native_package_layout(home,arch)
     data = pkg.unpack(root/"discogger-download"/record["file"],record["package_sha256"],
                       record["dll_sha256"],record["database_sha256"],arch)
-    coload=env.get("R140_SCOPE") in ("timing","baseline","outages")
+    coload=env.get("R150_SCOPE") in ("timing","baseline","outages")
     if coload:
         import zipfile,psutil
         prefix="x64/" if arch=="x64" else ""
@@ -207,7 +207,7 @@ def run(record, guards):
         close(main)
         proc.wait(25)
         main=start()
-        if env.get("R140_SCOPE")=="selection":
+        if env.get("R150_SCOPE")=="selection":
             account("saved")
             import http.client
             from urllib.parse import urlencode
@@ -301,7 +301,7 @@ def run(record, guards):
             close(main)
             proc.wait(25)
             return
-        if env.get("R140_SCOPE")=="safety":
+        if env.get("R150_SCOPE")=="safety":
             account("saved")
             from r112_recheck import batches
             batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot,windows)
@@ -344,7 +344,7 @@ def run(record, guards):
             assert frozen()==old
             print(arch,"R134_EXTERNAL_CUE_SAFE",flush=True)
             return
-        if env.get("R140_SCOPE")=="matching":
+        if env.get("R150_SCOPE")=="matching":
             account("saved")
             import http.client
             conn=http.client.HTTPSConnection("api.discogs.com",timeout=30)
@@ -446,13 +446,13 @@ def run(record, guards):
             proc.wait(25)
             return
         if coload:
-            rev="R140" if guards else "R124"
+            rev="R150" if guards else "R124"
             modules={Path(m.path).resolve() for m in psutil.Process(proc.pid).memory_maps() if m.path.lower().endswith(".dll")}
             for path,raw in required.items():
                 assert path.resolve() in modules and path.read_bytes()==raw, path.name
             print(arch,"R117_MODULES",rev,len(required),user.GetDpiForWindow(main.handle),flush=True)
             account("saved")
-            if env.get("R140_SCOPE")=="outages":
+            if env.get("R150_SCOPE")=="outages":
                 from r112_recheck import disconnected
                 def error_box():
                     return next((x for x in windows() if "exception" in x.window_text().lower()),None)
@@ -1003,14 +1003,12 @@ def run(record, guards):
                     return json.loads(r.read(3000000))
                 finally:
                     conn.close()
-            for artist,album,discs in [("Pink Floyd","The Wall",2),("Genesis","Platinum Collection",3)]:
-                data=public_record("/database/search?"+urlencode(dict(type="release",artist=artist,
-                    release_title=album,format="CD",per_page=50)))
+            # Reproduce both R140 layouts and independently check the later live edition.
+            for artist,album,discs,edition in [("Pink Floyd","The Wall",2,26956733),
+                    ("Genesis","Platinum Collection",3,27471576),("Pink Floyd","The Wall",2,7495241)]:
                 selected=None
                 attempts=0
-                for hit in data["results"]:
-                    if hit.get("formats") and not any(x.get("name")=="CD" and str(x.get("qty"))==str(discs) for x in hit.get("formats",[])):
-                        continue
+                for hit in [{"id":edition}]:
                     rec=public_record("/releases/"+str(hit["id"]))
                     attempts+=1
                     pieces=[t for t in rec["tracklist"] if t["type_"]=="track"]
@@ -1032,7 +1030,7 @@ def run(record, guards):
                     # File name and input order deliberately disagree with the release.
                     ordinal=(idx*7+3)%len(keys)
                     (d,i),piece=keys[ordinal],pieces[ordinal]
-                    target=folder/f"edition-{discs}-{idx:03}.flac"
+                    target=folder/f"edition-{edition}-{discs}-{idx:03}.flac"
                     duration=re.fullmatch(r"(\d+):(\d\d)",piece.get("duration",""))
                     seconds=int(duration[1])*60+int(duration[2]) if duration else 60
                     assert 0<seconds<=3600
@@ -1066,6 +1064,24 @@ def run(record, guards):
                 press(entry,1198)
                 match=wait("edition matching",lambda:dialog(2534),90)
                 time.sleep(3)
+                assert rec["id"]==edition and album.casefold() in rec["title"].casefold()
+                caption=by_id(match,1159)
+                print(arch,"R150_EDITION_STATUS",edition,caption.window_text()[:100],flush=True)
+                if edition==7495241 and "FAILED TO MATCH TRACK ORDER" in caption.window_text():
+                    press(match,2534)
+                    review=wait("edition comparison",lambda:dialog(2536))
+                    values=by_id(review,2536).window_text().casefold()
+                    assert "no verified pair recorded" in values and "original assignment for this file:" not in values
+                    close(review)
+                    wait("edition review closed",match.is_enabled)
+                    by_id(match,1188).post_message(245)
+                    wait("edition veto",lambda:caption.window_text().startswith("Direct write blocked"))
+                    assert not dialog(1175) and by_id(match,1170).is_enabled()
+                    close(match)
+                    if dialog(1083): close(dialog(1083))
+                    assert protected()==untouched_set
+                    print(arch,"R150_EDITION_VETO",edition,len(keys),flush=True)
+                    continue
                 seen=set()
                 assigned=0
                 for index in range(len(keys)):
@@ -1710,15 +1726,15 @@ def run(record, guards):
 if __name__=="__main__":
     check(re.fullmatch(r"[a-zA-Z0-9_-]{16,256}",token),"QA token unavailable")
     failed=False
-    mode=env.get("R140_SCOPE","regular")
+    mode=env.get("R150_SCOPE","regular")
     for scope in (("regular","matching","safety","selection","outages") if mode=="complete" else ("regular","outages") if mode=="regular-and-outages" else ("guards","outages") if mode=="guards-and-outages" else (mode,)):
-        env["R140_SCOPE"]=scope
+        env["R150_SCOPE"]=scope
         for row in json.loads((root/"discogger-download"/"records.json").read_text()):
             stage="install"
             try:
-                if env.get("R140_SCOPE") not in ("timing","outages","guards","matching","safety","selection"):
+                if env.get("R150_SCOPE") not in ("timing","outages","guards","matching","safety","selection"):
                     run(row,False)
-                if env.get("R140_SCOPE")!="baseline":
+                if env.get("R150_SCOPE")!="baseline":
                     run(row,True)
             except Exception as exc:
                 print(row["architecture"],"FAILED",stage,type(exc).__name__,[t.lineno for t in __import__('traceback').extract_tb(exc.__traceback__)][-6:],flush=True)
