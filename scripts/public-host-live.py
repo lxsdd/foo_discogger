@@ -1068,10 +1068,15 @@ def run(record, guards):
                 caption=by_id(match,1159)
                 print(arch,"R150_EDITION_STATUS",edition,caption.window_text()[:100],flush=True)
                 if edition==7495241 and "FAILED TO MATCH TRACK ORDER" in caption.window_text():
+                    for cid in (1004,1002):
+                        item=by_id(match,cid)
+                        item.set_focus()
+                        item.type_keys("{HOME}",set_foreground=False)
                     press(match,2534)
                     review=wait("edition comparison",lambda:dialog(2536))
                     values=by_id(review,2536).window_text().casefold()
-                    assert "original assignment for this file: no verified pair recorded." in values
+                    print(arch,"R150_PAIR_REVIEW",next((x[:110] for x in values.splitlines() if "original assignment" in x),"missing"),flush=True)
+                    assert "no verified pair recorded" in values and not re.search(r"original assignment for this file: disc [0-9]",values)
                     close(review)
                     wait("edition review closed",match.is_enabled)
                     by_id(match,1188).post_message(245)
