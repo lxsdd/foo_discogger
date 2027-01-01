@@ -229,7 +229,8 @@ public:
 		threaded_process_status& p_status, abort_callback& p_abort);
 
 	rppair_t search_amt_artist(const pfc::string8 &name, const QueryDefMap qdm_search_query, pfc::array_t<Artist_ptr> &exact_matches, pfc::array_t<Artist_ptr> &other_matches, threaded_process_status &p_status, abort_callback &p_abort,
-        discogger_search::optional_search_limit* limit_out = nullptr);
+        discogger_search::optional_search_limit* limit_out = nullptr,
+        const std::string& verified_lead = {}, bool verified_single = false);
 	Release_ptr get_release(const size_t lkey, bool bypass_is_cache = true, bool bypass = false);
 	Release_ptr get_release(const size_t lkey, threaded_process_status& p_status, abort_callback& p_abort, bool bypass_cache = false, bool throw_all = false);
 	Release_ptr get_release(const size_t, const pfc::string8& offline_artist_id, threaded_process_status &p_status, abort_callback &p_abort, bool bypass_cache = false, bool throw_all = false);

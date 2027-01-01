@@ -13,6 +13,7 @@
 #include "find_artist_list.h"
 #include "find_artist_list_ILO.h"
 #include "discogger_search_request.h"
+#include "discogger_preselection_reason.h"
 #include "discogger_preview_ownership.h"
 #include "discogger_search_transaction.h"
 #include "discogger_version_requests.h"
@@ -80,6 +81,7 @@ public:
 
 		COMMAND_ID_HANDLER(IDCANCEL, OnCancel)
 		COMMAND_ID_HANDLER(IDC_EDIT_FILTER, OnEditFilter)
+        COMMAND_HANDLER(IDC_EDIT_SEARCH, EN_CHANGE, OnSearchInputChanged)
         COMMAND_HANDLER(IDC_RELEASE_URL_TEXT, EN_CHANGE, OnReleaseEditChanged)
         COMMAND_HANDLER(IDC_RELEASE_MINI_URL_TEXT, EN_CHANGE, OnReleaseEditChanged)
 
@@ -166,7 +168,21 @@ public:
 	void apply_filter(pfc::string8 strFilter, bool force_redraw, bool force_rebuild, threaded_process_status& p_status, abort_callback& p_abort);
 
 	void SetSearchMode(SearchMode sm);
-	void SetSearchModeText(const pfc::string8 msg, bool mode_prefix = true);
+	void SetSearchModeText(const pfc::string8 msg, bool mode_prefix = true, std::uint64_t result_ticket = 0,
+        std::uint64_t* issued_publication = nullptr);
+    // Regular-component observation for an integrated edition details view.
+    // The returned literal is empty if the decision no longer matches edits.
+    const char* CurrentPreselectionExplanation() const noexcept {
+        if (m_workflow_owner.ticket().expired() || !(m_query_mode & SearchMode::AT) ||
+            (m_query_mode & SearchMode::VA)) return "";
+        return m_last_preselection.message_if_current(current_search_request(),
+            m_search_input_edit_epoch.current(), current_release_edit_request(), current_filter_request());
+    }
+    LRESULT OnSearchInputChanged(WORD, WORD, HWND control, BOOL& handled) {
+        if (control && control == m_edit_artist) m_search_input_edit_epoch.begin();
+        handled = FALSE;
+        return 0;
+    }
 	void SetSearchModeFlag(SearchMode sm, bool enabled);
 	size_t GetSearchMode();
     // Main-thread-only identity: stale modeless completions cannot replace
@@ -609,7 +625,8 @@ private:
 
 	void on_get_artist_done(cupdRelSrc updsrc, Artist_ptr& artist);
 	void on_search_artist_done(const pfc::array_t<Artist_ptr>& p_artist_exact_matches, const pfc::array_t<Artist_ptr>& p_artist_other_matches, bool append, std::pair<size_t, size_t>& out_va_cap,
-        discogger_search::optional_search_limit optional_limit = {});
+        discogger_search::optional_search_limit optional_limit = {}, pfc::string8* presented_status = nullptr,
+        std::uint64_t* presented_publication = nullptr);
     bool on_search_artist_done_if_current(std::uint64_t ticket,
         const pfc::array_t<Artist_ptr>& exact, const pfc::array_t<Artist_ptr>& other,
         bool append, std::pair<size_t, size_t>& cap,
@@ -703,6 +720,10 @@ private:
     discogger_ui::preview_owner_lifetime m_workflow_owner;
     discogger_async::search_request_epoch m_profile_request_epoch;
     discogger_async::search_request_epoch m_search_request_epoch;
+    discogger_async::search_request_epoch m_search_status_epoch; // latest status publication only
+    discogger_async::search_request_epoch m_search_input_edit_epoch;
+    discogger_async::search_request_epoch m_preselection_completion_epoch;
+    discogger_search::preselection_observation m_last_preselection;
     pfc::string8 m_dispatched_query;
     std::uint64_t m_dispatched_release_edit = 0, m_dispatched_filter = 0;
     std::uint64_t m_completed_search = 0, m_refresh_ticket = 0;

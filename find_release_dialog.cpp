@@ -16,6 +16,7 @@
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
 #include "tests/runner-live-search-telemetry.h"
 #include "discogger_preselection_probe.h"
+#include "discogger_preselection_reason.h"
 #endif
 #include "discogger_release_id.h"
 #include "discogger_artist_activation.h"
@@ -92,9 +93,10 @@ Artist_ptr ranked_query_view(const Artist_ptr& source, const QueryDefMap& query)
     if (title == query.end() || title->second.first.empty()) title = query.find("track=");
     if (!source || title == query.end() || title->second.first.empty() ||
         source->search_order_master.get_count() < 2) return source;
-    auto credit = query.find("artist=");
-    if (credit == query.end() || credit->second.first.empty()) credit = query.find("credit=");
-    const std::string artist = credit == query.end() ? "" : credit->second.first;
+    // A credit may be a performer/remixer on a compilation, not the
+    // release's display artist. Rank exact title/version in that case.
+    const auto artist_field = query.find("artist=");
+    const std::string artist = artist_field == query.end() ? "" : artist_field->second.first;
     struct entry { int priority; bool master; size_t index; };
     std::vector<entry> rows;
     size_t m=0, r=0;
@@ -506,7 +508,8 @@ void CFindReleaseDialog::SetSearchModeFlag(SearchMode sm, bool enabled) {
 	}
 }
 
-void CFindReleaseDialog::SetSearchModeText(const pfc::string8 msg, bool mode_prefix) {
+void CFindReleaseDialog::SetSearchModeText(const pfc::string8 msg, bool mode_prefix,
+    std::uint64_t result_ticket, std::uint64_t* issued_publication) {
 
 	pfc::string8 buffer;
 
@@ -521,11 +524,35 @@ void CFindReleaseDialog::SetSearchModeText(const pfc::string8 msg, bool mode_pre
 		buffer = msg;
 	}
 
+    const auto owner = m_workflow_owner.ticket();
+    const HWND dialog_window = m_hWnd;
     const HWND status_window = m_static_search_msg;
-    fb2k::inMainThread2([status_window, buffer] {
-        if (::IsWindow(status_window) &&
-            ::GetDlgCtrlID(status_window) == IDC_STATIC_FIND_REL_SEARCH_STATS)
-            uSetWindowText(status_window, buffer);
+    const auto publication = m_search_status_epoch.begin();
+    if (issued_publication) *issued_publication = publication;
+    const auto release_edit = current_release_edit_request();
+    const auto filter = current_filter_request();
+    const auto input_edit = m_search_input_edit_epoch.current();
+    pfc::string8 query;
+    if (result_ticket) query = uGetWindowText(m_edit_artist);
+    fb2k::inMainThread2([this, owner, dialog_window, status_window, publication,
+                        result_ticket, release_edit, filter, input_edit, query, buffer] {
+        // HWND and a control ID are not an instance witness. Never dereference
+        // a replaced dialog; an older queued status must not replace a newer
+        // search (even if the original native HWND was reused).
+        if (owner.expired() || !g_discogs || g_discogs->find_release_dialog != this ||
+            !::IsWindow(dialog_window) || m_hWnd != dialog_window ||
+            m_static_search_msg != status_window ||
+            !m_search_status_epoch.matches(publication) ||
+            !::IsWindow(status_window) || ::GetParent(status_window) != dialog_window ||
+            ::GetDlgCtrlID(status_window) != IDC_STATIC_FIND_REL_SEARCH_STATS)
+            return;
+        if (result_ticket && (!is_current_search_request(result_ticket) ||
+            !m_search_input_edit_epoch.matches(input_edit) ||
+            release_edit != current_release_edit_request() ||
+            filter != current_filter_request() || !::IsWindow(m_edit_artist) ||
+            !query.equals(uGetWindowText(m_edit_artist))))
+            return;
+        uSetWindowText(status_window, buffer);
     });
 }
 
@@ -600,13 +627,23 @@ bool CFindReleaseDialog::GetCustomQueryTF(pfc::string8& frm_custom_tf) {
 
 void CFindReleaseDialog::UpdateSearchModeDisplayMode(const char* artist) {
 
+    const auto owner = m_workflow_owner.ticket();
+    const HWND dialog = m_hWnd;
+    const auto live = [&]() noexcept {
+        return !owner.expired() && g_discogs && g_discogs->find_release_dialog == this &&
+            ::IsWindow(dialog) && m_hWnd == dialog;
+    };
+    if (!live()) return;
 	bool b_AT = (bool)(m_query_mode & SearchMode::AT);
 
 	::EnableWindow(m_chkbox_rolemain, !b_AT);
+    if (!live()) return;
     // A worker completion must not overwrite edits made after dispatch.
     if (artist && !::GetWindowTextLengthW(m_edit_artist) && ::GetFocus() != m_edit_artist)
         uSetWindowText(m_edit_artist, artist);
-		uSetWindowText(m_static_search_msg, GetSearchModeMsg());
+    if (!live()) return;
+    m_search_status_epoch.begin(); // synchronous status supersedes an older queued hint
+    uSetWindowText(m_static_search_msg, GetSearchModeMsg());
 }
 
 void CFindReleaseDialog::InvalidateSearchDisplay(bool list_tree) {
@@ -1498,21 +1535,54 @@ bool CFindReleaseDialog::on_search_artist_done_if_current(
     const bool restoring = ticket && ticket == m_refresh_ticket && !append &&
         m_refresh_edit == current_release_edit_request() && m_refresh_filter == current_filter_request();
     const HWND owner = m_hWnd;
-    on_search_artist_done(exact, other, append, cap, optional_limit);
-    if (!::IsWindow(owner) || !g_discogs || g_discogs->find_release_dialog != this ||
-        m_hWnd != owner || !is_current_search_request(ticket)) return true;
+    const auto owner_ticket = m_workflow_owner.ticket();
+    const auto completion = m_preselection_completion_epoch.begin();
+    const auto live = [&]() noexcept {
+        return !owner_ticket.expired() && ::IsWindow(owner) && g_discogs &&
+            g_discogs->find_release_dialog == this && m_hWnd == owner &&
+            is_current_search_request(ticket) && m_preselection_completion_epoch.matches(completion);
+    };
+    m_last_preselection = {};
+    pfc::string8 presented_status;
+    std::uint64_t presented_publication = 0;
+    on_search_artist_done(exact, other, append, cap, optional_limit, &presented_status, &presented_publication);
+    if (!live()) return true;
     if (!append) m_completed_search = ticket;
+    using reason = discogger_search::preselection_reason;
+    discogger_search::preselection_trace trace;
+    const auto observe = [&](reason failure, bool confirmed) {
+        m_last_preselection = {failure, confirmed, ticket, m_search_input_edit_epoch.current(),
+            current_release_edit_request(), current_filter_request()};
+    };
+    const auto explain = [&]() {
+        if (!live() || append || ticket == m_refresh_ticket ||
+            !(m_query_mode & SearchMode::AT) || (m_query_mode & SearchMode::VA)) return;
+        const char* message = discogger_search::preselection_message(trace.reason());
+        if (!message[0]) return;
+        observe(trace.reason(), false);
+        // The tree may have issued a more recent catalog/error/interaction
+        // status after result presentation. Keep that status intact; the
+        // reason remains available independently to the regular details view.
+        if (!m_search_status_epoch.matches(presented_publication)) return;
+        pfc::string8 hint(message);
+        if (presented_status.get_length()) hint << "  " << presented_status;
+        SetSearchModeText(hint, true, ticket);
+    };
     // Preselect only a complete, single original edition with a matching
     // individual credit. The user must still review and advance explicitly.
-    if (ticket && !append && ticket != m_refresh_ticket && optional_limit.permits_preselection() &&
-        (m_query_mode & SearchMode::AT) && !(m_query_mode & SearchMode::VA) &&
-        exact.get_count() == 1 && exact[0] && !other.get_count() &&
-        !exact[0]->master_releases.get_count() && exact[0]->releases.get_count() == 1 &&
-        m_dispatched_query.get_length() && m_dispatched_query.equals(uGetWindowText(m_edit_artist)) &&
-        m_dispatched_release_edit == current_release_edit_request() &&
-        m_dispatched_filter == current_filter_request() &&
-        !::GetWindowTextLengthW(m_edit_filter) && !::GetWindowTextLengthW(m_edit_release) &&
-        ::IsWindow(m_release_tree) && !TreeView_GetSelection(m_release_tree)) {
+    if (trace.require(ticket && !append && ticket != m_refresh_ticket, reason::nonfresh) &&
+        trace.require(optional_limit.permits_preselection(), reason::incomplete_or_ambiguous) &&
+        trace.require((m_query_mode & SearchMode::AT) && !(m_query_mode & SearchMode::VA), reason::nonindividual_query) &&
+        trace.require(exact.get_count() == 1 && exact[0], reason::exact_artist_not_unique) &&
+        trace.require(!other.get_count(), reason::alternative_artist_results) &&
+        trace.require(!exact[0]->master_releases.get_count() && exact[0]->releases.get_count() == 1, reason::multiple_editions) &&
+        trace.require(m_dispatched_query.get_length() && m_dispatched_query.equals(uGetWindowText(m_edit_artist)), reason::edited_query) &&
+        trace.require(m_dispatched_release_edit == current_release_edit_request(), reason::edited_release) &&
+        trace.require(m_dispatched_filter == current_filter_request(), reason::edited_filter) &&
+        trace.require(!::GetWindowTextLengthW(m_edit_filter), reason::filter_active) &&
+        trace.require(!::GetWindowTextLengthW(m_edit_release), reason::manual_release) &&
+        trace.require(::IsWindow(m_release_tree), reason::tree_not_ready) &&
+        trace.require(!TreeView_GetSelection(m_release_tree), reason::manual_row)) {
         const auto release = exact[0]->releases[0];
         const auto artist = m_qdm_search_query.find("artist=");
         const auto title = m_qdm_search_query.find("title=");
@@ -1521,29 +1591,42 @@ bool CFindReleaseDialog::on_search_artist_done_if_current(
             if (field.first != "artist=" && field.first != "title=" &&
                 !(field.first == "type=" && field.second.first == "all") &&
                 !field.second.first.empty()) simple = false;
-        if (simple && release && release->artists.get_count() == 1 && release->artists[0] &&
-            artist != m_qdm_search_query.end() && title != m_qdm_search_query.end() &&
-            !artist->second.first.empty() && !title->second.first.empty() &&
-            discogger_search::valid_release_id(release->id.c_str()) &&
-            stricmp_utf8(artist->second.first.c_str(),release->artists[0]->name.c_str()) == 0 &&
-            stricmp_utf8(title->second.first.c_str(),release->title.c_str()) == 0) {
+        if (trace.require(simple, reason::complex_query) &&
+            trace.require(static_cast<bool>(release), reason::invalid_release) &&
+            trace.require(release->artists.get_count() == 1 && release->artists[0], reason::nonunique_credit) &&
+            trace.require(artist != m_qdm_search_query.end() && title != m_qdm_search_query.end() &&
+                !artist->second.first.empty() && !title->second.first.empty(), reason::missing_query_fields) &&
+            trace.require(discogger_search::valid_release_id(release->id.c_str()), reason::invalid_release_id) &&
+            trace.require(stricmp_utf8(artist->second.first.c_str(),release->artists[0]->name.c_str()) == 0, reason::credit_differs) &&
+            trace.require(stricmp_utf8(title->second.first.c_str(),release->title.c_str()) == 0, reason::title_differs)) {
             const std::string id(release->id.c_str());
             const auto row = TreeView_GetRoot(m_release_tree);
-            if (row && !TreeView_GetNextSibling(m_release_tree,row) &&
-                refresh_row_id(m_release_tree,row) == L"[r" + std::wstring(id.begin(),id.end()) + L"]") {
+            if (trace.require(row && !TreeView_GetNextSibling(m_release_tree,row) &&
+                refresh_row_id(m_release_tree,row) == L"[r" + std::wstring(id.begin(),id.end()) + L"]",
+                reason::visible_tree_differs)) {
+                const auto selection_input = m_search_input_edit_epoch.current();
+                const auto selection_filter = current_filter_request();
                 TreeView_SelectItem(m_release_tree,row);
-                if (::IsWindow(owner) && g_discogs && g_discogs->find_release_dialog == this &&
-                    m_hWnd == owner && is_current_search_request(ticket) &&
-                    pfc::string8(uGetWindowText(m_edit_release)).equals(id.c_str())) {
+                const auto selection_context = [&]() noexcept {
+                    return live() && m_search_input_edit_epoch.matches(selection_input) &&
+                        selection_filter == current_filter_request();
+                };
+                if (selection_context() && pfc::string8(uGetWindowText(m_edit_release)).equals(id.c_str())) {
+                    observe(reason::none, true);
                     pfc::string8 hint("One exact match found. Check the edition before clicking Next.");
                     hint << "  [Search reads: memory " << optional_limit.memory_reads
                          << ", disk " << optional_limit.disk_reads << ", network " << optional_limit.network_reads << "]";
-                    SetSearchModeText(hint);
+                    SetSearchModeText(hint, true, ticket);
+                } else if (selection_context()) {
+                    trace.require(false, reason::selection_unconfirmed);
+                    explain();
                 }
                 return true;
             }
         }
     }
+    explain();
+    if (!live()) return true; // status publication can synchronously reenter
     if (restoring && ::IsWindow(m_release_tree) && m_dispatched_query.equals(uGetWindowText(m_edit_artist)) &&
         (!m_restore_selection.empty() || !m_restore_top.empty())) {
         m_refresh_ticket = 0;
@@ -1557,14 +1640,15 @@ bool CFindReleaseDialog::on_search_artist_done_if_current(
         const HWND tree = m_release_tree;
         if (selected && !::GetWindowTextLengthW(m_edit_release))
             TreeView_SelectItem(tree,selected);
-        if (top && ::IsWindow(tree) && ::GetParent(tree) == owner)
+        if (top && live() && ::IsWindow(tree) && ::GetParent(tree) == owner)
             ::SendMessageW(tree,TVM_SELECTITEM,TVGN_FIRSTVISIBLE,reinterpret_cast<LPARAM>(top));
     }
     return true;
 }
 
 void CFindReleaseDialog::on_search_artist_done(const pfc::array_t<Artist_ptr>& p_artist_exact_matches, const pfc::array_t<Artist_ptr>& p_artist_other_matches, bool append, std::pair<size_t, size_t>& out_va_cap,
-    discogger_search::optional_search_limit optional_limit) {
+    discogger_search::optional_search_limit optional_limit, pfc::string8* presented_status,
+    std::uint64_t* presented_publication) {
 
     // Search providers may return an allocated artist with an empty ID.
     // It is not a selectable Discogs identity: counting it as an exact hit
@@ -1664,7 +1748,8 @@ void CFindReleaseDialog::on_search_artist_done(const pfc::array_t<Artist_ptr>& p
         msg << discogger_search::preselection_probe_text(probe).c_str();
     }
 #endif
-    SetSearchModeText(msg);
+    if (presented_status) *presented_status = msg;
+    SetSearchModeText(msg, true, 0, presented_publication);
 
 	{
 		discogger_tree::scoped_tree_access guard(g_discogs->tree_locked_mutex);
@@ -2256,8 +2341,42 @@ void CFindReleaseDialog::route_artist_search(pfc::string8 artistname, bool dlgbu
 			}
 		}
 		else if (by_name && !CONF.awt_get_alt_mode() && !(by_id && b_skipping_idded)) {
+            // The real ARTIST field may contain two genuine values that the
+            // titleformat flattens into a comma-separated display string.
+            // Read only the currently selected item, capture the immutable
+            // review-only lead before dispatch, and never modify source tags.
+            std::string verified_lead;
+            bool verified_single=false;
+            if ((m_query_mode & SearchMode::AT) && m_items.get_count()==1 && m_items[0]) {
+                try {
+                    const auto credit=discogger_search::fallback_discovery_credit(
+                        m_qdm_search_query.at("artist=").first,
+                        m_qdm_search_query.at("credit=").first);
+                    file_info_impl info;
+                    if (m_items[0]->get_info(info)) {
+                        const size_t count=info.meta_get_count_by_name("ARTIST");
+                        if(count>=1&&count<=16) {
+                            std::vector<std::string> values;
+                            for(size_t n=0;n<count;++n) {
+                                const char* value=info.meta_get("ARTIST",n);
+                                values.emplace_back(value?value:"");
+                            }
+                            pfc::string8 formatted;
+                            m_items[0]->format_title(nullptr,formatted,m_artist_name_script,nullptr);
+                            verified_lead=discogger_search::verified_multivalue_lead(
+                                credit,formatted.c_str(),values);
+                            verified_single=discogger_search::verified_single_artist_name(
+                                credit,formatted.c_str(),values);
+                        }
+                    }
+                } catch(...) {
+                    // Optional evidence only. A failed metadata read does not
+                    // prevent the original structured or usual fallback search.
+                }
+            }
 			service_ptr_t<search_artist_process_callback> task =
-				new service_impl_t<search_artist_process_callback>(artistname.get_ptr(), dlgbutton, m_query_mode, m_qdm_search_query, 0);
+				new service_impl_t<search_artist_process_callback>(artistname.get_ptr(), dlgbutton, m_query_mode, m_qdm_search_query, 0,
+                    std::move(verified_lead), verified_single);
 			m_search_request_epoch.begin();
 				task->start(m_hWnd);
 		}

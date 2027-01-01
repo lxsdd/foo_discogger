@@ -11,6 +11,7 @@
 #include "tag_writer.h"
 #include "discogger_async_write_lease.h"
 #include "discogger_artist_load_ownership.h"
+#include "discogger_generation_origin.h"
 
 #include "track_matching_dialog.h"
 #include "track_matching_utils.h"
@@ -82,14 +83,17 @@ class generate_tags_task : public foo_discogs_threaded_process_callback
 {
 public:
 
-	generate_tags_task(CPreviewTagsDialog *preview_dialog, TagWriter_ptr tag_writer);
-	generate_tags_task(CTrackMatchingDialog *release_dialog, TagWriter_ptr tag_writer, bool show_preview_dialog);
+	generate_tags_task(CPreviewTagsDialog *preview_dialog, TagWriter_ptr tag_writer,
+        discogger_ui::generation_workflow_stamp workflow = {});
+	generate_tags_task(CTrackMatchingDialog *release_dialog, TagWriter_ptr tag_writer, bool show_preview_dialog,
+        discogger_ui::generation_workflow_stamp workflow = {});
 	generate_tags_task(CTagCreditDialog* credits_dialog, TagWriter_ptr tag_writer, tag_mapping_list_type* alt_mappings);
 	~generate_tags_task();
     // Reserve the existing generation lease before mutating shared preparation state.
     bool reserve_for_preparation();
     std::function<bool()> direct_current;
     std::function<void(const std::string&)> direct_status;
+    std::function<void()> workflow_complete;
     void cancel_preparation() noexcept;
 	void start();
 
@@ -100,6 +104,7 @@ private:
 	CTagCreditDialog *m_credits_dialog = nullptr;
     HWND m_owner_window = nullptr; // Captured on the UI thread.
     discogger_ui::preview_owner_ticket m_owner_ticket;
+    const discogger_ui::generation_workflow_stamp m_workflow_origin;
     bool origin_is_current() const; // UI thread only.
     bool acquire_generation();
     void release_generation() noexcept;
@@ -127,6 +132,7 @@ class write_tags_task : public foo_discogs_threaded_process_callback
 public:
     std::function<bool()> direct_current;
     std::function<void(const std::string&)> direct_status;
+    std::function<void()> workflow_complete;
     bool direct_skip_art = false;
     int prompt_flags = CONF.tag_save_flags;
     write_tags_task(TagWriter_ptr tag_writer, CPreviewTagsDialog* origin = nullptr,
@@ -157,6 +163,7 @@ public:
 	download_art_task(pfc::string8 release_id, metadb_handle_list items, bool file_match,
         discogger_write_safety::async_write_gate::lease write_lease = {}, artwork_request_ptr request = {},
         std::shared_ptr<const std::vector<std::string>> reviewed_identities = {});
+    std::function<void()> workflow_complete;
 	void start();
 
 private:
@@ -171,6 +178,7 @@ private:
     discogger_write_safety::async_write_gate::lease m_write_lease;
 
 	void safe_run(threaded_process_status &p_status, abort_callback &p_abort) override;
+    void on_success(HWND p_wnd) override;
 	void on_abort(HWND p_wnd) override;
 	void on_error(HWND p_wnd) override;
 	const char* fatal_failure_context() const override;
@@ -315,7 +323,8 @@ private:
 class search_artist_process_callback : public foo_discogs_threaded_locked_process_callback
 {
 public:
-	search_artist_process_callback(const char* search, bool dlgbutton, const int va, const QueryDefMap qdm_search_query, const int db_dc_flags);
+	search_artist_process_callback(const char* search, bool dlgbutton, const int va, const QueryDefMap qdm_search_query, const int db_dc_flags,
+        std::string verified_lead = {}, bool verified_single = false);
 	~search_artist_process_callback();
 	void start(HWND parent);
 
@@ -326,6 +335,8 @@ private:
 	bool m_dlgbutton = false;
 	const int m_va;
 	QueryDefMap m_qdm_search_query = {};
+    std::string m_verified_lead;
+    bool m_verified_single = false;
 	int m_db_dc_flags;
 
 	rppair_t m_res_searchquery = {};
@@ -486,7 +497,8 @@ private:
 class process_artwork_preview_callback : public foo_discogs_threaded_process_callback
 {
 public:
-	process_artwork_preview_callback(CTrackMatchingDialog*dialog, const Release_ptr &release, const size_t img_ndx, const bool bartist, const bool onlycache, const bool get_mibs, std::uint64_t request_version);
+	process_artwork_preview_callback(CTrackMatchingDialog*dialog, const Release_ptr &release, const size_t img_ndx, const bool bartist, const bool onlycache, const bool get_mibs, std::uint64_t request_version,
+        discogger_ui::preview_cancel_token cancel = {}, bool metadata_only = false);
 	void start(HWND parent);
 
 private:
@@ -504,6 +516,8 @@ private:
 	bool m_bartist;
 	bool m_onlycache;
 	bool m_get_mibs;
+    discogger_ui::preview_cancel_token m_cancel;
+    bool m_metadata_only;
 	std::uint64_t m_request_version;
 
 	musicbrainz_info m_musicbrainz_mibs;
@@ -518,7 +532,8 @@ private:
 class process_file_artwork_preview_callback : public foo_discogs_threaded_process_callback
 {
 public:
-	process_file_artwork_preview_callback(CTrackMatchingDialog* dialog, const Release_ptr& m_release, const metadb_handle_list items, const size_t img_ndx, const bool bartist, std::uint64_t request_version);
+	process_file_artwork_preview_callback(CTrackMatchingDialog* dialog, const Release_ptr& m_release, const metadb_handle_list items, const size_t img_ndx, const bool bartist, std::uint64_t request_version,
+        discogger_ui::preview_cancel_token cancel = {});
 	void start(HWND parent);
     ~process_file_artwork_preview_callback() override;
 
@@ -541,6 +556,7 @@ private:
 	size_t m_img_ndx;
 	bool m_bartist;
 	std::uint64_t m_request_version;
+    discogger_ui::preview_cancel_token m_cancel;
 
 	void safe_run(threaded_process_status& p_status, abort_callback& p_abort) override;
 	void on_success(HWND p_wnd) override;

@@ -172,7 +172,8 @@ void file_info_manager::read_infos_new() {
 
 void file_info_manager::write_infos(std::function<void()> after_success,
     discogger_write_safety::async_write_gate::lease write_lease,
-    bool tag_deletions_approved, std::function<void(const std::string&)> report_status) {
+    bool tag_deletions_approved, std::function<void(const std::string&)> report_status,
+    std::function<void()> verified_tags) {
     if (!write_lease) throw foo_discogs_exception("Tagging stopped: no exclusive physical write lease");
 	size_t n = 0;
 	size_t outptr = 0;
@@ -299,7 +300,8 @@ void file_info_manager::write_infos(std::function<void()> after_success,
         try {
             service_ptr_t<write_tags_completion> callback =
                 new service_impl_t<write_tags_completion>(
-                    std::move(after_success), std::move(write_lease), std::move(keep_alive), payload, std::move(report_status));
+                    std::move(after_success), std::move(write_lease), std::move(keep_alive), payload, std::move(report_status),
+                    std::move(verified_tags));
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
             extern thread_local size_t discogger_qa_writer_submissions;
             ++discogger_qa_writer_submissions;
@@ -322,8 +324,11 @@ void file_info_manager::write_infos(std::function<void()> after_success,
         begin_physical_read();
         after_success();
         if (report_status) report_status("No tag changes. Artwork request dispatched separately.");
+        // Artwork-only workflows still wait for their own verified receipt.
+        if (verified_tags) try { verified_tags(); } catch (...) {}
     } else if (report_status) {
         report_status("No tag changes - no files submitted.");
+        // An unchanged plan has no write receipt. Keep the current selection open.
     }
 }
 
@@ -404,7 +409,8 @@ void write_tags_completion::on_completion(unsigned p_code) {
         display_errors();
     } else if (callback_cleanup_error.empty()) {
         notify("Tags verified: " + std::to_string(m_write_payload->submitted_count) +
-            " file(s)." + (had_artwork ? " Check artwork separately." : ""));
+            " file(s)." + (had_artwork ? " Artwork completion pending." : ""));
+        if (m_verified_tags) try { m_verified_tags(); } catch (...) {}
     } else if (!callback_cleanup_error.empty()) {
         notify("Tag commit reported. Verification or artwork dispatch failed - inspect files.");
         const std::string message =

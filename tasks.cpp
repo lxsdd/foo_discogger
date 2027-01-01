@@ -23,6 +23,8 @@
 #include "discogger_task_completion.h"
 #include "discogger_physical_targets.h"
 #include "discogger_metadata_targets.h"
+#include "discogger_write_workflow.h"
+#include "discogger_workspace_transition.h"
 
 void foo_discogs_threaded_process_callback::run(threaded_process_status &p_status, abort_callback &p_abort) {
 	try {
@@ -70,16 +72,20 @@ void foo_discogs_threaded_process_callback::on_done(HWND p_wnd, bool p_was_abort
 	}
 }
 
-generate_tags_task::generate_tags_task(CPreviewTagsDialog *preview_dialog, TagWriter_ptr tag_writer) :
+generate_tags_task::generate_tags_task(CPreviewTagsDialog *preview_dialog, TagWriter_ptr tag_writer,
+    discogger_ui::generation_workflow_stamp workflow) :
     m_preview_dialog(preview_dialog),
     m_owner_window(preview_dialog ? preview_dialog->m_hWnd : nullptr),
     m_owner_ticket(preview_dialog ? preview_dialog->preview_owner_ticket() : discogger_ui::preview_owner_ticket{}),
+    m_workflow_origin(std::move(workflow)),
     m_show_preview_dialog(false), m_tag_writer(std::move(tag_writer)) {}
 
-generate_tags_task::generate_tags_task(CTrackMatchingDialog *track_matching_dialog, TagWriter_ptr tag_writer, bool show_preview_dialog) :
+generate_tags_task::generate_tags_task(CTrackMatchingDialog *track_matching_dialog, TagWriter_ptr tag_writer,
+    bool show_preview_dialog, discogger_ui::generation_workflow_stamp workflow) :
     m_track_matching_dialog(track_matching_dialog),
     m_owner_window(track_matching_dialog ? track_matching_dialog->m_hWnd : nullptr),
     m_owner_ticket(track_matching_dialog ? track_matching_dialog->preview_owner_ticket() : discogger_ui::preview_owner_ticket{}),
+    m_workflow_origin(std::move(workflow)),
     m_show_preview_dialog(show_preview_dialog), m_tag_writer(std::move(tag_writer)) {}
 
 generate_tags_task::generate_tags_task(CTagCreditDialog* credits_dialog, TagWriter_ptr tag_writer, tag_mapping_list_type* alt_mappings) :
@@ -103,10 +109,12 @@ bool generate_tags_task::origin_is_current() const {
         return false;
     if (m_preview_dialog)
         return !m_owner_ticket.expired() && g_discogs->preview_tags_dialog == m_preview_dialog &&
-               g_discogs->preview_tags_dialog->m_hWnd == m_owner_window;
+            discogger_ui::live_generation_origin(m_owner_ticket, m_preview_dialog,
+                g_discogs->preview_tags_dialog, m_owner_window, m_tag_writer, m_workflow_origin);
     if (m_track_matching_dialog)
         return !m_owner_ticket.expired() && g_discogs->track_matching_dialog == m_track_matching_dialog &&
-               g_discogs->track_matching_dialog->m_hWnd == m_owner_window;
+            discogger_ui::live_generation_origin(m_owner_ticket, m_track_matching_dialog,
+                g_discogs->track_matching_dialog, m_owner_window, m_tag_writer, m_workflow_origin);
     // The opaque legacy credit route has no concrete native owner type here.
     // It may not publish through a different track matching dialog.
     if (m_credits_dialog)
@@ -166,10 +174,13 @@ void generate_tags_task::start() {
         log_msg("tag generation is busy, try again later.");
         return;
     }
-    // A prior attempted write requires a fresh visible review even if the
-    // normal matching shortcut is configured to skip previews.
-    if (m_track_matching_dialog && m_tag_writer->PreviewReloadRequired())
-        m_show_preview_dialog = true;
+    // Preview is an explicit route, not a silent fallback from Write Tags.
+    // Retain the required fresh review after a previous attempted write.
+    if (m_track_matching_dialog && !m_show_preview_dialog && m_tag_writer->PreviewReloadRequired()) {
+        release_generation();
+        if (direct_status) direct_status("Review required - use Preview to reload physical tags.");
+        return;
+    }
     m_launch_started = true;
     try {
         if (m_track_matching_dialog) m_track_matching_dialog->enable(false);
@@ -270,14 +281,45 @@ void generate_tags_task::on_success(HWND p_wnd) {
 			m_track_matching_dialog->enable(true);
             if (!origin_is_current() || g_discogs->preview_tags_dialog) { on_error(p_wnd); return; }
 
-			fb2k::newDialog <CPreviewTagsDialog>(core_api::get_main_window(), m_tag_writer,
-                discogger_matching_workflow_origin{m_track_matching_dialog, m_owner_window, m_owner_ticket});
+            bool opened = false;
+            try {
+                opened = discogger_ui::transition_workspace_page(
+                    [this] { return origin_is_current(); },
+                    [this] { m_track_matching_dialog->hide_for_workspace_preview(); },
+                    [this] {
+                        if (!origin_is_current() || g_discogs->preview_tags_dialog) return false;
+                        fb2k::newDialog<CPreviewTagsDialog>(core_api::get_main_window(), m_tag_writer,
+                            discogger_matching_workflow_origin{m_track_matching_dialog, m_owner_window, m_owner_ticket});
+                        return origin_is_current() && g_discogs->preview_tags_dialog &&
+                            ::IsWindow(g_discogs->preview_tags_dialog->m_hWnd) &&
+                            g_discogs->preview_tags_dialog->IsForWriter(m_tag_writer) &&
+                            g_discogs->preview_tags_dialog->IsForMatchingOrigin(m_track_matching_dialog, m_owner_window, m_owner_ticket);
+                    },
+                    [] {}); // on_error below restores the source once and releases the generation.
 
-            if (origin_is_current() && g_discogs->preview_tags_dialog &&
-                ::IsWindow(g_discogs->preview_tags_dialog->m_hWnd) &&
-                g_discogs->preview_tags_dialog->IsForWriter(m_tag_writer) &&
-                g_discogs->preview_tags_dialog->IsForMatchingOrigin(m_track_matching_dialog, m_owner_window, m_owner_ticket))
-                m_track_matching_dialog->hide();
+            } catch (...) {
+                on_error(p_wnd);
+                throw;
+            }
+            if (!opened) { on_error(p_wnd); return; }
+            // The cover is optional and requested only after the actual
+            // Preview page owns this writer; the hidden matching page
+            // remains its original, ticket-fenced data owner.
+            if (origin_is_current() && g_discogs->preview_tags_dialog) {
+                auto* page = g_discogs->preview_tags_dialog;
+                const auto page_ticket = page->preview_owner_ticket();
+                const HWND page_window = page->m_hWnd;
+                const auto page_current = [&] {
+                    return origin_is_current() && !page_ticket.expired() &&
+                        g_discogs->preview_tags_dialog == page && ::IsWindow(page_window) &&
+                        page->m_hWnd == page_window && page->IsForWriter(m_tag_writer) &&
+                        page->IsForMatchingOrigin(m_track_matching_dialog, m_owner_window, m_owner_ticket);
+                };
+                if (page_current()) m_track_matching_dialog->request_preview_cover();
+                // A cover launch may pump messages and return to Match.
+                // Do not close its newly reopened artwork pane on that route.
+                if (page_current()) m_track_matching_dialog->finish_workspace_preview_hide();
+            }
 
 		}
 
@@ -287,15 +329,20 @@ void generate_tags_task::on_success(HWND p_wnd) {
 	else {
 
 		// No implicit write from automatic navigation or a closed preview.
-        if (!direct_current || !direct_status || !direct_current() || !m_tag_writer->ResultsReady()) {
-            if (direct_status) direct_status("No write - selection or settings changed. Review again.");
+        if (!direct_current || !direct_status || !direct_current() ||
+            !origin_is_current() || !m_tag_writer->ResultsReady()) {
+            if (direct_status && origin_is_current())
+                direct_status("No write - selection or settings changed. Review again.");
             on_error(p_wnd);
             return;
         }
         try {
             service_ptr_t<write_tags_task> task = new service_impl_t<write_tags_task>(m_tag_writer);
-            task->direct_current = direct_current;
-            task->direct_status = direct_status;
+            task->direct_current = discogger_ui::fence_direct_current(direct_current, m_workflow_origin);
+            task->direct_status = discogger_ui::fence_direct_status(direct_status, m_workflow_origin);
+            task->workflow_complete = [close=workflow_complete, workflow=m_workflow_origin]() {
+                if (workflow.current() && close) close();
+            };
             task->direct_skip_art = ::IsDlgButtonChecked(m_owner_window, IDC_CHK_SKIP_ARTWORK) == BST_CHECKED;
             task->start();
         } catch (...) {
@@ -322,7 +369,7 @@ void generate_tags_task::on_error(HWND) {
             m_preview_dialog->enable(true, true);
         } else if (origin_is_current() && m_track_matching_dialog) {
             m_track_matching_dialog->enable(true);
-            if (origin_is_current()) m_track_matching_dialog->show();
+            if (origin_is_current() && !g_discogs->preview_tags_dialog) m_track_matching_dialog->show();
         }
     } catch (...) {
         release_generation();
@@ -508,6 +555,7 @@ void write_tags_task::on_success(HWND p_wnd) {
 	// Prepare optional artwork, but never launch it until the physical tag
 	// writer reports success. The previous code launched it immediately.
 	std::function<void()> artwork_after_tags;
+    const auto completion = std::make_shared<discogger_ui::write_workflow_completion>(workflow_complete);
 	if (!m_tag_writer->tag_results_mask.size()) {
 
 		int lpskip = m_artwork_skip_flags;
@@ -575,7 +623,8 @@ void write_tags_task::on_success(HWND p_wnd) {
                 !config.album_art_fetch_all && !config.save_artist_art && !config.embed_artist_art &&
                 static_cast<const pfc::string8&>(config.album_art_directory_string).equals("$directory_path(%path%)") &&
                 static_cast<const pfc::string8&>(config.album_art_filename_string).equals("cover$ifequal(%IMAGE_NUMBER%,1,,_%IMAGE_NUMBER%)");
-            artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities, single_cover]() {
+            completion->expect_artwork();
+            artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities, single_cover, completion]() {
                 auto identities = reviewed_identities;
                 // Metadata readback remains independent of file-ID continuity.
                 // A legitimate host replacement may have persisted the requested
@@ -621,6 +670,7 @@ void write_tags_task::on_success(HWND p_wnd) {
                 }
                 service_ptr_t<download_art_task> task =
                     new service_impl_t<download_art_task>(release_id, physical_items, bfile_match, artwork_lease, artwork_request, identities);
+                task->workflow_complete = [completion]() { completion->verified_artwork(); };
                 task->start();
             };
 		}
@@ -631,7 +681,8 @@ void write_tags_task::on_success(HWND p_wnd) {
     m_tag_writer->RequireFreshPreview();
     m_tag_writer->ResetMask();
     validate_command();
-    m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved, direct_status);
+    m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved, direct_status,
+        [completion]() { completion->verified_tags(); });
     // Presentation failure after a confirmed submission cannot trigger
     // on_error/discard while the physical SDK callback still owns the data.
     try {
@@ -714,6 +765,20 @@ const char* download_art_task::fatal_failure_context() const {
         m_artwork_report = std::string(warning) + discogger_write_safety::artwork_failure_report(m_artwork_journal);
         return m_artwork_report.c_str();
     } catch (...) { return warning; }
+}
+
+void download_art_task::on_success(HWND) {
+    // Successful task return alone is not physical readback. Require a fully
+    // sealed/finished plan and terminal receipts, never close on uncertainties.
+    using state = discogger_write_safety::artwork_receipt_state;
+    const auto& entries = m_artwork_journal.entries();
+    if (!workflow_complete || errors.get_count() || !m_artwork_journal.plan_sealed() ||
+        m_artwork_journal.plan_dispatched() != m_artwork_journal.plan_size() ||
+        entries.size() < m_artwork_journal.plan_size()) return;
+    for (const auto& entry : entries)
+        if (entry.state != state::verified && entry.state != state::unchanged &&
+            entry.state != state::skipped_existing) return;
+    workflow_complete();
 }
 
 void download_art_task::on_error(HWND) {
@@ -1580,8 +1645,10 @@ void get_multi_artists_process_callback::on_abort(HWND p_wnd) {
 }
 
 
-search_artist_process_callback::search_artist_process_callback(const char* search, bool dlgbutton, const int searchmode, const QueryDefMap qdm_search_query, const int db_dc_flags)
-	: m_search(search), m_dlgbutton(dlgbutton), m_va(searchmode), m_qdm_search_query(qdm_search_query), m_db_dc_flags(db_dc_flags) {
+search_artist_process_callback::search_artist_process_callback(const char* search, bool dlgbutton, const int searchmode, const QueryDefMap qdm_search_query, const int db_dc_flags,
+    std::string verified_lead, bool verified_single)
+	: m_search(search), m_dlgbutton(dlgbutton), m_va(searchmode), m_qdm_search_query(qdm_search_query),
+      m_verified_lead(std::move(verified_lead)), m_verified_single(verified_single), m_db_dc_flags(db_dc_flags) {
 	//..
 }
 
@@ -1634,7 +1701,7 @@ void search_artist_process_callback::safe_run(threaded_process_status &p_status,
         discogger_live_search_qa::worker_advanced.fetch_add(1);
 #endif
 		m_res_searchquery = 
-				discogs_interface->search_amt_artist(m_search, m_qdm_search_query, m_artist_exact_matches, m_artist_other_matches, p_status, p_abort, &m_optional_limit);
+				discogs_interface->search_amt_artist(m_search, m_qdm_search_query, m_artist_exact_matches, m_artist_other_matches, p_status, p_abort, &m_optional_limit, m_verified_lead, m_verified_single);
 	}
 	else {
 
@@ -2053,48 +2120,9 @@ void process_release_callback::safe_run(threaded_process_status& p_status, abort
 
 		unsigned long lkey = encode_mr(0, m_release_id);
 		p_release = discogs_interface->get_release(lkey, m_offline_artist_id, p_status, p_abort);
-		if (p_release) {
+        // A release metadata request should not wait for image bytes.
+        // Art pane and optional Preview request their own selected-edition cover.
 
-			if (p_release->images.get_size() && (CONF.save_album_art || CONF.embed_album_art)) {
-				if (!p_release->images[0]->url150.get_length()) {
-
-					foo_discogs_exception ex;
-					ex << "Image URLs unavailable - Is OAuth working?";
-					add_error(ex, false);
-				}
-
-				bool has_thumb;
-				try {
-					has_thumb = discogs_interface->get_thumbnail_from_cache(p_release, false, 0, p_release->small_art,
-						p_status, p_abort);
-				}
-				catch (foo_discogs_exception& e) {
-					has_thumb = false;
-					add_error("Reading release artwork preview small album art cache", e, false);
-				}
-				catch (...) {
-					has_thumb = false;
-					foo_discogs_exception e;
-					e << "Unknown expection. ";
-					add_error("Failed operation release reading artwork preview small album art cache", e, false);
-				}
-
-				if (!has_thumb) {
-					p_status.set_item("fetching small album art...");
-					try {
-						discogs_interface->fetcher->fetch_url(p_release->images[0]->url150, "", p_release->small_art, p_abort, false);
-					}
-					catch (foo_discogs_exception& e) {
-						add_error("Fetching small album art", e, false);
-					}
-					catch (...) {
-						foo_discogs_exception e;
-						e << "Unknown exception.";
-						add_error("Failed operation Fetching small album art", e, false);
-					}
-				}
-			}
-		}
 	}
 	catch (foo_discogs_exception e) {
 		throw e;
@@ -2245,46 +2273,57 @@ void process_release_callback::on_success(HWND p_wnd) {
     // An already-open preview belongs to another selection. Do not hide
     // the search or record a history entry for a release we did not open.
     if (g_discogs->track_matching_dialog) return;
-    discogger_async::commit_release_preview_if_current(
+    const bool opened = discogger_ui::transition_workspace_page(
         [this] { return owner_is_current(); },
         [this] { m_dialog->hide(); },
         [this]() -> bool {
-            // ShowWindow(SW_HIDE) can dispatch a newer selection or destroy HWND.
+            // ShowWindow(SW_HIDE) may synchronously invalidate the origin.
+            // The existing creation mutex is retained; the transition helper
+            // does not hold a lock while restoring or hiding the source page.
             std::lock_guard<std::mutex> ul(g_discogs->create_match_tracking_mutex);
             if (!owner_is_current() || g_discogs->track_matching_dialog) return false;
             fb2k::newDialog<CTrackMatchingDialog>(core_api::get_main_window(), m_tag_writer, false,
                 discogger_release_workflow_origin{m_dialog, m_owner_window, m_release_workflow_owner, m_search_ticket});
-            // The native dialog constructor publishes the global pointer.
-            // Require its HWND to be created before accepting the selection.
-            return owner_is_current() && g_discogs->track_matching_dialog != nullptr &&
-                ::IsWindow(g_discogs->track_matching_dialog->m_hWnd);
+            auto* next = g_discogs ? g_discogs->track_matching_dialog : nullptr;
+            return owner_is_current() && next && ::IsWindow(next->m_hWnd) &&
+                next->IsForWriter(m_tag_writer) &&
+                next->IsForReleaseOrigin(m_dialog, m_owner_window, m_release_workflow_owner, m_search_ticket);
         },
-        [this, tw_release] {
-            // add_history persists SQLite state. Never run for a stale/failed preview.
-            rppair row = std::pair(std::pair(tw_release->id, tw_release->title),
-                                  std::pair("", ""));
-            m_dialog->add_history(oplog_type::release, kHistoryProccessRelease, row);
+        [this] {
+            // Never reopen the search behind another, possibly reentrant,
+            // matching page. Preserve its exact selection and query state.
+            if (owner_is_current() && !g_discogs->track_matching_dialog &&
+                !::IsWindowVisible(m_owner_window)) m_dialog->show();
         });
+    if (opened && owner_is_current()) {
+        // add_history persists SQLite state. Never run for a stale/failed page.
+        rppair row = std::pair(std::pair(tw_release->id, tw_release->title),
+                              std::pair("", ""));
+        m_dialog->add_history(oplog_type::release, kHistoryProccessRelease, row);
+    }
 }
 
 void process_release_callback::on_abort(HWND p_wnd) {
     PFC_ASSERT(core_api::is_main_thread());
-    if (owner_is_current()) m_dialog->show();
+    if (owner_is_current() && !g_discogs->track_matching_dialog &&
+        !discogger_ui::workspace_transition_active()) m_dialog->show();
 }
 
 void process_release_callback::on_error(HWND p_wnd) {
     PFC_ASSERT(core_api::is_main_thread());
-    if (owner_is_current()) m_dialog->show();
+    if (owner_is_current() && !g_discogs->track_matching_dialog &&
+        !discogger_ui::workspace_transition_active()) m_dialog->show();
 }
 
-process_artwork_preview_callback::process_artwork_preview_callback(CTrackMatchingDialog* dialog, const Release_ptr& release, const size_t img_ndx, const bool bartist, bool onlycache, bool get_mibs, std::uint64_t request_version) :
+process_artwork_preview_callback::process_artwork_preview_callback(CTrackMatchingDialog* dialog, const Release_ptr& release, const size_t img_ndx, const bool bartist, bool onlycache, bool get_mibs, std::uint64_t request_version, discogger_ui::preview_cancel_token cancel, bool metadata_only) :
 	m_dialog(dialog), m_owner_window(dialog ? dialog->m_hWnd : nullptr),
     m_completion(dialog ? dialog->preview_owner_ticket() : discogger_ui::preview_owner_ticket{}),
-    m_release(release), m_img_ndx(img_ndx), m_bartist(bartist), m_onlycache(onlycache), m_get_mibs(get_mibs), m_request_version(request_version) {
+    m_release(release), m_img_ndx(img_ndx), m_bartist(bartist), m_onlycache(onlycache), m_get_mibs(get_mibs), m_cancel(std::move(cancel)), m_metadata_only(metadata_only), m_request_version(request_version) {
 	m_musicbrainz_mibs = {};
 }
 
 void process_artwork_preview_callback::start(HWND parent) {
+    try {
 	threaded_process::g_run_modeless(this,
 		threaded_process::flag_show_item |
 		threaded_process::flag_show_delayed |
@@ -2292,9 +2331,17 @@ void process_artwork_preview_callback::start(HWND parent) {
 		parent,
 		"Processing track matching artwork preview..."
 	);
+    } catch(...) {finish_preview(false);throw;}
 }
 
+namespace {
+void check_preview_cancel(const discogger_ui::preview_cancel_token& cancel,abort_callback& abort) {
+    abort.check();
+    if(discogger_ui::preview_cancelled(cancel))throw exception_aborted();
+}
+}
 void process_artwork_preview_callback::safe_run(threaded_process_status& p_status, abort_callback& p_abort) {
+    check_preview_cancel(m_cancel,p_abort);
 	p_status.set_item("Fetching artwork preview information...");
 	
 	if (m_release) {
@@ -2307,7 +2354,9 @@ void process_artwork_preview_callback::safe_run(threaded_process_status& p_statu
 					//RELEASE MIB
 					mib_request_url = "https://www.musicbrainz.org/ws/2/url?inc=release-rels&fmt=json&resource=https://www.discogs.com/release/";
 					mib_request_url << m_release->id;
+					check_preview_cancel(m_cancel,p_abort);
 					discogs_interface->fetcher->fetch_html_simple_log(mib_request_url, "", html, p_abort);
+					check_preview_cancel(m_cancel,p_abort);
 					
 					try {
 						JSONParser jp(html);
@@ -2326,7 +2375,9 @@ void process_artwork_preview_callback::safe_run(threaded_process_status& p_statu
 						//release group mib
 						mib_request_url = "https://www.musicbrainz.org/ws/2/url?inc=release-group-rels&fmt=json&resource=https://www.discogs.com/master/";
 						mib_request_url << m_release->master_id;
+						check_preview_cancel(m_cancel,p_abort);
 						discogs_interface->fetcher->fetch_html_simple_log(mib_request_url, "", html, p_abort);
+						check_preview_cancel(m_cancel,p_abort);
 
 						try {
 							JSONParser jp(html);
@@ -2341,11 +2392,14 @@ void process_artwork_preview_callback::safe_run(threaded_process_status& p_statu
 							log_msg("Error parsing release_group MBid");
 						}
 					}
-					if (m_release->artists[0]->full_artist->id.get_length()) {
+					if (m_release->artists.get_count() && m_release->artists[0] &&
+                        m_release->artists[0]->full_artist && m_release->artists[0]->full_artist->id.get_length()) {
 						//artist mib
 						mib_request_url = "https://www.musicbrainz.org/ws/2/url?inc=artist-rels&fmt=json&resource=https://www.discogs.com/artist/";
 						mib_request_url << m_release->artists[0]->full_artist->id;
+						check_preview_cancel(m_cancel,p_abort);
 						discogs_interface->fetcher->fetch_html_simple_log(mib_request_url, "", html, p_abort);
+						check_preview_cancel(m_cancel,p_abort);
 
 						try {
 							JSONParser jp(html);
@@ -2365,15 +2419,17 @@ void process_artwork_preview_callback::safe_run(threaded_process_status& p_statu
 						//check cover artwork
 						mib_request_url = "https://musicbrainz.org/release/";
 						mib_request_url << m_musicbrainz_mibs.release << "/cover-art";
+						check_preview_cancel(m_cancel,p_abort);
 						discogs_interface->fetcher->fetch_html_simple_log(mib_request_url, "", html, p_abort);
+						check_preview_cancel(m_cancel,p_abort);
 						m_musicbrainz_mibs.coverart = html.get_length() && html.find_first("Cover Art (0)", 0) == pfc_infinite;
 					}
 				}
 				catch (network_exception) {
 					break;
 				}
-				catch (exception_aborted) {
-					break;
+				catch (const exception_aborted&) {
+                    throw;
 				}
 				catch (...) {
 					log_msg("Unhandled error parsing MBid");
@@ -2383,6 +2439,8 @@ void process_artwork_preview_callback::safe_run(threaded_process_status& p_statu
 			} while (false);
 		}
 
+        check_preview_cancel(m_cancel,p_abort);
+        if(m_metadata_only)return;
 		pfc::string8 id;
 		pfc::string8 url;
 		bool has_thumb;
@@ -2391,6 +2449,7 @@ void process_artwork_preview_callback::safe_run(threaded_process_status& p_statu
 			has_thumb = discogs_interface->get_thumbnail_from_cache(m_release, m_bartist, m_img_ndx, m_small_art,
 				p_status, p_abort);
 		}
+        catch(const exception_aborted&){throw;}
 		catch (foo_discogs_exception& e) {
 			has_thumb = false;
 			add_error("Reading artwork preview small album art cache", e, false);
@@ -2402,6 +2461,7 @@ void process_artwork_preview_callback::safe_run(threaded_process_status& p_statu
 			add_error("Failed operation reading artwork preview small album art cache", e, false);
 		}
 
+        check_preview_cancel(m_cancel,p_abort);
 		if (!has_thumb) {
 
 			if (!m_onlycache) {
@@ -2412,20 +2472,27 @@ void process_artwork_preview_callback::safe_run(threaded_process_status& p_statu
 					if (m_bartist) {
 						Artist_ptr artist;
 						size_t artist_img_ndx;
-						if (discogs_interface->img_artists_ndx_to_artist(m_release, m_img_ndx, artist, artist_img_ndx)) {
+						if (discogs_interface->img_artists_ndx_to_artist(m_release, m_img_ndx, artist, artist_img_ndx) && artist) {
 							images = artist->images;
-							if (images.get_count()) {
+							if (artist_img_ndx < images.get_count() && images[artist_img_ndx] &&
+                                images[artist_img_ndx]->url150.get_length()) {
+								check_preview_cancel(m_cancel,p_abort);
 								discogs_interface->fetcher->fetch_url(images[artist_img_ndx]->url150, "", m_small_art, p_abort, false);
+								check_preview_cancel(m_cancel,p_abort);
 							}
 						}
 					}
 					else {
 						images = m_release->images;
-						if (images.get_count()) {
+						if (m_img_ndx < images.get_count() && images[m_img_ndx] &&
+                            images[m_img_ndx]->url150.get_length()) {
+							check_preview_cancel(m_cancel,p_abort);
 							discogs_interface->fetcher->fetch_url(images[m_img_ndx]->url150, "", m_small_art, p_abort, false);
+							check_preview_cancel(m_cancel,p_abort);
 						}
 					}
 				}
+                catch(const exception_aborted&){throw;}
 				catch (foo_discogs_exception& e) {
 					add_error("Fetching artwork preview small album art", e, false);
 				}
@@ -2457,8 +2524,14 @@ bool process_artwork_preview_callback::owner_is_current() const {
 void process_artwork_preview_callback::finish_preview(bool present) {
     if (!m_completion.take() || !owner_is_current()) return;
     try {
-        if (present)
-            m_dialog->process_artwork_preview_done(m_release, m_img_ndx, m_bartist, m_request_version, m_small_art, m_musicbrainz_mibs);
+        using namespace discogger_ui;
+        const preview_slot slot{m_metadata_only?preview_job_kind::links:preview_job_kind::remote,m_img_ndx,m_bartist};
+        const bool current=m_dialog->settle_artwork_request(slot,m_cancel,present&&
+            (m_metadata_only?!m_musicbrainz_mibs.empty():m_small_art.get_count()!=0));
+        if(present&&current){
+            if(m_metadata_only)m_dialog->process_musicbrainz_links_done(m_release,m_musicbrainz_mibs);
+            else m_dialog->process_artwork_preview_done(m_release,m_img_ndx,m_bartist,m_request_version,m_small_art,m_musicbrainz_mibs);
+        }
     } catch (...) {
         if (owner_is_current()) m_dialog->pending_previews_done(1);
         throw;
@@ -2471,23 +2544,26 @@ void process_artwork_preview_callback::on_abort(HWND) { finish_preview(false); }
 void process_artwork_preview_callback::on_error(HWND) { finish_preview(false); }
 
 
-process_file_artwork_preview_callback::process_file_artwork_preview_callback(CTrackMatchingDialog* dialog, const Release_ptr& release, metadb_handle_list items, const size_t img_ndx, const bool bartist, std::uint64_t request_version) :
+process_file_artwork_preview_callback::process_file_artwork_preview_callback(CTrackMatchingDialog* dialog, const Release_ptr& release, metadb_handle_list items, const size_t img_ndx, const bool bartist, std::uint64_t request_version, discogger_ui::preview_cancel_token cancel) :
 	m_dialog(dialog), m_owner_window(dialog ? dialog->m_hWnd : nullptr),
     m_completion(dialog ? dialog->preview_owner_ticket() : discogger_ui::preview_owner_ticket{}),
     m_release(release), m_items(items), m_directory_format(CONF.album_art_directory_string.get_script()),
-    m_img_ndx(img_ndx), m_bartist(bartist), m_request_version(request_version) {
+    m_img_ndx(img_ndx), m_bartist(bartist), m_request_version(request_version), m_cancel(std::move(cancel)) {
 }
 
 void process_file_artwork_preview_callback::start(HWND parent) {
+    try {
 	threaded_process::g_run_modeless(this,
 		threaded_process::flag_show_item |
 		threaded_process::flag_show_abort,
 		parent,
 		"Processing local files track matching artwork preview..."
 	);
+    } catch(...) {finish_preview(false);throw;}
 }
 
 void process_file_artwork_preview_callback::safe_run(threaded_process_status& p_status, abort_callback& p_abort) {
+    check_preview_cancel(m_cancel,p_abort);
 	p_status.set_item("Fetching local files artwork preview information...");
 
 	if (discogger_ui::can_fetch_file_artwork_preview(static_cast<bool>(m_release), m_items.get_count())) {
@@ -2525,9 +2601,12 @@ void process_file_artwork_preview_callback::safe_run(threaded_process_status& p_
 
 			pfc::stringcvt::string_os_from_utf8 cvt_bitmap(full_path);
 			Gdiplus::Bitmap local_bitmap(cvt_bitmap.get_ptr(), false);
+            check_preview_cancel(m_cancel,p_abort);
 			m_small_art = GenerateTmpBitmapsFromRealSize(m_release->id, m_img_ndx, full_path, m_temp_file_names);
+            check_preview_cancel(m_cancel,p_abort);
 			return;
 		}
+        catch(const exception_aborted&){throw;}
 		catch (foo_discogs_exception& e) {
 			add_error("Fetching local files artwork preview small album art", e, false);
 		}
@@ -2557,7 +2636,9 @@ void process_file_artwork_preview_callback::finish_preview(bool present) {
         return;
     }
     try {
-        if (present)
+        const bool current=m_dialog->settle_artwork_request(
+            {discogger_ui::preview_job_kind::local,m_img_ndx,m_bartist},m_cancel,present);
+        if (present&&current)
             m_dialog->process_file_artwork_preview_done(m_release, m_items, m_img_ndx, m_bartist, m_request_version, m_small_art, m_temp_file_names);
     } catch (...) {
         release_images();

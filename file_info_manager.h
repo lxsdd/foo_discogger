@@ -47,6 +47,7 @@ class write_tags_completion : public completion_notify_dummy, public ErrorManage
     discogger_write_safety::write_completion_gate m_gate;
     std::function<void()> m_after_success;
     std::function<void(const std::string&)> m_report;
+    std::function<void()> m_verified_tags;
     discogger_write_safety::async_write_gate::lease m_write_lease;
     // The SDK may retain file_info pointers until this callback runs.
     std::shared_ptr<file_info_manager> m_finfo_manager;
@@ -56,8 +57,8 @@ public:
         discogger_write_safety::async_write_gate::lease write_lease,
         std::shared_ptr<file_info_manager> finfo_manager,
         std::shared_ptr<discogger_async_tag_payload> write_payload,
-        std::function<void(const std::string&)> report = {})
-        : m_after_success(std::move(after_success)), m_report(std::move(report)), m_write_lease(std::move(write_lease)),
+        std::function<void(const std::string&)> report = {}, std::function<void()> verified_tags = {})
+        : m_after_success(std::move(after_success)), m_report(std::move(report)), m_verified_tags(std::move(verified_tags)), m_write_lease(std::move(write_lease)),
           m_finfo_manager(std::move(finfo_manager)), m_write_payload(std::move(write_payload)) {}
     void on_completion(unsigned p_code) override;
 };
@@ -122,7 +123,8 @@ public:
 	// Dependent artwork must start only after the async tag write succeeds.
 	void write_infos(std::function<void()> after_success,
         discogger_write_safety::async_write_gate::lease write_lease,
-        bool tag_deletions_approved = false, std::function<void(const std::string&)> report_status = {});
+        bool tag_deletions_approved = false, std::function<void(const std::string&)> report_status = {},
+        std::function<void()> verified_tags = {});
 
 	void copy_from(file_info_manager &other, size_t index) {
 		items.add_item(other.items[index]);

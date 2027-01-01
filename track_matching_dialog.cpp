@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "tags.h"
 #include "discogger_tooltips.h"
+#include "discogger_win32_workspace.h"
 #include "tests/native_stage_timings.h"
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
 #include <future>
@@ -135,7 +136,7 @@ public:
 enum matching_form_menu_id : UINT {
     ID_URL_DC_INFO = 1000, ID_URL_LC_INFO, ID_URL_RELEASE, ID_URL_MASTER_RELEASE,
     ID_URL_ARTIST, ID_URL_ARTISTS_HEADER,
-    ID_URL_ARTISTS, ID_URL_MB_REL = 1100, ID_URL_MB_RELGRP, ID_URL_MB_COVERS, ID_URL_MB_ARTIST
+    ID_URL_ARTISTS, ID_URL_MB_REL = 1100, ID_URL_MB_RELGRP, ID_URL_MB_COVERS, ID_URL_MB_ARTIST, ID_URL_MB_LOAD
 };
 constexpr size_t matching_artist_menu_limit = ID_URL_MB_REL - ID_URL_ARTISTS;
 // The original popup owns its submenus. Release on every return/exception,
@@ -3262,17 +3263,34 @@ void CTrackMatchingDialog::add_pending_previews(size_t n) {
 	std::lock_guard<std::mutex> guard(m_mx_pending_previews_mod);
 	m_pending_previews += n;
 }
+bool CTrackMatchingDialog::preview_window_current(
+    const discogger_ui::preview_owner_ticket& owner, HWND window) const noexcept {
+    return !owner.expired() && g_discogs && g_discogs->track_matching_dialog == this &&
+        ::IsWindow(window) && m_hWnd == window;
+}
+
 //public
 void CTrackMatchingDialog::pending_previews_done(size_t n) {
-	bool completed = false;
+    PFC_ASSERT(core_api::is_main_thread());
+	bool completed = false, reveal = false;
 	{
 		std::lock_guard<std::mutex> guard(m_mx_pending_previews_mod);
 		completed = discogger_ui::complete_preview_jobs(m_pending_previews, n);
+        if (completed) {
+            reveal = m_initial_preview_reveal_pending;
+            m_initial_preview_reveal_pending = false;
+        }
 	}
 	if (completed) {
         const auto owner = preview_owner_ticket();
-		ShowWindow(SW_SHOW);
-        if (!owner.expired()) m_coord.Invalidate();
+        const HWND window = m_hWnd;
+        if (!preview_window_current(owner, window)) return;
+        // Initial readiness may show the hidden matching dialog. A later
+        // artwork-only refresh (including after navigating into Preview)
+        // must never reopen it. Explicit hide/show consumes initial reveal.
+        if (reveal) ShowWindow(SW_SHOW);
+        if (!owner.expired() && preview_window_current(owner, window))
+            m_coord.Invalidate();
 	}
 }
 
@@ -3371,6 +3389,27 @@ LRESULT CTrackMatchingDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPA
 
 		CustomFont(m_hWnd, HIWORD(m_conf.custom_font));
 
+        // Keep the normal search -> matching page in the same visual
+        // workspace before any automatic preview staging or initial show.
+        const auto workspace_owner = preview_owner_ticket();
+        const auto workspace_window = m_hWnd;
+        const auto workspace_origin = m_release_origin;
+        const auto workspace_live = [&] {
+            return !workspace_owner.expired() && g_discogs &&
+                g_discogs->track_matching_dialog == this && ::IsWindow(workspace_window) &&
+                m_hWnd == workspace_window;
+        };
+        const auto workspace_current = [&] {
+            return workspace_live() && !workspace_origin.ticket.expired() &&
+                workspace_origin.dialog && g_discogs->find_release_dialog == workspace_origin.dialog &&
+                ::IsWindow(workspace_origin.window) && workspace_origin.dialog->m_hWnd == workspace_origin.window &&
+                workspace_origin.dialog->IDD == IDD_DIALOG_FIND_RELEASE &&
+                workspace_origin.dialog->is_current_search_request(workspace_origin.search_request);
+        };
+        if (workspace_current())
+            discogger_ui::align_workspace_page(workspace_origin.window, workspace_window, workspace_current);
+        if (!workspace_live()) return FALSE;
+
 		int user_wants_skip = (int)HIWORD(m_conf.album_art_skip_default_cust);
 
 		bool buser_skip_artwork = (user_wants_skip & ARTSAVE_SKIP_USER_FLAG) != 0;
@@ -3408,77 +3447,19 @@ LRESULT CTrackMatchingDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPA
 		HWND hwndControl = GetDlgItem(IDC_BTN_PREVIEW_TAGS);
 		SendMessage(m_hWnd, WM_NEXTDLGCTL, (WPARAM)hwndControl, TRUE);
 
-		size_t cartist_art = 0;
-
-		for (auto wra : m_tag_writer->GetArtists()) {
-			cartist_art += discogger_ui::artist_artwork_count(wra);
-		}
-
-		if (CONF_MULTI_ARTWORK.isEmpty() || m_tag_writer->GetArtCount(art_src::alb) > kMax_Artwork ||
-			cartist_art > kMax_Artwork) {
-
-			HWND hwndBtn = uGetDlgItem(IDC_CHK_MNG_ARTWORK);
-			::EnableWindow(hwndBtn, FALSE);
-
-			m_tristate.Init(m_tristate.GetState()/*BST_CHECKED*/, FALSE);
-			preview_job pj(false, 0, false, false, false);
-			m_vpreview_jobs.emplace_back(std::move(pj));
-		}
-		else {
-
-			bool get_mibs = !(m_conf.skip_mng_flag & SkipMng::BRAINZ_ID_FETCH);
-
-			// * REQUEST 
-
-			for (size_t it = 0; it < m_tag_writer->GetArtCount(art_src::alb); it++) {
-				preview_job pj(false, it, false, it != 0, it == 0 && get_mibs);
-				m_vpreview_jobs.emplace_back(std::move(pj));
-			}
-			size_t acc_ndx = 0;
-			for (auto wra : m_tag_writer->GetArtists()) {
-				const size_t artist_images = discogger_ui::artist_artwork_count(wra);
-				for (size_t it = 0; it < artist_images; it++) {
-					preview_job pj(false, acc_ndx + it, true, it != 0, false);
-					m_vpreview_jobs.emplace_back(std::move(pj));
-				}
-				acc_ndx += artist_images;
-			}
-			// 0 front, 1 back, 3 disk, 2 artist
-			for (size_t i = 0; i < album_art_ids::num_types(); i++) {
-				preview_job pj;
-				if (i == 2) {
-					pj =  preview_job(true, 3, false, true, false);
-				}
-				else if (i == 3) {
-					pj = preview_job(true, 2, false, true, false);
-				}
-				else {
-					pj = preview_job(true, i, false, true, false);
-				}
-				m_vpreview_jobs.emplace_back(std::move(pj));
-			}
-		}
-
-		m_pending_previews = m_vpreview_jobs.size();
-
-		if (!m_pending_previews) {
-			//no jobs to request, show dialog
-			ShowWindow(SW_SHOW);
-			return FALSE;
-		}
-
-		{
-			// All initial jobs are already counted. Dispatch without holding the
-			// completion mutex: a task may finish synchronously in start().
-			for (const auto& w : m_vpreview_jobs) {
-				if (w.isfile) {
-					request_file_preview(w.index_art, w.artist_art);
-				}
-				else {
-					request_preview(w.index_art, w.artist_art, w.only_cache, w.get_mibs);
-				}
-			}
-		}
+        size_t cartist_art = 0;
+        for (auto wra : m_tag_writer->GetArtists())
+            cartist_art += discogger_ui::artist_artwork_count(wra);
+        if (CONF_MULTI_ARTWORK.isEmpty() || m_tag_writer->GetArtCount(art_src::alb) > kMax_Artwork ||
+            cartist_art > kMax_Artwork) {
+            ::EnableWindow(uGetDlgItem(IDC_CHK_MNG_ARTWORK), FALSE);
+            m_tristate.Init(m_tristate.GetState(), FALSE);
+        }
+        // Track matching and direct Write Tags do not require any artwork
+        // download/cache decode or MusicBrainz query. The selected edition
+        // is already loaded; publish controls immediately.
+        m_initial_preview_reveal_pending = false;
+        ShowWindow(SW_SHOW);
 	}
 	return FALSE;
 }
@@ -3553,6 +3534,8 @@ LRESULT CTrackMatchingDialog::OnCheckManageArtwork(WORD wNotifyCode, WORD wID, H
 			bool bfirstrun = m_coord.Show();
 
 			::ShowScrollBar(uGetDlgItem(IDC_UI_DC_ARTWORK_LIST), SB_HORZ, FALSE);
+            if (bmanaged) start_artwork_previews();
+            else m_lazy_previews.close_artwork();
 		}
 	}
 	return FALSE;
@@ -3607,21 +3590,93 @@ void CTrackMatchingDialog::match_message_update(pfc::string8 local_msg) {
 	}
 }
 
-void CTrackMatchingDialog::request_preview(size_t img_ndx, bool artist_art, bool onlycache, bool get_mibs) {
-	service_ptr_t<process_artwork_preview_callback> task =
-		new service_impl_t<process_artwork_preview_callback>(this, m_tag_writer->GetRelease(), img_ndx, artist_art, onlycache, get_mibs,
-			m_remote_preview_versions.next(img_ndx, artist_art));
-	task->start(m_hWnd);
+void CTrackMatchingDialog::start_artwork_previews() {
+    if (!m_tag_writer || !m_tag_writer->GetRelease() || get_mode()!=lsmode::art ||
+        !::IsWindowEnabled(uGetDlgItem(IDC_CHK_MNG_ARTWORK))) return;
+    m_lazy_previews.open_artwork();
+    size_t artist_images=0;
+    for(const auto& artist : m_tag_writer->GetArtists())
+        artist_images+=discogger_ui::artist_artwork_count(artist);
+    const auto jobs=discogger_ui::artwork_pane_jobs(m_tag_writer->GetArtCount(art_src::alb),
+        artist_images,album_art_ids::num_types());
+    const auto owner=preview_owner_ticket();
+    const HWND window=m_hWnd;
+    for(const auto& job:jobs){
+        if(owner.expired()||!preview_window_current(owner,window)||get_mode()!=lsmode::art) break;
+        if(job.slot.kind==discogger_ui::preview_job_kind::local)
+            request_file_preview(job.slot.index,job.slot.artist);
+        else request_preview(job.slot.index,job.slot.artist,!job.network);
+    }
 }
-
-void CTrackMatchingDialog::request_file_preview(size_t img_ndx, bool artist_art) {
-	service_ptr_t<process_file_artwork_preview_callback> file_art_task =
-		new service_impl_t<process_file_artwork_preview_callback>(this,
-			m_tag_writer->GetRelease(), m_tag_writer->m_finfo_manager->items, img_ndx, artist_art,
-			m_file_preview_versions.next(img_ndx, artist_art));
-	file_art_task->start(m_hWnd);
+void CTrackMatchingDialog::request_preview(size_t img_ndx, bool artist_art, bool onlycache,
+    bool explicit_request, bool preview_cover) {
+    using namespace discogger_ui;
+    const preview_slot slot{preview_job_kind::remote,img_ndx,artist_art};
+    const auto owner=preview_owner_ticket();
+    const HWND window=m_hWnd;
+    preview_cancel_token token;
+    try {
+        token=m_lazy_previews.begin(slot,!onlycache,explicit_request,preview_cover);
+        if(!token)return;
+        service_ptr_t<process_artwork_preview_callback> task=
+            new service_impl_t<process_artwork_preview_callback>(this,m_tag_writer->GetRelease(),
+                img_ndx,artist_art,onlycache,false,m_remote_preview_versions.next(img_ndx,artist_art),token);
+        add_pending_previews(1);
+        task->start(window); // worker settles once even if launch throws
+    } catch(...) {
+        if(token&&!owner.expired()&&preview_window_current(owner,window)) m_lazy_previews.complete(slot,token,false);
+        log_msg("Artwork preview could not be launched; use Fetch artwork to retry.");
+    }
 }
-
+void CTrackMatchingDialog::request_file_preview(size_t img_ndx, bool artist_art, bool explicit_refresh) {
+    using namespace discogger_ui;
+    const preview_slot slot{preview_job_kind::local,img_ndx,artist_art};
+    const auto owner=preview_owner_ticket();
+    const HWND window=m_hWnd;
+    preview_cancel_token token;
+    try {
+        token=m_lazy_previews.begin(slot,false,explicit_refresh);
+        if(!token)return;
+        service_ptr_t<process_file_artwork_preview_callback> task=
+            new service_impl_t<process_file_artwork_preview_callback>(this,m_tag_writer->GetRelease(),
+                m_tag_writer->m_finfo_manager->items,img_ndx,artist_art,
+                m_file_preview_versions.next(img_ndx,artist_art),token);
+        add_pending_previews(1);
+        task->start(window);
+    } catch(...) {
+        if(token&&!owner.expired()&&preview_window_current(owner,window))m_lazy_previews.complete(slot,token,false);
+        log_msg("Local artwork preview could not be launched.");
+    }
+}
+void CTrackMatchingDialog::request_preview_cover() {
+    if(m_tag_writer&&m_tag_writer->GetRelease()&&m_tag_writer->GetArtCount(art_src::alb))
+        request_preview(0,false,false,false,true);
+}
+void CTrackMatchingDialog::request_musicbrainz_links() {
+    using namespace discogger_ui;
+    if(!m_tag_writer||!m_tag_writer->GetRelease()||
+        (CONF.skip_mng_flag & SkipMng::BRAINZ_ID_FETCH))return;
+    const preview_slot slot{preview_job_kind::links,0,false};
+    const auto owner=preview_owner_ticket();
+    const HWND window=m_hWnd;
+    preview_cancel_token token;
+    try {
+        token=m_lazy_previews.begin(slot,true,true);
+        if(!token)return;
+        service_ptr_t<process_artwork_preview_callback> task=
+            new service_impl_t<process_artwork_preview_callback>(this,m_tag_writer->GetRelease(),
+                0,false,true,true,0,token,true);
+        add_pending_previews(1);
+        task->start(window);
+    } catch(...) {
+        if(token&&!owner.expired()&&preview_window_current(owner,window))m_lazy_previews.complete(slot,token,false);
+        log_msg("MusicBrainz link lookup could not be launched.");
+    }
+}
+void CTrackMatchingDialog::process_musicbrainz_links_done(const Release_ptr& requested_release,musicbrainz_info mibs) {
+    if(m_tag_writer&&requested_release&&requested_release==m_tag_writer->GetRelease())
+        m_musicbrainz_mibs=mibs;
+}
 void CTrackMatchingDialog::process_artwork_preview_done(const Release_ptr& requested_release, size_t img_ndx, bool artist_art, std::uint64_t request_version, const MemoryBlock& callback_small_art, musicbrainz_info musicbrainz_mibs) {
 	// A completed worker may belong to a release that is no longer selected.
 	if (!m_remote_preview_versions.matches(img_ndx, artist_art, request_version) ||
@@ -3634,7 +3689,16 @@ void CTrackMatchingDialog::process_artwork_preview_done(const Release_ptr& reque
 
 	HWND lvlist = uGetDlgItem(IDC_UI_DC_ARTWORK_LIST);
 	art_src art_source = artist_art ? art_src::art : art_src::alb;
-	bool res = m_coord.show_artwork_preview(img_ndx, art_source, callback_small_art);
+    const auto owner=preview_owner_ticket();
+    const HWND window=m_hWnd;
+    const auto writer=m_tag_writer;
+    m_coord.show_artwork_preview(img_ndx,art_source,callback_small_art);
+    if(artist_art||img_ndx!=0||owner.expired()||!preview_window_current(owner,window)||
+        m_tag_writer!=writer)return;
+    auto* preview=g_discogs->preview_tags_dialog;
+    if(preview&&::IsWindow(preview->m_hWnd)&&preview->IsForWriter(writer)&&
+        preview->IsForMatchingOrigin(this,window,owner))
+        preview->refresh_cover_from_cache();
 }
 
 void CTrackMatchingDialog::process_file_artwork_preview_done(const Release_ptr& requested_release, const metadb_handle_list& requested_items, size_t img_ndx, bool artist_art, std::uint64_t request_version, imgpairs& callback_pair_hbitmaps, std::pair<pfc::string8, pfc::string8> temp_file_names) {
@@ -3672,7 +3736,6 @@ void CTrackMatchingDialog::process_download_art_paths_done(pfc::string8 callback
 
 	size_t img_lv_ndx;
 	size_t img_type;
-	size_t cjobs = 0;
 
 	for (size_t i = 0; i < saved_mask.size(); i++) {
 
@@ -3703,22 +3766,22 @@ void CTrackMatchingDialog::process_download_art_paths_done(pfc::string8 callback
 					if (!refresh_mask.get(img_ndx)) {
 						refresh_mask.set(img_ndx, true);
 						refresh_mask_types.set(img_ndx, img_type == 2);
-						++cjobs;
 					}
 				}
 			}
 		}
 	}
 
-	// Reserve completions before dispatch; add_pending_previews owns its mutex.
-	// Never hold that mutex while a preview task may call back synchronously.
-	add_pending_previews(cjobs);
+    // Each admitted local slot owns one completion reservation.
+    const auto owner = preview_owner_ticket();
+    const HWND window = m_hWnd;
 
 	size_t true_pos = refresh_mask.find_first(true, 0, refresh_mask.size());
 	while (true_pos < refresh_mask.size()) {
+        if (owner.expired() || !preview_window_current(owner, window)) break;
 
 		//note: dlg owns these processes
-		request_file_preview(true_pos, refresh_mask_types.get(true_pos));
+		request_file_preview(true_pos, refresh_mask_types.get(true_pos), true);
 		true_pos = refresh_mask.find_first(true, true_pos + 1, refresh_mask.size());
 	}
 }
@@ -3877,6 +3940,7 @@ bool CTrackMatchingDialog::generate_track_mappings(track_mappings_list_type &tra
 	return true;
 }
 LRESULT CTrackMatchingDialog::OnButtonBack(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
+    if (discogger_ui::workspace_transition_active()) return TRUE;
     const auto owner = preview_owner_ticket();
     const auto window = m_hWnd;
     const auto live = [&]() noexcept {
@@ -4170,6 +4234,16 @@ LRESULT CTrackMatchingDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, 
         }
         return values;
     };
+    // Commit the checkbox and other local preferences before capturing
+    // their approval identity; reentry during save must not bind a new owner.
+    const auto before_save_rules = rules();
+    const auto before_save_skip = IsDlgButtonChecked(IDC_CHK_SKIP_ARTWORK);
+    pushcfg();
+    if (!live() || rules() != before_save_rules ||
+        IsDlgButtonChecked(IDC_CHK_SKIP_ARTWORK) != before_save_skip) {
+        task->cancel_preparation();
+        return TRUE;
+    }
     const auto saved = rules();
     const auto saved_artwork = capture_artwork_request();
     const auto saved_release = writer->GetRelease();
@@ -4206,13 +4280,18 @@ LRESULT CTrackMatchingDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, 
         enable(true);
         if (live()) uSetDlgItemText(window, IDC_STATIC_MATCH_TRACKS_MSG, text.c_str());
     };
+    // A verified physical write does not authorize closing a newly edited
+    // draft in the same still-live matching window.
+    const auto completion_current = task->direct_current;
+    task->workflow_complete = [this, live, completion_current]() {
+        if (live() && completion_current && completion_current() && live()) destroy_all();
+    };
     if (!task->direct_current()) {
         task->cancel_preparation();
         task->direct_status("Direct write blocked - check the edition and track matches in Preview.");
         return TRUE;
     }
     writer->ResetMask();
-    pushcfg();
 
 	try {
 		task->start();
@@ -4540,6 +4619,7 @@ bool CTrackMatchingDialog::context_menu_form(HWND wnd, LPARAM lParamPos) {
 			bool hasMib_ReleaseGroup = m_musicbrainz_mibs.release_group.get_length();
 			bool hasMib_CoverArt = m_musicbrainz_mibs.coverart;
 			bool hasMib_Artist = m_musicbrainz_mibs.artist.get_length();
+            uAppendMenu(menu, MF_STRING, ID_URL_MB_LOAD, "Load MusicBrainz links");
 			uAppendMenu(menu, MF_STRING | (!hasMib_Release ? MF_DISABLED | MF_GRAYED : 0), ID_URL_MB_REL, "Web MusicBrainz re&lease page");
 			uAppendMenu(menu, MF_STRING | (!hasMib_ReleaseGroup ? MF_DISABLED | MF_GRAYED : 0), ID_URL_MB_RELGRP, "Web MusicBrainz release-&group page");
 			uAppendMenu(menu, MF_STRING | (!hasMib_CoverArt ? MF_DISABLED | MF_GRAYED : 0), ID_URL_MB_COVERS, "Web MusicBrainz co&verart page");
@@ -4582,6 +4662,10 @@ bool CTrackMatchingDialog::context_menu_form(HWND wnd, LPARAM lParamPos) {
             if (hasArtist) url << "https://www.discogs.com/artist/" << artist_id;
 			break;
 		}
+        case ID_URL_MB_LOAD: {
+            request_musicbrainz_links();
+            break;
+        }
 		case ID_URL_MB_REL: {
 			url << "https://musicbrainz.org/release/" << m_musicbrainz_mibs.release;
 			break;
@@ -4920,6 +5004,7 @@ bool CTrackMatchingDialog::context_menu_track_switch(HWND wnd, POINT point, bool
 		size_t chk = perm_selection[0];
 
 		size_t added = 0;
+        std::vector<preview_job> selected_jobs;
 
 		for (size_t i = 0; i < citems; i++) {
 
@@ -4930,19 +5015,22 @@ bool CTrackMatchingDialog::context_menu_track_switch(HWND wnd, POINT point, bool
 					album_artist_ndx -= m_tag_writer->GetArtCount(art_src::alb);
 				}
 				preview_job pj(false, album_artist_ndx, !are_albums.get(i), false, false);
-				m_vpreview_jobs.emplace_back(std::move(pj));
+				selected_jobs.emplace_back(std::move(pj));
 				++added;
 			}
 		}
 
 		if (added)
 		{
-			// The counter is reserved before any task starts; do not recursively
-			// acquire its mutex or hold it across a synchronous callback.
-			add_pending_previews(added);
+            // Each admitted selected slot owns one completion reservation.
+            const auto owner = preview_owner_ticket();
+            const HWND window = m_hWnd;
 
-			for (auto it = m_vpreview_jobs.rbegin(); it - m_vpreview_jobs.rbegin() < added; it++) {
-				request_preview(it->index_art, it->artist_art, false, false);
+            // Preserve previous reverse dispatch order without appending
+            // every refresh to persistent native window state.
+			for (auto it = selected_jobs.rbegin(); it != selected_jobs.rend(); ++it) {
+                if (owner.expired() || !preview_window_current(owner, window)) break;
+				request_preview(it->index_art, it->artist_art, false, true);
 			}
 		}
 
@@ -5210,27 +5298,51 @@ void CTrackMatchingDialog::init_track_matching_dialog() {
 
 void CTrackMatchingDialog::show(const int skip_tristate) {
 
+    m_initial_preview_reveal_pending = false;
 	::CheckDlgButton(m_hWnd, IDC_CHK_SKIP_ARTWORK, skip_tristate);
-	MyCDialogImpl::show();
+	const auto owner=preview_owner_ticket();
+    const HWND window=m_hWnd;
+    MyCDialogImpl::show();
+    if(!owner.expired()&&preview_window_current(owner,window)&&get_mode()==lsmode::art)
+        start_artwork_previews();
 }
 
 //override
 void CTrackMatchingDialog::show() {
 
+    m_initial_preview_reveal_pending = false;
 	m_conf = CConf(CONF);
 
 	init_track_matching_dialog();
-	MyCDialogImpl::show();
+    const auto owner=preview_owner_ticket();
+    const HWND window=m_hWnd;
+    MyCDialogImpl::show();
+    if(!owner.expired()&&preview_window_current(owner,window)&&get_mode()==lsmode::art)
+        start_artwork_previews();
 
 }
 
 //override
+void CTrackMatchingDialog::finish_workspace_preview_hide() noexcept {
+    m_lazy_previews.close_artwork();
+    m_lazy_previews.cancel_links();
+}
+void CTrackMatchingDialog::hide_for_workspace_preview() {
+    // Defer artwork cancellation until successful Preview publication.
+    // The existing cover job can then be promoted/coalesced, not restarted.
+    m_initial_preview_reveal_pending = false;
+    MyCDialogImpl::hide();
+}
 void CTrackMatchingDialog::hide() {
+    m_initial_preview_reveal_pending = false;
+    finish_workspace_preview_hide();
 	MyCDialogImpl::hide();
 
 }
 
 void CTrackMatchingDialog::go_back() {
+    discogger_ui::workspace_navigation_scope navigation;
+    if (!navigation.acquired()) return;
     const auto owner = preview_owner_ticket();
     const auto window = m_hWnd;
     const auto writer = m_tag_writer;
@@ -5262,13 +5374,19 @@ void CTrackMatchingDialog::go_back() {
     if (dlg_release_id.get_length()) {
         origin.dialog->SetItems(items);
         if (!original()) { close_current(); return; }
-        HWND release_url_edit = ::GetDlgItem(origin.window, IDC_RELEASE_URL_TEXT);
+        HWND release_url_edit = ::GetDlgItem(origin.window,
+            origin.dialog->IDD == IDD_DIALOG_FIND_RELEASE_MINI ? IDC_RELEASE_MINI_URL_TEXT : IDC_RELEASE_URL_TEXT);
         uSetWindowText(release_url_edit, dlg_release_id.get_ptr());
         if (!original()) { close_current(); return; }
         if (!dlg_artist_id.get_length()) next_default = IDC_BTN_SEARCH;
     }
     HWND hwnd_next_default = ::GetDlgItem(origin.window, next_default);
     uSendMessage(origin.window, WM_NEXTDLGCTL, (WPARAM)hwnd_next_default, TRUE);
+    if (!original()) { close_current(); return; }
+    if (origin.dialog->IDD == IDD_DIALOG_FIND_RELEASE)
+        discogger_ui::align_workspace_page(window, origin.window, original);
+    if (!original()) { close_current(); return; }
+    hide();
     if (!original()) { close_current(); return; }
     origin.dialog->show();
     close_current();
@@ -5315,7 +5433,9 @@ void CTrackMatchingDialog::destroy_all() {
 
 LRESULT CTrackMatchingDialog::OnDestroy(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam*/, BOOL& /*bHandled*/) {
     // Invalidate before any reentrant teardown, not only after C++ deletion.
+    m_lazy_previews.cancel_all();
     m_preview_owner.close();
+    m_initial_preview_reveal_pending = false;
 
 	m_coord.PullConf(lsmode::tracks_ui, true, &m_conf);
 	m_coord.PullConf(lsmode::tracks_ui, false, &m_conf);

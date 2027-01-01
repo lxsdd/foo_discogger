@@ -1,5 +1,6 @@
 #pragma once
 #include "discogger_preview_ownership.h"
+#include "discogger_lazy_artwork.h"
 #include "resource.h"
 #if defined(DISCOGGER_RUNNER_MEDIA_QA)
 #include <functional>
@@ -90,6 +91,13 @@ public:
         return m_preview_owner.ticket();
     }
     bool IsForWriter(const TagWriter_ptr& writer) const noexcept { return m_tag_writer == writer; }
+    bool IsForReleaseOrigin(CFindReleaseDialog* dialog, HWND window,
+        const discogger_ui::preview_owner_ticket& ticket, std::uint64_t request) const noexcept {
+        return !m_preview_owner.ticket().expired() && !ticket.expired() && !m_release_origin.ticket.expired() &&
+            m_release_origin.dialog == dialog && m_release_origin.window == window &&
+            m_release_origin.search_request == request &&
+            !ticket.owner_before(m_release_origin.ticket) && !m_release_origin.ticket.owner_before(ticket);
+    }
 	virtual BOOL PreTranslateMessage(MSG* pMsg) override {
 		return ::IsDialogMessage(m_hWnd, pMsg);
 	}
@@ -135,11 +143,10 @@ public:
 		DLGRESIZE_CONTROL(IDC_STATIC_MATCH_TRACKING_REL_NAME, DLSZ_SIZE_X)
 		DLGRESIZE_CONTROL(IDC_STATIC_MATCH_TRACKS_MSG, DLSZ_SIZE_X | DLSZ_MOVE_Y)
         DLGRESIZE_CONTROL(IDC_BTN_MATCH_REVIEW, DLSZ_MOVE_X | DLSZ_MOVE_Y)
-		DLGRESIZE_CONTROL(IDC_BTN_WRITE_ARTWORK, DLSZ_MOVE_X)
-		DLGRESIZE_CONTROL(IDC_CHK_ARTWORK_FILEMATCH, DLSZ_MOVE_X)
-		DLGRESIZE_CONTROL(IDC_BTN_PREVIEW_TAGS, DLSZ_MOVE_X)
-		DLGRESIZE_CONTROL(IDC_BTN_WRITE_TAGS, DLSZ_MOVE_X)
-		DLGRESIZE_CONTROL(IDC_BTN_BACK, DLSZ_MOVE_X)
+		DLGRESIZE_CONTROL(IDC_BTN_WRITE_ARTWORK, DLSZ_MOVE_X | DLSZ_MOVE_Y)
+		DLGRESIZE_CONTROL(IDC_BTN_PREVIEW_TAGS, DLSZ_MOVE_X | DLSZ_MOVE_Y)
+		DLGRESIZE_CONTROL(IDC_BTN_WRITE_TAGS, DLSZ_MOVE_X | DLSZ_MOVE_Y)
+		DLGRESIZE_CONTROL(IDC_BTN_BACK, DLSZ_MOVE_Y)
 	END_DLGRESIZE_MAP()
 
 	void DlgResize_UpdateLayout(int cxWidth, int cyHeight) {
@@ -197,10 +204,20 @@ public:
 	void show(const int skip_tristate);
 	void show() override;
 	void hide() override;
+    void hide_for_workspace_preview();
+    void finish_workspace_preview_hide() noexcept;
 
 	size_t get_art_perm_selection(HWND hwndList, bool flagselected, const size_t max_items, pfc::array_t<t_uint8>& outmask, bit_array_bittable& are_albums);
-	void request_preview(size_t img_ndx, bool artist_art, bool onlycache, bool get_mibs = false);
-	void request_file_preview(size_t img_ndx, bool artist_art);
+	void request_preview(size_t img_ndx, bool artist_art, bool onlycache,
+        bool explicit_request = false, bool preview_cover = false);
+    void request_preview_cover();
+    void request_musicbrainz_links();
+    void process_musicbrainz_links_done(const Release_ptr& requested_release, musicbrainz_info mibs);
+    bool settle_artwork_request(discogger_ui::preview_slot slot,
+        const discogger_ui::preview_cancel_token& token, bool ready) noexcept {
+        return m_lazy_previews.complete(slot,token,ready);
+    }
+	void request_file_preview(size_t img_ndx, bool artist_art, bool explicit_refresh = false);
 
 	void process_artwork_preview_done(const Release_ptr& requested_release, size_t img_ndx, bool artist_art, std::uint64_t request_version, const MemoryBlock& callback_mb, musicbrainz_info musicbrainz_mibs);
 	void process_file_artwork_preview_done(const Release_ptr& requested_release, const metadb_handle_list& requested_items, size_t img_ndx, bool artist_art, std::uint64_t request_version, imgpairs& callback_pair_hbitmaps, std::pair<pfc::string8, pfc::string8> temp_file_names);
@@ -282,8 +299,13 @@ private:
 	discogger_ui::preview_request_versions m_remote_preview_versions;
 	size_t m_pending_previews = 0;
 	std::mutex m_mx_pending_previews_mod;
-	std::vector<preview_job> m_vpreview_jobs;
+    // UI-thread only: only the initial hidden-load batch may reveal this
+    // window, once. Runtime refresh completions cannot change visibility.
+    bool m_initial_preview_reveal_pending = false;
+    discogger_ui::lazy_artwork_requests m_lazy_previews;
+    void start_artwork_previews();
 	void add_pending_previews(size_t n);
+    bool preview_window_current(const discogger_ui::preview_owner_ticket& owner, HWND window) const noexcept;
 	TagWriter_ptr m_tag_writer;
 
 	size_t m_tw_index = 0;

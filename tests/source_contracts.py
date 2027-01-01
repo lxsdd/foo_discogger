@@ -652,15 +652,15 @@ assert "stable_write_copies<file_info_impl> staged_infos" in header
 assert "std::shared_ptr<discogger_async_tag_payload> m_write_payload;" in header
 assert "m_write_payload(std::move(write_payload))" in header
 assert "payload->infos_to_write[outptr] = payload->staged_infos.append_copy(wrapper->info);" in manager
-assert "std::move(keep_alive), payload, std::move(report_status));" in manager
+assert "std::move(keep_alive), payload, std::move(report_status),\n                    std::move(verified_tags));" in manager
 assert ">(payload->items_to_update, outptr)" in manager
 assert ">(payload->infos_to_write, outptr)" in manager
 assert manager.index("payload->staged_infos.append_copy(wrapper->info)") < manager.index("api->update_info_async_simple(")
 assert "m_gate.finish(success" in manager
-assert "m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved, direct_status)" in tasks
-assert "artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities, single_cover]" in tasks
-assert tasks.index("artwork_after_tags = [release_id") < tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved, direct_status)")
-assert "new service_impl_t<download_art_task>" in tasks[tasks.index("artwork_after_tags = [release_id"):tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved, direct_status)")]
+assert "m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved, direct_status,\n        [completion]() { completion->verified_tags(); })" in tasks
+assert "artwork_after_tags = [release_id, physical_items, bfile_match, artwork_lease, artwork_request, reviewed_identities, single_cover, completion]" in tasks
+assert tasks.index("artwork_after_tags = [release_id") < tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved, direct_status,\n        [completion]() { completion->verified_tags(); })")
+assert "new service_impl_t<download_art_task>" in tasks[tasks.index("artwork_after_tags = [release_id"):tasks.index("m_tag_writer->m_finfo_manager->write_infos(std::move(artwork_after_tags), m_write_lease, tag_deletions_approved, direct_status,\n        [completion]() { completion->verified_tags(); })")]
 print("PASS: dependent artwork is gated by asynchronous physical tag completion; positive/negative portable gate tests are separate.")
 
 # Real physical metadata no-op: compare the pre-edit snapshot including ReplayGain.
@@ -1989,7 +1989,7 @@ assert "GetDlgItem(h,id)==IntPtr.Zero" in gui_smoke
 assert "Find([uint32]$proc.Id,'Find Releases')" not in gui_smoke
 # Context menu must refuse zero selected handles; the dialog reads m_items[0].
 menu_text = (root / "mainmenu.cpp").read_text(encoding="utf-8-sig")
-assert "if (p_data.get_count() == 0) return;" in menu_text
+assert "if (discogger_ui::workspace_transition_active() || p_data.get_count() == 0) return;" in menu_text
 assert "p_data.get_count() != 0 &&" in menu_text
 assert "metadb_handle_ptr item = m_items[0];" in (root / "find_release_dialog.cpp").read_text(encoding="utf-8-sig")
 assert 'bk_frm_album.get_ptr() : "Find releases"' in (root / "find_release_dialog.cpp").read_text(encoding="utf-8-sig")
@@ -3045,7 +3045,7 @@ assert release_success.index("m_dialog->hide()") < release_success.index("fb2k::
 for callback in ("on_abort", "on_error"):
     block = search_tasks_cpp.split(f"void process_release_callback::{callback}(", 1)[1].split(
         "\n}", 1)[0]
-    assert "if (owner_is_current()) m_dialog->show();" in block
+    assert "!discogger_ui::workspace_transition_active()) m_dialog->show();" in block
 print("PASS: release detail UI-thread ownership, stale selection/abort denial and same-HWND supersession are wired.")
 
 # Async GUI completion must reject stale master expansions, rapid filter
@@ -3288,13 +3288,13 @@ print("PASS: native collection pagination is bounded, staged and only published 
 release_callback = (root / "tasks.cpp").read_text(encoding="utf-8-sig").split(
     "void process_release_callback::on_success(HWND p_wnd)", 1)[1].split(
     "void process_release_callback::on_abort(HWND p_wnd)", 1)[0]
-assert "discogger_async::commit_release_preview_if_current(" in release_callback
+assert "discogger_ui::transition_workspace_page(" in release_callback
 assert "if (!owner_is_current() || !m_tag_writer) return;" in release_callback
 assert "m_dialog->hide();" in release_callback
 assert "std::lock_guard<std::mutex> ul(g_discogs->create_match_tracking_mutex);" in release_callback
 assert "if (!owner_is_current() || g_discogs->track_matching_dialog) return false;" in release_callback
-assert "return owner_is_current() && g_discogs->track_matching_dialog != nullptr &&" in release_callback
-assert "::IsWindow(g_discogs->track_matching_dialog->m_hWnd);" in release_callback
+assert "return owner_is_current() && next && ::IsWindow(next->m_hWnd) &&" in release_callback
+assert "next->IsForReleaseOrigin(m_dialog, m_owner_window, m_release_workflow_owner, m_search_ticket);" in release_callback
 assert release_callback.index("fb2k::newDialog<CTrackMatchingDialog>(") < release_callback.index("m_dialog->add_history(")
 request_helper = (root / "discogger_search_request.h").read_text(encoding="utf-8-sig")
 assert request_helper.index("if (!present()) return false;") < request_helper.index("record_history();")
@@ -3317,25 +3317,16 @@ assert final_gate < search_source.index("staged_matches.publish(exact_matches, o
 preview_source = (root / "track_matching_dialog.cpp").read_text(encoding="utf-8-sig")
 assert preview_source.count("std::lock_guard<std::mutex> guard(m_mx_pending_previews_mod);") == 2
 assert "std::lock_guard<std::mutex> lg(m_mx_pending_previews_mod);" not in preview_source
-initial = preview_source.split("m_pending_previews = m_vpreview_jobs.size();", 1)[1].split("LRESULT CTrackMatchingDialog::OnCheckSkipArtwork", 1)[0]
-# The no-jobs branch legitimately returns early; do not truncate at that return.
-assert initial.index("if (!m_pending_previews)") < initial.index("request_file_preview(w.index_art, w.artist_art);")
-assert "std::lock_guard<std::mutex>" not in initial
-assert "request_file_preview(w.index_art, w.artist_art);" in initial
-assert "request_preview(w.index_art, w.artist_art, w.only_cache, w.get_mibs);" in initial
-refresh = preview_source.split("void CTrackMatchingDialog::process_download_art_paths_done(", 1)[1].split("LRESULT CTrackMatchingDialog::OnColorStatic", 1)[0]
-assert refresh.index("add_pending_previews(cjobs);") < refresh.index("request_file_preview(true_pos, refresh_mask_types.get(true_pos));")
-extra = preview_source.split("case ID_ART_PREVIEW:", 1)[1].split("case ID_ART_IMAGE_VIEWER:", 1)[0]
-assert extra.index("add_pending_previews(added);") < extra.index("request_preview(it->index_art, it->artist_art, false, false);")
-print("PASS: initial, refresh and additional artwork requests dispatch outside completion mutex.")
-
-# Duplicate artwork rows must reserve exactly one completion per dispatched
-# distinct file-art index. Verify the original UI path, not a detached helper.
-refresh = preview_source.split("void CTrackMatchingDialog::process_download_art_paths_done(", 1)[1].split("LRESULT CTrackMatchingDialog::OnColorStatic", 1)[0]
-unique_guard = refresh.index("if (!refresh_mask.get(img_ndx)) {")
-assert unique_guard < refresh.index("refresh_mask.set(img_ndx, true);")
-assert unique_guard < refresh.index("++cjobs;") < refresh.index("add_pending_previews(cjobs);")
-assert "cjobs++;" not in refresh
+for dispatch in preview_source.split("token=m_lazy_previews.begin(")[1:]:
+    body=dispatch.split("catch",1)[0]
+    assert "if(!token)return;" in body
+    assert "m_mx_pending_previews_mod" not in body
+    assert body.index("add_pending_previews(1);") < body.index("task->start(window);")
+assert preview_source.count("token=m_lazy_previews.begin(")==3
+assert "artwork_pane_jobs(" in preview_source
+refresh = preview_source.split("void CTrackMatchingDialog::process_download_art_paths_done(",1)[1].split("LRESULT CTrackMatchingDialog::OnColorStatic",1)[0]
+assert refresh.index("if (!refresh_mask.get(img_ndx)) {") < refresh.index("refresh_mask.set(img_ndx, true);") < refresh.index("request_file_preview(true_pos, refresh_mask_types.get(true_pos), true);")
+assert "add_pending_previews(" not in refresh
 # Positive and negative duplicate-row cases, including no eligible rows.
 def reserve_and_dispatch(rows):
     selected = set()

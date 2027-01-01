@@ -878,6 +878,24 @@ def run(record, guards):
                     close(dialog(1083))
                 check(before==pkg.digest(copy.read_bytes()),"review wrote")
                 print(arch,"R112_REVIEW_PASS",expected,flush=True)
+            # Exercise physical multi-value credits without preloading the expected ID.
+            multi=folder/"deemix-multiple-artists.flac"
+            multi.write_bytes(fresh.read_bytes())
+            tags=FLAC(multi)
+            tags["artist"]=["Kyau & Albert","Maywave"]
+            tags["title"]="1000 Years (DJ Version)"
+            tags["album"]="1000 Years"
+            tags.save()
+            digest=pkg.digest(multi.read_bytes())
+            w,t=search("artist= Kyau & Albert, Maywave & title= 1000 Years & track= 1000 Years (DJ Version)",multi)
+            choose(w,t,"1000 Years","37332711")
+            match,contents=compare(w)
+            assert "current discogs release: 37332711" in contents
+            close(match)
+            time.sleep(1)
+            if dialog(1083): close(dialog(1083))
+            assert pkg.digest(multi.read_bytes())==digest
+            print(arch,"R158_MULTI_CREDIT_REVIEW_PASS",flush=True)
             def warm_samples(w,t):
                 # No release navigation, fixed selection, no deliberate sleeps in timing.
                 button=by_id(w,1086)
@@ -1582,6 +1600,10 @@ def run(record, guards):
             print(arch,"R140_PAIR",label.window_text()[:70],flush=True)
             by_id(match,1188).post_message(245)
             return match,label
+        def completed(match):
+            wait("verified workflow closed",lambda:not user.IsWindow(match.handle),60)
+            assert not any(dialog(cid) for cid in (1175,2534,1083))
+            print(arch,"R158_CONFIRMED_CLOSE",flush=True)
         def status(match,label,prefix):
             try:
                 wait("direct "+prefix,lambda:label.window_text().startswith(prefix),50)
@@ -1633,7 +1655,7 @@ def run(record, guards):
         print(arch,"R140_DIRECT_CONFLICT_DECLINE_RELOAD",flush=True)
         match,label=direct(direct_file)
         answer("Discogger: confirm metadata removals",True)
-        status(match,label,"Tags verified")
+        completed(match)
         assert "discogger_probe" not in FLAC(direct_file) and FLAC(direct_file).info.md5_signature==audio
         dismiss()
         time.sleep(1)
@@ -1677,9 +1699,9 @@ def run(record, guards):
             review=next((x for x in windows() if x.window_text()=="Discogger - Review artwork again"),None)
             if review:
                 return review
-            return label.window_text().startswith("Tags verified")
+            return not user.IsWindow(match.handle)
         time.sleep(3)
-        print(arch,"R140_ART_STATE",label.window_text()[:95],[x.window_text()[:58] for x in windows() if x.class_name()=="#32770"][:8],flush=True)
+        print(arch,"R140_ART_STATE",label.window_text()[:95] if user.IsWindow(match.handle) else "closed",[x.window_text()[:58] for x in windows() if x.class_name()=="#32770"][:8],flush=True)
         outcome=wait("artwork physical state",artwork_state,60)
         if outcome is not True:
             assert guard(cover_path)==initial[1] and "discogger_probe" not in FLAC(art_path)
@@ -1690,9 +1712,7 @@ def run(record, guards):
             dismiss()
             print(arch,"R140_REBOUND_WITHHELD",flush=True)
             match,label=direct(art_path,True)
-            status(match,label,"No tag changes")
-        else:
-            status(match,label,"Tags verified")
+        completed(match)
         wait("direct cover replaced",lambda:cover_path.exists() and guard(cover_path)[0]!=initial[1][0],70)
         assert FLAC(art_path).info.md5_signature==audio and "discogger_probe" not in FLAC(art_path)
         with Image.open(cover_path) as saved_cover:
@@ -1706,7 +1726,7 @@ def run(record, guards):
         before_audio=guard(art_path)
         match,label=direct(art_path,True)
         answer("Discogger: confirm artwork replacement",True)
-        status(match,label,"No tag changes")
+        completed(match)
         wait("approved artwork readback",lambda:cover_path.exists() and guard(cover_path)[0]!=before_cover[0],60)
         assert guard(art_path)==before_audio
         dismiss()

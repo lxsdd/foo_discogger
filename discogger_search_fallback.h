@@ -781,10 +781,89 @@ inline bool substantive_hint(std::string_view text) noexcept {
     // Preserve compact two-character titles such as Japanese place names.
     return multibyte == 2;
 }
+// Flattened multi-value ARTIST credits may be joined with semicolons or
+// commas by tag readers. They are only discovery hints, NEVER normalized tags,
+// matching identity or automatic edition consent.
+inline std::string lead_list_credit(std::string_view artist) {
+    const auto value = trim_copy(artist);
+    auto marker = value.find(';');
+    char sep = ';';
+    if (marker == std::string::npos) {
+        marker = value.find(", ");
+        sep = ',';
+        if (marker == std::string::npos ||
+            (value.find(", ", marker + 2) == std::string::npos &&
+             value.find(" & ", marker + 2) == std::string::npos)) return {};
+    }
+    if (marker == std::string::npos) return {};
+    const auto first = trim_copy(std::string_view(value).substr(0, marker));
+    if (first.size() < 2) return {};
+    // Empty/list-control fragments cannot justify a partial query.
+    std::size_t count = 0, pos = 0;
+    for (;;) {
+        const auto next = value.find(sep, pos);
+        const auto part = trim_copy(std::string_view(value).substr(pos, next == std::string::npos ? next : next-pos));
+        if (part.size() < 2 || ++count > 16) return {};
+        if (next == std::string::npos) break;
+        pos = next + 1;
+    }
+    return count >= 2 ? first : std::string{};
+}
+// A sample/compilation search may have no release artist: the actual
+// performer is carried in credit=. Use it ONLY for optional discovery.
+// The original query/edition identity and preselection must stay unchanged.
+inline std::string fallback_discovery_credit(std::string_view artist,std::string_view credit) {
+    auto value=trim_copy(artist);
+    return value.empty()?trim_copy(credit):value;
+}
+inline bool valid_metadata_credit(std::string_view credit) {
+    const auto value=trim_copy(credit);
+    return value.size()>=2 && value.size()<=512 &&
+        std::none_of(value.begin(),value.end(),[](unsigned char ch){return ch<0x20||ch==0x7f;});
+}
+// Explicit tag cardinality, rather than punctuation, distinguishes a real
+// two-value ARTIST from an indivisible name such as "Earth, Wind & Fire".
+// Bind the hint to the exact original formatted query; edited queries or
+// invalid/duplicate raw values cannot borrow stale metadata evidence.
+inline std::string verified_multivalue_lead(std::string_view query_credit,
+        std::string_view formatted_artist,const std::vector<std::string>& values) {
+    const auto expected=trim_copy(query_credit);
+    if(expected.empty()||expected!=trim_copy(formatted_artist)||values.size()<2||values.size()>16)
+        return {};
+    std::vector<std::string> seen;
+    for(const auto& raw:values) {
+        const auto value=trim_copy(raw);
+        if(!valid_metadata_credit(value))return {};
+        const auto folded=ascii_lower(value);
+        if(std::find(seen.begin(),seen.end(),folded)!=seen.end())return {};
+        seen.push_back(folded);
+    }
+    const auto lead=trim_copy(values.front());
+    // Ensure the first actual value is visible in the exact formatted
+    // credit prefix, not merely in another tag or substituted titleformat.
+    if(expected.size()<=lead.size()||expected.compare(0,lead.size(),lead)!=0)
+        return {};
+    const auto rest=std::string_view(expected).substr(lead.size());
+    if(rest.substr(0,2)!=", "&&rest.substr(0,2)!="; "&&rest.substr(0,3)!=" & ")
+        return {};
+    return lead;
+}
+inline bool verified_single_artist_name(std::string_view query_credit,
+        std::string_view formatted_artist,const std::vector<std::string>& values) {
+    return values.size()==1&&valid_metadata_credit(values.front())&&
+        trim_copy(query_credit)==trim_copy(formatted_artist)&&
+        trim_copy(query_credit)==trim_copy(values.front());
+}
+inline bool single_comma_ampersand_name(std::string_view value) {
+    const auto comma=value.find(", ");
+    return comma!=std::string_view::npos&&value.find(", ",comma+2)==std::string_view::npos&&
+        value.find(" & ",comma+2)!=std::string_view::npos&&value.find(';')==std::string_view::npos;
+}
 // All remain review-only.
 // No unqualified short/empty title or broad artist-only search.
 inline std::vector<fallback_candidate> build_fallback_plan(
-    std::string_view artist, std::string_view title, std::string_view track) {
+    std::string_view artist, std::string_view title, std::string_view track,
+    std::string_view verified_lead = {}, bool verified_single = false) {
     std::vector<fallback_candidate> plan;
     const std::string initial_artist = trim_copy(artist);
     const std::string requested_title = trim_copy(title);
@@ -804,14 +883,16 @@ inline std::vector<fallback_candidate> build_fallback_plan(
         // well as featuring/x/×/vs credits; keep full source metadata.
         // A track title must never masquerade as a release_title.
         const std::string indexed_artist = release_discovery_artist(initial_artist);
-        // Comma-separated credits with a final conjunction often have no
-        // combined artist index. Try the first credit as a review-only hint.
-        const auto comma = indexed_artist.find(", ");
-        if (comma != std::string::npos && comma >= 2 &&
-            indexed_artist.find(" & ", comma + 2) != std::string::npos)
-            plan.push_back({"lead credit and release title (review required)",
-                "", "", indexed_artist.substr(0, comma), key});
-        if (indexed_artist.size() >= 2)
+        // The exact full-credit search has already been attempted. For
+        // a flattened list, use its first unambiguous listed credit as
+        // the scoped review-only hint, leaving budget for title discovery.
+        const auto lead = valid_metadata_credit(verified_lead)
+            ? trim_copy(verified_lead)
+            : (verified_single&&single_comma_ampersand_name(indexed_artist)
+                ? std::string{} : lead_list_credit(indexed_artist));
+        if (!lead.empty())
+            plan.push_back({"lead credit and release title (review required)", "", "", lead, key});
+        else if (indexed_artist.size() >= 2)
             plan.push_back({"artist and release title (review required)",
                 "", "", indexed_artist, key});
     }
@@ -825,7 +906,7 @@ inline std::vector<fallback_candidate> build_fallback_plan(
     if (!using_track_title && partner.empty() && substantive_hint(broad) &&
         broad != key && !plan.empty()) {
         plan.push_back({"artist and base release title (review required)",
-            "", "", release_discovery_artist(initial_artist), broad});
+            "", "", plan.front().artist_filter, broad});
     }
     if (!using_track_title && !partner.empty() && partner != initial_artist)
         plan.push_back({"collaboration partner and title", partner, key});

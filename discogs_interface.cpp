@@ -658,7 +658,7 @@ void DiscogsInterface::parse_amt_page(Artist_ptr fakeArtist, JSONParser_ptr jp, 
 }
 
 rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const QueryDefMap qdm_search_query, pfc::array_t<Artist_ptr>& exact_matches, pfc::array_t<Artist_ptr>& other_matches, threaded_process_status& p_status, abort_callback& p_abort,
-    discogger_search::optional_search_limit* limit_out) {
+    discogger_search::optional_search_limit* limit_out, const std::string& verified_lead, bool verified_single) {
     discogger_search::optional_search_limit staged_limit;
 
 	if (!search_query::IsMinimal(qdm_search_query)) {
@@ -787,6 +787,8 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
     const auto& original_artist = qdm_search_query.at("artist=").first;
     const auto& release_title = qdm_search_query.at("title=").first;
     const auto& original_track = qdm_search_query.at("track=").first;
+    const auto discovery_credit = discogger_search::fallback_discovery_credit(
+        original_artist, qdm_search_query.at("credit=").first);
     const bool original_has_candidates =
         fake_artist->master_releases.get_count() || fake_artist->releases.get_count();
     bool original_title_plausible = false;
@@ -831,7 +833,7 @@ rppair_t DiscogsInterface::search_amt_artist(const pfc::string8& query, const Qu
         // Keep the exact original query untouched; the plan only suggests
         // additional Discogs candidates and never writes tags.
         const auto plans = discogger_search::build_fallback_plan(
-            original_artist, release_title, original_track);
+            discovery_credit, release_title, original_track, verified_lead, verified_single);
         discogger_search::fallback_query_budget budget(plans.size());
         for (const auto& candidate : plans) {
             p_abort.check();

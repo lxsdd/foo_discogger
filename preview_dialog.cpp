@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "discogger_tooltips.h"
+#include "discogger_win32_workspace.h"
 #include "discogger_result_alignment.h"
 #include <tuple>
 #include <vector>
@@ -355,6 +356,26 @@ LRESULT CPreviewTagsDialog::OnInitDialog(UINT /*uMsg*/, WPARAM /*wParam*/, LPARA
 
 		uButton_SetCheck(m_hWnd, IDC_CHK_PREV_DLG_SHOW_STATS, true);
 	}
+
+    const auto workspace_owner = preview_owner_ticket();
+    const auto workspace_window = m_hWnd;
+    const auto workspace_writer = m_tag_writer;
+    const auto workspace_origin = m_matching_origin;
+    const auto workspace_live = [&] {
+        return !workspace_owner.expired() && g_discogs &&
+            g_discogs->preview_tags_dialog == this && ::IsWindow(workspace_window) &&
+            m_hWnd == workspace_window && m_tag_writer == workspace_writer;
+    };
+    const auto workspace_current = [&] {
+        return workspace_live() && !workspace_origin.ticket.expired() && workspace_origin.dialog &&
+            g_discogs->track_matching_dialog == workspace_origin.dialog &&
+            ::IsWindow(workspace_origin.window) && workspace_origin.dialog->m_hWnd == workspace_origin.window &&
+            workspace_origin.dialog->IsForWriter(workspace_writer);
+    };
+    // Place before a pinned tag-mapping panel derives its location.
+    if (workspace_current())
+        discogger_ui::align_workspace_page(workspace_origin.window, workspace_window, workspace_current);
+    if (!workspace_live()) return FALSE;
 
 	if (conf.edit_tags_dlg_flags & FLG_TAGMAP_DLG_ATTACHED) {
 		uButton_SetCheck(m_hWnd, IDC_CHK_BIND_TAGS_DLG, true);
@@ -813,6 +834,34 @@ bool CPreviewTagsDialog::check_write_tags_status() {
 	return bres;
 }
 
+void CPreviewTagsDialog::refresh_cover_from_cache() {
+    const auto ticket=preview_owner_ticket();
+    const auto writer=m_tag_writer;
+    const HWND window=m_hWnd;
+    const auto live=[&]() {
+        return !ticket.expired()&&g_discogs&&g_discogs->preview_tags_dialog==this&&
+            ::IsWindow(window)&&m_hWnd==window&&m_tag_writer==writer;
+    };
+    if(!live()||!writer||!writer->GetRelease())return;
+    const auto paths=Offline::get_thumbnail_cache_path_filenames(
+        writer->GetRelease()->id,art_src::alb,LVSIL_NORMAL,true,0);
+    if(!paths.get_count())return;
+    const auto path=std::filesystem::u8path(paths[0].c_str());
+    Bitmap bitmap(path.wstring().c_str());
+    HBITMAP replacement=nullptr;
+    if(bitmap.GetHBITMAP(Color::Black,&replacement)!=Ok||!replacement){
+        if(replacement)DeleteObject(replacement);
+        return;
+    }
+    if(!live()){DeleteObject(replacement);return;}
+    HBITMAP previous=m_preview_bitmap;
+    m_preview_bitmap=replacement;
+    uSendDlgItemMessage(IDC_ALBUM_ART,STM_SETIMAGE,IMAGE_BITMAP,(LPARAM)replacement);
+    // Detached previous bitmap is ours even if the native call reentered and
+    // destroyed the dialog; its destructor owns only the replacement.
+    if(previous)DeleteObject(previous);
+}
+
 bool CPreviewTagsDialog::init_other_controls_and_results() {
 	if (!m_tag_writer) {
 		return false;
@@ -824,25 +873,7 @@ bool CPreviewTagsDialog::init_other_controls_and_results() {
 
 	CheckDlgButton(IDC_CHK_REPLACE_ANV, release_has_anv && conf.replace_ANVs);
 
-	pfc::array_t<pfc::string8> n8_thumb_paths;
-	if (tw_release) {
-		n8_thumb_paths= Offline::get_thumbnail_cache_path_filenames(tw_release->id, art_src::alb, LVSIL_NORMAL, true, 0);
-	}
-
-	// Album art
-	if (n8_thumb_paths.get_count()) {
-		pfc::string8 n8_cache_path_small = n8_thumb_paths[0];
-		std::filesystem::path os_path_small = std::filesystem::u8path(n8_cache_path_small.c_str());
-
-		Bitmap bm(os_path_small.wstring().c_str());
-
-		if (bm.GetHBITMAP(Color::Black, &m_preview_bitmap) == Ok) {
-			uSendDlgItemMessage(IDC_ALBUM_ART, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)m_preview_bitmap);
-		}
-		else {
-			log_msg("GdiPlus error (GetHBITMAP small album preview)");
-		}
-	}
+    refresh_cover_from_cache();
 
 	refresh_ui_tag_results(true);
 
@@ -1017,9 +1048,10 @@ LRESULT CPreviewTagsDialog::OnChangePreviewMode(WORD /*wNotifyCode*/, WORD /*wID
 LRESULT CPreviewTagsDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, HWND /*hWndCtl*/, BOOL& /*bHandled*/) {
     const auto owner = preview_owner_ticket();
     const auto writer = m_tag_writer;
-    const auto current = [&]() noexcept {
+    const auto window = m_hWnd;
+    const auto current = [this, owner, writer, window]() noexcept {
         return !owner.expired() && g_discogs && g_discogs->preview_tags_dialog == this &&
-            ::IsWindow(m_hWnd) && m_tag_writer == writer;
+            ::IsWindow(window) && m_hWnd == window && m_tag_writer == writer;
     };
     const auto ready = [&]() {
         return current() && writer && !writer->PreviewReloadRequired() && !g_discogs->locked_tag_generation &&
@@ -1136,6 +1168,23 @@ LRESULT CPreviewTagsDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, HW
 
         service_ptr_t<write_tags_task> task = new service_impl_t<write_tags_task>(
             writer, this, reviewed_artwork, artwork_confirmed);
+        if (!(CONF.tag_save_flags & TAGSAVE_PREVIEW_STICKY_FLAG) && (wID == IDC_BTN_WRITE_TAGS || !wID)) {
+            const auto completion_skip = m_tristate.GetState();
+            const auto completion_anv = IsDlgButtonChecked(IDC_CHK_REPLACE_ANV);
+            task->workflow_complete = [this, current, writer, reviewed_release, reviewed_artwork,
+                reviewed_artwork_skip, completion_skip, completion_anv]() {
+                // The original result mask was intentionally reset by the
+                // writer. Material UI/options changes must still keep the
+                // current draft visible rather than closing a changed view.
+                if (current() && writer->GetRelease() == reviewed_release &&
+                    reviewed_artwork_skip == CONF.album_art_skip_default_cust &&
+                    completion_skip == m_tristate.GetState() &&
+                    completion_anv == IsDlgButtonChecked(IDC_CHK_REPLACE_ANV) &&
+                    same_artwork_request(*reviewed_artwork, *capture_artwork_request()) &&
+                    current() && !(CONF.tag_save_flags & TAGSAVE_PREVIEW_STICKY_FLAG))
+                    destroy_all();
+            };
+        }
         task->start();
     } catch (...) {
         log_msg("exception executing write tags task");
@@ -1145,11 +1194,8 @@ LRESULT CPreviewTagsDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, HW
         return TRUE;
     }
 
-    // Only a confirmed submission may close the same non-sticky review.
-    // A thrown start must never destroy the user's preview or matching state.
-    if (current() && !(CONF.tag_save_flags & TAGSAVE_PREVIEW_STICKY_FLAG) && (wID == IDC_BTN_WRITE_TAGS || !wID)) {
-        destroy_all();
-    }
+    // A successful task launch is not a successful physical commit.
+    // Owner-bound closure is dispatched only by verified workflow completion.
     return TRUE;
 }
 
@@ -1584,6 +1630,8 @@ void CPreviewTagsDialog::destroy_all() {
 }
 
 void CPreviewTagsDialog::go_back() {
+    discogger_ui::workspace_navigation_scope navigation;
+    if (!navigation.acquired()) return;
     const auto owner = preview_owner_ticket();
     const auto window = m_hWnd;
     const auto writer = m_tag_writer;
@@ -1603,6 +1651,11 @@ void CPreviewTagsDialog::go_back() {
         if (!live()) return;
     }
     const bool may_restore = original();
+    if (may_restore) {
+        const auto transition_current = [&] { return live() && original(); };
+        discogger_ui::align_workspace_page(window, origin.window, transition_current);
+        if (!live()) return;
+    }
     destroy();
     // Destruction may open another preview or replace the matching page.
     // Never reveal a page belonging to another workflow or hide its preview.

@@ -4,6 +4,7 @@
 
 #include "tasks.h"
 #include "track_matching_dialog.h"
+#include "discogger_workspace_transition.h"
 #include "preview_dialog.h"
 #include "find_release_dialog.h"
 #include "tag_mappings_dialog.h"
@@ -230,7 +231,7 @@ static HWND active_discogger_wizard() {
 }
 
 static void restore_discogger_wizard(HWND window) {
-    if (!::IsWindow(window)) return;
+    if (discogger_ui::workspace_transition_active() || !::IsWindow(window)) return;
     if (!::IsWindowEnabled(window)) {
         const HWND popup = ::GetLastActivePopup(window);
         if (popup && ::IsWindowVisible(popup)) window = popup;
@@ -302,7 +303,7 @@ public:
 		case WriteTagsAlt: {
 			// Empty /context_command selections must not reach m_items[0]
 			// in CFindReleaseDialog::OnInitDialog (including CLI calls).
-			if (p_data.get_count() == 0) return;
+			if (discogger_ui::workspace_transition_active() || p_data.get_count() == 0) return;
 			if (const HWND existing = active_discogger_wizard()) {
                 restore_discogger_wizard(existing);
                 return;
@@ -357,7 +358,8 @@ public:
         case WriteTags:
 		case WriteTagsAlt:
             { const bool resume = active_discogger_wizard() != nullptr;
-            p_displayflags = p_data.get_count() != 0 && (resume || !g_discogs->locked_operation) ? 0 : FLAG_GRAYED; }
+            p_displayflags = !discogger_ui::workspace_transition_active() && p_data.get_count() != 0 &&
+                (resume || !g_discogs->locked_operation) ? 0 : FLAG_GRAYED; }
 			break;
 		case EditTagMappings:
 			p_displayflags = g_discogs->tag_mappings_dialog ? FLAG_GRAYED : 0;
