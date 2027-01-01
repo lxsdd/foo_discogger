@@ -9,9 +9,9 @@ from pathlib import Path
 upgrade = importlib.import_module("host-discogger-upgrade")
 pkg = upgrade.package_host
 root = Path(os.environ["RUNNER_TEMP"]).resolve()
-old_hash = "02cd6046a80e18a79ba9646da8f82397d63a242ac0d91cf4eb857d1c9485fced"
-old_dll = {"Win32":"19a06f3cad0559843a5263cdebc8135cdc360ca7c5583744da75eeab6115704a",
-           "x64":"06070d19ad78f0bbc50b3780ac836f0fe31e447c33ced7b9f9cc6c4194378ea0"}
+old_hash = "acb3f40a8a8c2e5db1f053c0b9069b05092cf3f61ffcef5af94235ee31f99277"
+old_dll = {"Win32":"6c3ea199a7123db0123558fc6d75c522614f8c9789752fa94be40aaff30d5173",
+           "x64":"4e2fab56813945135f1b553de8dd5e7382416b3e19d1028cbd09d8e791f56e3e"}
 source = root / "discogger-download"
 records = json.loads((source / "records.json").read_text())
 pkg.require(len(records)==2 and {r["architecture"] for r in records}==set(old_dll), "missing host")
@@ -30,4 +30,4 @@ for r in records:
         for db in dbs:
             db.parent.mkdir(exist_ok=True,parents=True)
         upgrade.exercise_upgrade(exe,folders,dbs,old,new,seed_mirrors=mirrors)
-    print(arch,"R150_UPGRADE_R140_PASS",flush=True)
+    print(arch,"R158_UPGRADE_R150_PASS",flush=True)
