@@ -26,7 +26,7 @@ on:
     inputs:
       recheck_r112:
         type: boolean
-        description: Recheck the approved R158 package without rebuilding it
+        description: Recheck the approved R159 package without rebuilding it
         default: false
       scope:
         description: Explicit sealed-package qualification scope
@@ -410,7 +410,7 @@ jobs:
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
         run: python -u scripts/public-host-live.py
 
-  r158-recheck:
+  r159-recheck:
     if: inputs.recheck_r112 && github.event_name == 'workflow_dispatch' && github.repository == 'lxsdd/foo_discogger' && github.event.repository.private == false && github.ref == 'refs/heads/chat/discogger-product-development' && github.actor == 'lxsdd' && github.sha == inputs.reviewed_sha
     runs-on: windows-latest
     permissions:
@@ -439,9 +439,9 @@ jobs:
         if: inputs.scope != 'selection' && inputs.scope != 'safety' && inputs.scope != 'matching' && inputs.scope != 'regular' && inputs.scope != 'guards'
         shell: pwsh
         env:
-          PREVIOUS_URL: ${{ inputs.scope == 'complete' && secrets.R158_PREVIOUS_LINK || '' }}
-          STUDIO_URL: ${{ secrets.R158_STUDIO_LINK }}
-          BASELINE_URL: ${{ inputs.scope == 'baseline' && secrets.R158_BASELINE_LINK || '' }}
+          PREVIOUS_URL: ${{ inputs.scope == 'complete' && secrets.R159_PREVIOUS_LINK || '' }}
+          STUDIO_URL: ${{ secrets.R159_STUDIO_LINK }}
+          BASELINE_URL: ${{ inputs.scope == 'baseline' && secrets.R159_BASELINE_LINK || '' }}
         run: |
           $ErrorActionPreference='Stop'
           $names = @('STUDIO')
@@ -471,18 +471,18 @@ jobs:
           }
           ./validate_release_binaries.ps1
           if($LASTEXITCODE){throw 'R4 binary check'}
-      - name: Recover only the approved R158 archive from the public run
+      - name: Recover only the approved R159 archive from the public run
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          PACKAGE_KEY: ${{ secrets.R158_RECHECK_ONCE }}
+          PACKAGE_KEY: ${{ secrets.R159_RECHECK_ONCE }}
         run: |
           $ErrorActionPreference = 'Stop'
           $key = [Convert]::FromBase64String($env:PACKAGE_KEY)
           Remove-Item Env:PACKAGE_KEY
           if ($key.Length -ne 32) { throw 'No session key' }
           $buf = [Text.StringBuilder]::new()
-          gh run view 53209439834 -R lxsdd/foo_discogger --log | ForEach-Object {
+          gh run view 53220297907 -R lxsdd/foo_discogger --log | ForEach-Object {
             if ($_ -match 'SEALED_DATA (\d+) ([a-zA-Z0-9+/=]+)\s*$') {
               if ($buf.Length -ne [int]$Matches[1]) { throw 'Invalid offset' }
               [void]$buf.Append($Matches[2])
@@ -494,24 +494,24 @@ jobs:
           $cipher = [byte[]]::new($plain.Length)
           [Array]::Copy($payload,412,$cipher,0,$plain.Length)
           $aes = [Security.Cryptography.AesGcm]::new($key,16)
-          $aes.Decrypt([byte[]]$payload[384..395],$cipher,[byte[]]$payload[396..411],$plain,[Text.Encoding]::ASCII.GetBytes('0dacc3223f484f195a39bafb1dd0127af6cfb158'))
+          $aes.Decrypt([byte[]]$payload[384..395],$cipher,[byte[]]$payload[396..411],$plain,[Text.Encoding]::ASCII.GetBytes('7780faac6b1f1b90d3227cf970461a22e20221d5'))
           $aes.Dispose()
           $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($plain))
-          if ($hash -ne '10C8897C38E5A22102699495B7AC84A3E7C95ED0E16BD282B8B7BF35314AA471') { throw 'Archive mismatch' }
+          if ($hash -ne '28862EBF0284222FA932FE1E35D34B6650AF9FBA41F566C06AB9AAD78F631176') { throw 'Archive mismatch' }
           $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/discogger-download"
-          [IO.File]::WriteAllBytes("$dir/foo_discogger_lxsdd_R158.fb2k-component",$plain)
-          Write-Output "R158_VERIFIED $hash"
+          [IO.File]::WriteAllBytes("$dir/foo_discogger_lxsdd_R159.fb2k-component",$plain)
+          Write-Output "R159_VERIFIED $hash"
       - name: Prepare disposable fixtures and pinned hosts
         id: ready
         run: |
           python -m pip install --quiet pywinauto==0.6.9 mutagen==1.47.0 soundfile==0.13.1 Pillow==12.2.0 psutil==7.0.0
           python candidate/scripts/r112_recheck.py
-      - name: Upgrade verified R150 profiles to sealed R158 and restart both hosts
+      - name: Upgrade verified R150 profiles to sealed R159 and restart both hosts
         if: inputs.scope == 'complete'
         run: python -u candidate/scripts/verify_r150_upgrade.py
       - name: Run explicit qualification scope
         env:
-          R158_SCOPE: ${{ inputs.scope }}
+          R159_SCOPE: ${{ inputs.scope }}
           QA_DISC_TOKEN: ${{ secrets.FB2K_DISCOGS_QA_TOKEN }}
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
         run: python -u candidate/scripts/public-host-live.py

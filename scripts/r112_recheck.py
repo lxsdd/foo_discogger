@@ -1,4 +1,4 @@
-"""Verify the frozen R158 package using disposable audio and a per-host network block."""
+"""Verify the frozen R159 package using disposable audio and a per-host network block."""
 import hashlib
 import http.client
 import importlib
@@ -16,9 +16,9 @@ from mutagen.id3 import PRIV, APIC, ID3, TALB, TBPM, TKEY, TIT2, TPE1, TRCK, TXX
 from PIL import Image
 import soundfile as sf
 
-PACKAGE = "10c8897c38e5a22102699495b7ac84a3e7c95ed0e16bd282b8b7bf35314aa471"
-DLL = {"Win32":"4086a0a84d8e404644f1577c56c6e10484b867402c28abded9c1d5273f6002f9",
-       "x64":"f35ea5fecaf1590d130928c8d3bae4b9900e84112d0b276750bb2ea94643a5ab"}
+PACKAGE = "28862ebf0284222fa932fe1e35d34b6650af9fba41f566c06ab9aad78f631176"
+DLL = {"Win32":"960c99bd0e5c592c7ef0f8b5eaba482e8654c0961aa6ae5326c9a1bff351c522",
+       "x64":"68c94bf278c3f55f5109d6c65445b181b4b776cb1beb6944583177e0e6170d96"}
 ROOT = Path(os.environ["RUNNER_TEMP"])
 
 
@@ -37,7 +37,7 @@ def prepare():
         urllib.request.urlretrieve("https://www.foobar2000.org/files/foobar2000"+suffix+"_v2.26.5.exe",
                                    cache / f"{arch}-2.26.5-{pin}.exe")
         pkg.installer_path(ROOT,arch)
-        records.append(dict(architecture=arch, file="foo_discogger_lxsdd_R158.fb2k-component",
+        records.append(dict(architecture=arch, file="foo_discogger_lxsdd_R159.fb2k-component",
                             package_sha256=PACKAGE, dll_sha256=dll,
                             database_sha256="c1ba96c146f4c376f4e49966823fc4d0f9747202f489c9cbddc2e7b2dda2d7b1"))
     (ROOT/"discogger-download"/"records.json").write_text(json.dumps(records))
@@ -314,7 +314,7 @@ def search_regression(arch,exe,token,media,dialog,by_id,wait,press,close):
 def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot,windows):
     tracks=titles(token)
     by_position={}
-    for name in (("mixed",) if os.getenv("R158_SCOPE")=="safety" else ("mp3","mixed","short-mixed")):
+    for name in (("mixed",) if os.getenv("R159_SCOPE")=="safety" else ("mp3","mixed","short-mixed")):
         print(arch,"R112_START",name,flush=True)
         originals=exe.parent.parent/(name+"-originals")
         work=exe.parent.parent/(name+"-copies")
@@ -429,7 +429,7 @@ def batches(arch,exe,token,dialog,by_id,wait,press,close,plan,snapshot,windows):
                         completed[file]=(digest(file),file.stat().st_mtime_ns)
                 if completed:
                     assert "requested tags present" in messages or "requested="+str(len(completed)) in messages
-                if os.getenv("R158_SCOPE")=="safety":
+                if os.getenv("R159_SCOPE")=="safety":
                     import re
                     lines=re.findall(r"#([0-9]+) (requested tags present|unchanged|different tags - inspect|unverified - inspect)",messages)
                     print(arch,"R134_AUDIT",lines,flush=True)

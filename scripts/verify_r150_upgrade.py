@@ -30,4 +30,4 @@ for r in records:
         for db in dbs:
             db.parent.mkdir(exist_ok=True,parents=True)
         upgrade.exercise_upgrade(exe,folders,dbs,old,new,seed_mirrors=mirrors)
-    print(arch,"R158_UPGRADE_R150_PASS",flush=True)
+    print(arch,"R159_UPGRADE_R150_PASS",flush=True)
