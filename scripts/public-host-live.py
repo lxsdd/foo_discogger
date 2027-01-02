@@ -200,6 +200,40 @@ def run(record, guards):
         press(w,1086)
         time.sleep(1)
         return w,tree
+    def cover_retry(match):
+        from r112_recheck import disconnected
+        toggle=by_id(match,1204)
+        assert toggle and toggle.is_enabled() and not toggle.send_message(240)
+        def pane(enabled):
+            press(match,1204)
+            wait("artwork view",lambda:toggle.send_message(240)==int(enabled) and bool(by_id(match,1208))==enabled)
+        def state():
+            for win in windows():
+                if win.window_text().lower()=="exception":
+                    win.post_message(16)
+            return by_id(match,2552).window_text()
+        with disconnected(exe):
+            pane(True)
+            wait("offline cover failure",lambda:state().startswith("Cover unavailable"),80)
+            failed=state()
+            print(arch,"R159_FAILED_COVER",failed,flush=True)
+            assert "(" not in failed
+            time.sleep(3)
+            assert state()==failed
+        # Connectivity alone must not trigger a retry.
+        time.sleep(2)
+        assert state()==failed
+        pane(False)
+        pane(True)
+        wait("single cover retry",lambda:state()=="Cover loaded (2)",75)
+        time.sleep(2)
+        assert state()=="Cover loaded (2)"
+        pane(False)
+        pane(True)
+        time.sleep(2)
+        assert state()=="Cover loaded (2)"
+        pane(False)
+        print(arch,"R159_REOPEN_RETRY_RETAINED",flush=True)
     proc=None
     try:
         main=start()
@@ -571,6 +605,7 @@ def run(record, guards):
                             wait("confirmed",lambda:not user.IsWindow(x.handle))
                     return error_box() or next(folder.glob("cover.*"),None)
                 match=match_one()
+                cover_retry(match)
                 with disconnected(exe):
                     press(match,1170)
                     pv=wait("cached preview",lambda:dialog(1175),75)
@@ -872,6 +907,8 @@ def run(record, guards):
                 choose(w,t,title,expected)
                 match,contents=compare(w)
                 exact_review(contents,expected,artist,title)
+                if expected=="37332711":
+                    cover_retry(match)
                 close(match)
                 time.sleep(1)
                 if dialog(1083):
@@ -1314,7 +1351,7 @@ def run(record, guards):
         by_id(pv,1188).post_message(0xf5)
         time.sleep(2)
         assert guard(test)==old
-        warning=wait("review removals",lambda:next((w for w in windows() if w.window_text()=="Discogger - Review changes"),None))
+        warning=wait("review removals",lambda:next((w for w in windows() if w.window_text()=="Discogger: confirm metadata removals"),None))
         assert warning.send_message(0x400)&65535==7
         by_id(warning,7).click_input()
         wait("decline returned",pv.is_enabled)
@@ -1328,18 +1365,16 @@ def run(record, guards):
         if not by_id(pv,1010).send_message(240):
             press(pv,1010)
         by_id(pv,1188).post_message(245)
-        prompt=wait("confirm disposable removal",lambda:next((w for w in windows() if w.window_text()=="Discogger - Review changes"),None))
-        assert remove_copy.parent==folder and guard(test)==old and prompt.send_message(0x400)&65535==7
-        by_id(prompt,6).click_input()
-        wait("approved removal",lambda:not user.IsWindow(pv.handle),55)
+        assert remove_copy.parent==folder and guard(test)==old
         final=wait("review actual field list",lambda:next((w for w in windows() if w.window_text()=="Discogger: confirm metadata removals"),None))
         details=" ".join(x.window_text() for x in final.descendants(class_name="Static"))
-        assert final.send_message(0x400)&65535==7
+        assert user.IsWindow(pv.handle) and final.send_message(0x400)&65535==7
         assert "DISCOGGER_PROBE" in details.upper() and "Selection #1:" in details and "Selection #2:" not in details
         assert guard(remove_copy)[0]==old[0] and guard(test)==old
         by_id(final,6).click_input()
         wait("field review closed",lambda:not user.IsWindow(final.handle))
-        # Preview destruction precedes the asynchronous file update.
+        wait("approved removal verified and closed",lambda:not user.IsWindow(pv.handle),55)
+        assert not dialog(2534) and not dialog(1083)
         deadline=time.monotonic()+35
         while True:
             time.sleep(.5)
@@ -1602,7 +1637,11 @@ def run(record, guards):
             by_id(match,1188).post_message(245)
             return match,label
         def completed(match):
-            wait("verified workflow closed",lambda:not user.IsWindow(match.handle),60)
+            try:
+                wait("verified workflow closed",lambda:not user.IsWindow(match.handle),60)
+            except TimeoutError:
+                print(arch,"R159_OPEN",by_id(match,1159).window_text()[:100],flush=True)
+                raise
             assert not any(dialog(cid) for cid in (1175,2534,1083))
             print(arch,"R158_CONFIRMED_CLOSE",flush=True)
         def status(match,label,prefix):

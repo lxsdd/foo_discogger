@@ -3534,6 +3534,7 @@ LRESULT CTrackMatchingDialog::OnCheckManageArtwork(WORD wNotifyCode, WORD wID, H
 			bool bfirstrun = m_coord.Show();
 
 			::ShowScrollBar(uGetDlgItem(IDC_UI_DC_ARTWORK_LIST), SB_HORZ, FALSE);
+            ::PostMessageW(m_hWnd, WM_APP + 159, 0, 0);
             if (bmanaged) start_artwork_previews();
             else m_lazy_previews.close_artwork();
 		}
@@ -3590,6 +3591,19 @@ void CTrackMatchingDialog::match_message_update(pfc::string8 local_msg) {
 	}
 }
 
+LRESULT CTrackMatchingDialog::OnCoverStatus(UINT, WPARAM, LPARAM, BOOL&) {
+    // Read the latest state here. A posted notification never carries a stale owner or image.
+    pfc::string8 text;
+    if (get_mode() == lsmode::art && m_cover_state != cover_state::idle) {
+        if (m_cover_state == cover_state::available) text = "Cover loaded";
+        else if (m_cover_state == cover_state::loading) text = "Loading cover...";
+        else text = "Cover unavailable. Reopen artwork to retry.";
+        if (m_cover_attempts > 1) text << " (" << m_cover_attempts << ")";
+    }
+    uSetDlgItemText(m_hWnd, IDC_ART_COVER_STATUS, text.get_ptr());
+    return 0;
+}
+
 void CTrackMatchingDialog::start_artwork_previews() {
     if (!m_tag_writer || !m_tag_writer->GetRelease() || get_mode()!=lsmode::art ||
         !::IsWindowEnabled(uGetDlgItem(IDC_CHK_MNG_ARTWORK))) return;
@@ -3618,13 +3632,18 @@ void CTrackMatchingDialog::request_preview(size_t img_ndx, bool artist_art, bool
     try {
         token=m_lazy_previews.begin(slot,!onlycache,explicit_request,preview_cover);
         if(!token)return;
+        if (!img_ndx && !artist_art) {
+            ++m_cover_attempts;
+            m_cover_state = cover_state::loading;
+            ::PostMessageW(window, WM_APP + 159, 0, 0);
+        }
         service_ptr_t<process_artwork_preview_callback> task=
             new service_impl_t<process_artwork_preview_callback>(this,m_tag_writer->GetRelease(),
                 img_ndx,artist_art,onlycache,false,m_remote_preview_versions.next(img_ndx,artist_art),token);
         add_pending_previews(1);
         task->start(window); // worker settles once even if launch throws
     } catch(...) {
-        if(token&&!owner.expired()&&preview_window_current(owner,window)) m_lazy_previews.complete(slot,token,false);
+        if(token&&!owner.expired()&&preview_window_current(owner,window)) settle_artwork_request(slot,token,false);
         log_msg("Artwork preview could not be launched; use Fetch artwork to retry.");
     }
 }

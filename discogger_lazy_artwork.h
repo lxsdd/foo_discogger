@@ -60,7 +60,20 @@ public:
     lazy_artwork_requests()=default;
     lazy_artwork_requests(const lazy_artwork_requests&)=delete;
     ~lazy_artwork_requests(){cancel_all();}
-    void open_artwork() noexcept {artwork_open_=true;}
+    void open_artwork() noexcept {
+        if (artwork_open_) return;
+        // Reopening via the user's artwork-pane command is a new bounded
+        // demand. Permit a fresh attempt after a failed or empty result,
+        // never from repeated refresh calls while the pane remains open.
+        // Keep successful and in-flight work, and do not touch link queries.
+        for (auto it=slots_.begin(); it!=slots_.end();) {
+            if (it->first.kind!=preview_job_kind::links &&
+                it->second.settled && !it->second.ready)
+                it=slots_.erase(it);
+            else ++it;
+        }
+        artwork_open_=true;
+    }
     void close_artwork() noexcept {
         artwork_open_=false;
         for(auto it=slots_.begin();it!=slots_.end();) {

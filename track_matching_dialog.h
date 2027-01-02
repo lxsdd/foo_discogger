@@ -110,6 +110,7 @@ public:
 	MY_BEGIN_MSG_MAP(CTrackMatchingDialog)
 
 		MESSAGE_HANDLER(WM_INITDIALOG, OnInitDialog)
+        MESSAGE_HANDLER(WM_APP + 159, OnCoverStatus)
 		MESSAGE_HANDLER(WM_CONTEXTMENU, OnContextMenu)
 		MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
 		MESSAGE_HANDLER(WM_CUST_UPDATE_SKIP_BUTTON, OnUpdateSkipButton)
@@ -142,6 +143,7 @@ public:
 		END_DLGRESIZE_GROUP()
 		DLGRESIZE_CONTROL(IDC_STATIC_MATCH_TRACKING_REL_NAME, DLSZ_SIZE_X)
 		DLGRESIZE_CONTROL(IDC_STATIC_MATCH_TRACKS_MSG, DLSZ_SIZE_X | DLSZ_MOVE_Y)
+        DLGRESIZE_CONTROL(IDC_ART_COVER_STATUS, DLSZ_SIZE_X)
         DLGRESIZE_CONTROL(IDC_BTN_MATCH_REVIEW, DLSZ_MOVE_X | DLSZ_MOVE_Y)
 		DLGRESIZE_CONTROL(IDC_BTN_WRITE_ARTWORK, DLSZ_MOVE_X | DLSZ_MOVE_Y)
 		DLGRESIZE_CONTROL(IDC_BTN_PREVIEW_TAGS, DLSZ_MOVE_X | DLSZ_MOVE_Y)
@@ -215,7 +217,13 @@ public:
     void process_musicbrainz_links_done(const Release_ptr& requested_release, musicbrainz_info mibs);
     bool settle_artwork_request(discogger_ui::preview_slot slot,
         const discogger_ui::preview_cancel_token& token, bool ready) noexcept {
-        return m_lazy_previews.complete(slot,token,ready);
+        const bool current = m_lazy_previews.complete(slot,token,ready);
+        if (current && token && slot.kind == discogger_ui::preview_job_kind::remote &&
+            !slot.artist && !slot.index) {
+            m_cover_state = ready ? cover_state::available : cover_state::missing;
+            ::PostMessageW(m_hWnd, WM_APP + 159, 0, 0);
+        }
+        return current;
     }
 	void request_file_preview(size_t img_ndx, bool artist_art, bool explicit_refresh = false);
 
@@ -302,6 +310,10 @@ private:
     // UI-thread only: only the initial hidden-load batch may reveal this
     // window, once. Runtime refresh completions cannot change visibility.
     bool m_initial_preview_reveal_pending = false;
+    enum class cover_state { idle, loading, available, missing };
+    cover_state m_cover_state = cover_state::idle;
+    unsigned m_cover_attempts = 0;
+    LRESULT OnCoverStatus(UINT, WPARAM, LPARAM, BOOL&);
     discogger_ui::lazy_artwork_requests m_lazy_previews;
     void start_artwork_previews();
 	void add_pending_previews(size_t n);

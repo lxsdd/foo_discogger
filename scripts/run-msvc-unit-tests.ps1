@@ -21,6 +21,7 @@ $Work = Join-Path $TempRoot "discogger-msvc-tests-$Architecture"
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 $Batch = Join-Path $Work 'compile-and-test.cmd'
 $Sources = @(
+    'artwork_retry_test.cpp',
     'http_status_parser_test.cpp',
     'http_stream_test.cpp',
     'search_responses_test.cpp',

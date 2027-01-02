@@ -120,7 +120,7 @@ inline constexpr hint hints[] = {
     {IDD_DIALOG_FIND_RELEASE, IDC_RELEASE_MINI_URL_TEXT, L"Use Alt+I to paste a release ID or link and click Next."},
     {IDD_DIALOG_FIND_ARTIST, IDC_EDIT_FIND_ARTIST_PROFILE, L"Read details about the selected artist."},
     {IDD_DIALOG_FIND_ARTIST, IDCANCEL, L"Close this window."},
-    {IDD_DIALOG_MATCH_TRACKS, IDC_CHK_MNG_ARTWORK, L"Switch between comparing tracks and assigning pictures."},
+    {IDD_DIALOG_MATCH_TRACKS, IDC_CHK_MNG_ARTWORK, L"Show pictures on demand. If the cover fails, switch back to tracks and reopen artwork to retry. Loaded previews are kept."},
     {IDD_DIALOG_MATCH_TRACKS, IDC_CHK_SKIP_ARTWORK, L"Skip artwork when saving tags."},
     {IDD_DIALOG_MATCH_TRACKS, IDC_BTN_WRITE_ARTWORK, L"Save selected pictures. Check the folder and overwrite options first."},
     {IDD_DIALOG_MATCH_TRACKS, IDC_CHK_ARTWORK_FILEMATCH, L"Match artwork to existing files."},

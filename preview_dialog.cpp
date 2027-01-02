@@ -1103,12 +1103,12 @@ LRESULT CPreviewTagsDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, HW
         const auto reviewed_artwork_skip = CONF.album_art_skip_default_cust;
         const bool skip_art = ((LOWORD(reviewed_artwork_skip) | HIWORD(reviewed_artwork_skip)) &
             ARTSAVE_SKIP_USER_FLAG) != 0;
-        const bool ask_removal = CONF.remove_other_tags && !(CONF.tag_save_flags & TAGSAVE_NO_REMOVE_PROMPT);
         const bool replacing_images = artwork_replacement_confirmation_required(*reviewed_artwork,
             writer->GetRelease(), skip_art, writer->tag_results_mask.size() != 0,
             (CONF.tag_save_flags & TAGSAVE_NO_ART_PROMPT) != 0);
         bool artwork_confirmed = false;
-        if (ask_removal || replacing_images) {
+        // The physical write task asks once, with the actual fields and files.
+        if (replacing_images) {
             struct reviewed_row {
                 tag_result_ptr source, draft;
                 std::vector<size_t> flags;
@@ -1136,7 +1136,6 @@ LRESULT CPreviewTagsDialog::OnButtonWriteTags(WORD /*wNotifyCode*/, WORD wID, HW
                 reviewed.push_back({row, std::move(draft), flags(*row)});
             }
             std::wstring warning;
-            if (ask_removal) warning += L"Unmapped tags such as BPM, KEY or custom fields may be deleted.\n";
             if (replacing_images) warning += L"Existing embedded artwork or image files may be replaced.\n";
             warning += L"Continue with these settings?";
             if (::MessageBoxW(m_hWnd, warning.c_str(), L"Discogger - Review changes",
